@@ -7,9 +7,10 @@ The player was built for vertical shorts rendered beat by beat. It only needs a 
   work/<id>/v2/editorial/plan.json                     (the spoken line of each beat)
 Notes then land in work/<id>/notes.jsonl, bound to the nearest word of raw/cut_words.json.
 
-This is a stand-in until the player has a real long-form path. It deliberately writes no ownership.json, check
-reports or sound.json, so Approve stays disabled and no final render can start from this load: his approval is
-taken in chat, and the final is render_slices.py --res 4k. Sound cues do not show in the player from this load.
+It writes no ownership.json, check reports or sound.json, so no final render can start from this load. It writes
+<project>/longform.json instead, which arms Approve as a record only [Chase, 2026-11-30: one click, an answer right
+away]: his click is logged (tools/beat_review/clicks.py), the session waiting on it answers in chat, and Claude makes
+the final with render_slices.py --res 4k. Sound cues do not show in the player from this load.
 
 Usage (from the project root):
   python templates/charcoal/build_kit/to_player.py work/<id> work/<id>/out/<id>-r1.mp4 --rev r1 [--until 128.72]
@@ -109,7 +110,8 @@ def main():
     if last.exists(): last.unlink()
     (P / 'plan.json').write_text(json.dumps({'beats': [{'id': b['beat_id'], 'say': b['say']} for b in beats]}, indent=1, ensure_ascii=False), encoding='utf8')
     for forbidden in (P / 'ownership.json', P / 'sound.json'):
-        assert not forbidden.exists(), f'{forbidden} would arm Approve; remove it'
+        assert not forbidden.exists(), f'{forbidden} would start a kit final from Approve; remove it'
+    (P / 'longform.json').write_text(json.dumps({'schema': 1, 'final': 'render_slices.py --rev final --res 4k'}), encoding='utf8')
     print(f'{len(beats)} beats, {total} frames at {fps} fps, picture {sha[:16]} -> {folder}')
 
 

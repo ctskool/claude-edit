@@ -134,8 +134,32 @@ def output_findings(report):
     return rows
 
 
+LONGFORM = "longform.json"   # written by templates/charcoal/build_kit/to_player.py: a long-form load, approved in the player, finalled by Claude
+
+
+def kind_of(project):
+    """look (blueprint, sky: hand-built, one whole render), longform (charcoal 16:9, to_player.py) or kit (an ivory short)."""
+    if look_player.marker(project):
+        return "look"
+    if (Path(project) / LONGFORM).is_file():
+        return "longform"
+    return "kit"
+
+
+def silent_look(project, root, pic):
+    """A look picture with no sound cues in it yet. Its load records the cue count from sound.txt (look_player.load); an older load is
+    read from sound.txt, and a sound.txt newer than the picture cannot say, so that counts as not silent."""
+    report = store.read_json(Path(root) / "checks" / pic["composition_rev"][:16] / f"look-{pic['file_sha256'][:16]}.json") or {}
+    if "cues" in report:
+        return report["cues"] == 0
+    baked = baked_view(project)
+    return baked is None or (not baked["cues"] and not baked["stale"])
+
+
 def findings_of(project, root, pic):
     """(findings, unverified counts) for a picture, read from its check reports. Waivers apply as they stand now, so a click takes effect without a new check."""
+    if project and kind_of(project) == "longform":  # no beat checks for a long-form load: the layout gate and the outside still review ran before he saw it
+        return [], {}
     if project and look_player.marker(project):  # a hand-built look has one report, and nothing in it can be waived
         report = store.read_json(Path(root) / "checks" / pic["composition_rev"][:16] / f"look-{pic['file_sha256'][:16]}.json")
         rows = [finding("look", "this picture was not loaded by the spec's `player` command")] if report is None else [finding("look", p) for p in report["problems"]]

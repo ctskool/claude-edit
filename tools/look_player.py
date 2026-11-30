@@ -23,7 +23,8 @@ The spec's own `player` command renders and calls load(); nothing here is run by
                                                                     software capture, and the stills check a few minutes more): do not use it in a run yet
   python -B tools/beat_review_v2/server.py work/<id>/v2/<look>
 Notes are a normal round: review.freeze(project), edit the spec, `player` again, review.close_round(project, done=[...]).
-His Approve click starts the final, 1080p30 unless he asked for 4K (autofinal.py runs the spec's `final`).
+His Approve click on a picture with no cues (SOUNDS = [], the review rounds) approves the picture and asks for sound; on a picture with cues it
+starts the final, 1080p30 unless he asked for 4K (autofinal.py runs the spec's `final`). Every click is logged for `clicks.py wait`.
 """
 import json, os, shutil, subprocess, sys
 from pathlib import Path
@@ -427,7 +428,9 @@ def load(spec, mp4, engine):
         problems.append("the render has no sound")
     checks = root / "checks" / rev[:16]
     checks.mkdir(parents=True, exist_ok=True)
-    store.write_json(checks / f"look-{sha[:16]}.json", {"engine": engine, "problems": problems, "checked": ["length against END", "a sound stream"],
+    txt = project / "sound.txt"   # the build lists the cues it mixed into this render; none means his Approve click is "picture good", not the final (approval.py)
+    cues = sum(1 for line in txt.read_text(encoding="utf-8").splitlines() if len(line.split(None, 6)) == 7 and line.split(None, 6)[3] == "voice") if txt.is_file() else 0
+    store.write_json(checks / f"look-{sha[:16]}.json", {"engine": engine, "problems": problems, "cues": cues, "checked": ["length against END", "a sound stream"],
         "not_checked": "everything a kit build checks (motion lint, flashes, copy, geometry): his watch in the player is the check"})
 
     store.write_json(project / "plan.json", {"beats": [{"id": b["beat_id"], "say": b["say"]} for b in beats]})

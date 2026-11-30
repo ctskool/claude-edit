@@ -30,7 +30,7 @@ Every Python line runs from the project root. Every `node tools/...` and `npx hy
 | 6 | **Pilot.** The intro and first chapter, rendered and in the player first [Chase agreed] | His notes |
 | 7 | **The rest**, one section file per chapter | |
 | 8 | **Review render** (a first full render is about 9 to 14 min for a 10 to 13 min video since 2026-11-29, measured on two copies; it had grown to 30), player, notes. Change only what he noted; only the slices a note touched render again (under a minute for one graphic) | His notes, by segment |
-| 9 | **Final** after his approval in chat: `--res 4k`. Its slices are drawn during his review (see `build_kit/README.md` "Final"), so approval to file is the changed slices plus the join. Frame count, a full decode, a frame from every chapter | Offer the louder copy (about -14 LUFS) beside the original |
+| 9 | **Final** after his Approve click in the player (or his word in chat): `--res 4k`. Its slices are drawn during his review (see `build_kit/README.md` "Final"), so approval to file is the changed slices plus the join. Frame count, a full decode, a frame from every chapter | Offer the louder copy (about -14 LUFS) beside the original |
 
 **Before the plan (row 5): four questions, answered in `RUN.md`** [Chase, 2026-11-28: "I like the idea of putting the 4 questions in the plan no matter what"; from Felix Rieseberg's "How to be more ambitious"]. One or two lines each: (a) what would a top editor or motion designer do with this take that the request does not ask for; (b) what is the rawest real material for it (his own footage, the real page, the real code, the real numbers) and where it is; (c) which methods and tools they would use; (d) what, other than you or Chase, will show the result is right (a measurement, a check, a reviewer that did not build it). The segments and the scenes have to use the answers; where the real material for a chapter is thin, say so to him before building. First used on 1128-motion.
 
@@ -58,7 +58,7 @@ python templates/charcoal/build_kit/to_player.py work/<id> work/<id>/out/<id>-v1
 python templates/charcoal/build_kit/render_slices.py work/<id> --rev final --res 4k
 ```
 
-Player: serve `work/<id>/v2/editorial` with `tools/beat_review_v2/server.py` (a `.claude/launch.json` entry with its own port) and open `/?skin=wide`. One beat per segment. Approve is off for long-form: his approval is taken in chat.
+Player: serve `work/<id>/v2/editorial` with `tools/beat_review_v2/server.py` (a `.claude/launch.json` entry with its own port) and open `/?skin=wide`. One beat per segment. Approve records his approval and starts nothing (`to_player.py` writes `longform.json`) [Chase, 2026-11-30]: keep `python tools/beat_review/clicks.py wait work/<id>/v2/editorial` running in the background while he reviews; its `longform_ok` line is your cue to tell him and start the final. His word in chat still counts.
 
 ## What you write
 

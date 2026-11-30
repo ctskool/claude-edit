@@ -3,8 +3,9 @@
   python tools/beat_review/autofinal.py start <project> [--spec 4k30]        the approved picture's final, in its own process (Claude, once he is happy with the sound)
   python tools/beat_review/autofinal.py run <project> --picture <sha256> [--spec 4k30]     the same, in this process
 
-approval.start starts it on his click when the sound is ready: sound.json written for this picture and no sound note open. Otherwise the click waits for sound (SKILL.md section 9), and
-Claude runs `start` when he says the sound is good.
+approval.start starts it on his click when the sound is ready: sound.json written for this picture and no sound note open. Otherwise the click waits for sound (SKILL.md section 9),
+and once the sheet is ready the player's button reads "Sound is good": his click there starts it (approval.start again). Claude runs `start` by hand only when he says it in chat instead.
+Every start, landing and stop is a line in beat/approvals/events.jsonl (clicks.py), so a session waiting on him hears it at once.
 
 1080p30 is the default final (Chase, 2026-11-24: no platform plays a short above 1080p).
 4K30 only when he asks for it on this short: `--spec 4k30`, or work/<id>/final.json {"spec": "4k30"} so his Approve click builds it. A 4K30 final swaps in
@@ -22,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from paths import project_root
 ROOT = project_root()
 sys.path[:0] = [str(HERE), str(ROOT / "tools" / "beat_render"), str(ROOT / "tools")]
+import clicks
 import look_player
 import review
 import sound_mix
@@ -74,6 +76,8 @@ def status(project, picture_sha):
 
 def start(project, picture_sha=None, spec=None):
     """Starts the final in its own process, unless one is already running or done for this picture, or the sound is not ready (then it says so and waits)."""
+    if review.kind_of(project) == "longform":
+        raise ValueError("a long-form final is render_slices.py work/<id> --rev final --res 4k (templates/charcoal/CARD.md), not autofinal")
     if picture_sha is None:
         active = store.read_json(review.root_of(project) / "approvals" / "active.json")
         if not active:
@@ -130,6 +134,8 @@ def run(project, picture_sha, spec=None):
     def stage(name, **fields):
         held.update(stage=name, **fields)
         store.write_json(path, held)
+        if name in ("done", "error"):   # wakes a session waiting with `clicks.py wait --final`
+            clicks.log(review.root_of(project), f"final_{name}", picture_sha, **{k: held[k] for k in ("file", "why") if held.get(k)})
 
     look = look_player.marker(project)
     try:

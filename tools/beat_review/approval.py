@@ -23,6 +23,7 @@ from paths import project_root
 ROOT = project_root()
 sys.path[:0] = [str(HERE), str(ROOT / "tools" / "beat_render"), str(ROOT / "tools")]
 import autofinal
+import clicks
 import ownership
 import review
 import sentinel
@@ -279,13 +280,23 @@ def status(project):
     record = store.read_json(folder / f"{tag}.json")
     if record and record["result"] == "FAIL":
         return {"state": "failed", "record": record, "regions": record.get("regions", []), "regions_dir": record.get("regions_dir")}
+    kind = review.kind_of(project)
     if record and bound(record, pic) and store.read_json(folder / "active.json", {}).get("file_sha256") == pic["file_sha256"]:
-        return {"state": "approved", "record": record, "final": autofinal.status(project, pic["file_sha256"])}
+        final = None if kind == "longform" else autofinal.status(project, pic["file_sha256"])
+        out = {"state": "approved", "record": record, "final": final, "kind": kind, "next": None}
+        if final and final.get("stage") == "after sound":   # a kit short: the click waits for sound; once the sheet is ready, the button is "Sound is good"
+            waits = autofinal.sound_ready(project)
+            out.update(next=None if waits else "sound_ok", waits=waits)
+        return out
     for state in ("reconcile", "blocked", "error"):
         held = store.read_json(folder / f"{state}-{tag}.json")
         if held:
             return {**held, "state": state, "record": None}
-    return {**empty, "record": record}
+    ok = store.read_json(folder / f"picture-ok-{tag}.json")
+    if ok and kind == "look":   # picture approved, sound cues next; a second click is "Final without sound"
+        return {"state": "picture_ok", "record": None, "picture_ok": ok, "kind": kind, "next": "no_sound"}
+    nxt = "picture_ok" if kind == "look" and review.silent_look(project, root, pic) else "approve"
+    return {**empty, "record": record, "kind": kind, "next": nxt}
 
 
 def start(project, picture_sha, deep=False):
@@ -294,11 +305,12 @@ def start(project, picture_sha, deep=False):
     project = Path(project).resolve()
     root = review.root_of(project)
     pic = review.picture(project)
+    kind = review.kind_of(project)
     if pic is None or pic["file_sha256"] != picture_sha:
         raise ValueError("that is not the newest picture")
     if sound_mix.file_hash(pic["file"]) != picture_sha:
         raise ValueError("the file on disk is not this picture")
-    m = review.composition(project)
+    m = review.composition(project) if kind != "longform" else {"composition_rev": pic["composition_rev"]}   # a long-form load has no composition marker: its rev is the render's
     if m is None or m["composition_rev"] != pic["composition_rev"]:
         raise ValueError("the project has moved on from this picture: run run.py change, or go back")
     left = review.blocking(project, root, pic)
@@ -315,12 +327,29 @@ def start(project, picture_sha, deep=False):
         if not bound(record, pic):
             raise ValueError("a record for this file names another composition, and a record is written once")
         activate(root, pic)
-        autofinal.start(project, picture_sha)
+        if kind == "longform":
+            return status(project)
+        before = autofinal.status(project, picture_sha) or {}
+        after = autofinal.start(project, picture_sha)
+        if before.get("stage") == "after sound" and after.get("stage") != "after sound":   # his "Sound is good" click
+            clicks.log(root, "sound_ok", picture_sha, final=after.get("stage"))
         return status(project)
     if not deep:
+        ok = folder / f"picture-ok-{tag}.json"
+        if kind == "look" and review.silent_look(project, root, pic) and not ok.is_file():
+            # A look short's picture with no cues yet: his click says the picture is good, and sound comes next [Chase, 2026-11-25: sound after the
+            # picture]. No final: on 2026-11-30 this click built a final with no sound. A second click is "Final without sound".
+            write_once(ok, {"approved_file_sha256": picture_sha, "result": "PICTURE_OK", "created": review.now(),
+                            "how": "Chase's Approve click on a look picture with no sound cues: picture approved, cues next"})
+            clicks.log(root, "picture_ok", picture_sha)
+            return status(project)
         write_once(folder / f"{tag}.json", click_record(pic))
         activate(root, pic)
-        autofinal.start(project, picture_sha)
+        if kind == "longform":   # Claude makes the 4K final with render_slices.py; nothing starts from the page
+            clicks.log(root, "longform_ok", picture_sha)
+            return status(project)
+        f = autofinal.start(project, picture_sha)
+        clicks.log(root, "no_sound" if ok.is_file() else "approved", picture_sha, final=f.get("stage"), **({"why": f["why"]} if f.get("why") else {}))
         return status(project)
     now_state = status(project)
     if now_state["state"] == "running":
