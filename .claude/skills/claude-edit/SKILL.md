@@ -55,11 +55,18 @@ python tools/rawcut.py render $R ; python tools/rawcut.py times $R
 - Run the full read-through in `story.md`, with its fresh reader, before `render`.
 - Read every `RUN-ON` line `cut` prints and listen to that second before `render`: it means he may still be speaking when the join lands (`story.md` step 7). `NUMBER` lines point at the usual cause.
 - **Stop for the cut listen, in the cut review page** (standing step since 2026-11-12: Chase, "the cut review replaces it"; `story.md` steps 8 and 9). After `cut` and `verify`, and before `render`: start `tools/cut_review/server.py $R`, send him the link with the cut report from `story.md`, and wait. It looks like CapCut: his camera on top, one row of clips below. He trims by ear and approves there; his Approve click runs `render` for both files. Run `tools/cut_review/core.py $R --video` in the background right after `session` so the picture is ready. **While he listens, keep working** [Chase, 2026-11-12]: the page renders the machine's cut as a draft in the background, and you prepare everything that stores no time (facts, assets, the plan). **Long-form: the scenes and the storyboard are finished during his listen** [Chase, 2026-11-13], starting the moment the page opens with `new_project.py --quick`, not when the draft is rendered. `story.md` step 8 has the order and the rules. Nothing made from the draft goes to him as approved, and nothing that reads `cut.mp4` or stores a time is final until he approves. If he asks for the old way, a small phone copy of `$R/cut.mp4` after `render` still works.
-- **Nothing runs while he listens.** Research takes minutes and waits for his answer.
+- **Research waits for his answer.** It takes minutes. The work above that stores no time (facts, assets, the plan) still goes ahead during the listen.
+- **A short: prep and the build start during his listen** [Chase, 2026-11-30: "Yes, fix both"; on two shorts he waited 22 and 28 min from his cut approval to the player, 6 to 10 of them for face files and 17 for a build that began after his click]. The moment the page is open, start `python tools/prep_source.py $R/cut.mp4 work/<id> --face-top 0.52 --wait-draft` in a background task: it waits for the page's draft render, then makes the face files and the words from the draft. When `python tools/prep_source.py --wait half work/<id>` returns, run `make_words.py` and begin sections 3 and 4 on the draft (`short-build.md`): facts, plan, build, stills. All of it is a draft. Nothing from it goes to him, and the review render waits for his answer.
 
-After his answer, prepare the source and corrected words, then begin section 3:
+After his answer (and `render.log` has ended), run prep again on the cut he approved, then the corrected words:
 ```bash
-python tools/prep_source.py $R/cut.mp4 work/<id> --face-top 0.52
+python tools/prep_source.py $R/cut.mp4 work/<id> --face-top 0.52    # in a background task. Its first lines name the case:
+#   "same cut ... nothing made again": everything built during the listen stands. Go on from where you are.
+#   "THE CUT CHANGED": it makes the face files and the words again. Run make_words again, re-time beats.json and the plan
+#     from the new words and face_map.json, rebuild, and look at a still at every join he moved before the review render.
+#     (It stops the draft prep if that is still running; that background task then ends with exit 1, which is expected.)
+python tools/prep_source.py --wait half work/<id>    # returns when face_half is ready: enough for a kit build and its review render.
+#   Sky and blueprint read face_half_4k: --wait 4k before their render. Full-face on, or a 4K final: --wait all.
 # a face-only take, a camera file rotated against the take, or full-face on: read "Source prep cases" in short-build.md before this line
 python tools/make_words.py work/<id>/transcript.json work/<id>/words.json --fix "wrong=right"
 ```
@@ -149,7 +156,7 @@ Chase wins every conflict. `templates/HOUSE.md` "Non-negotiables" is the full li
 | `templates/story.md` | Before the spine, every run |
 | `templates/ivory/LIGHT.md`, then `templates/ivory/build_kit/README.md` | Every short, before section 3 |
 | `templates/ivory/build_kit/looks/<name>/LOOK.md` | The short's `look` is not `ivory`: after the card |
-| `short-build.md` | The cut listen is answered and the run is a short: prep cases, sections 3 and 4 |
+| `short-build.md` | The cut page is open and the run is a short (the build starts on the draft while he listens): prep cases, sections 3 and 4 |
 | `short-review.md` | The build passed its QA: sections 5 and 6 |
 | `short-notes.md` | He says go on his notes: section 7 |
 | `short-finish.md` | He approves, or sound or the final is next: sections 8, 9 and 10 |

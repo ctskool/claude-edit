@@ -1,10 +1,11 @@
-Read this when the cut listen is answered and the run is a short. It holds the source prep cases from section 2 and the steps of sections 3 and 4.
+Read this when the cut page is open and the run is a short: sections 3 and 4 start on the draft cut while he listens (SKILL.md section 2), and nothing from the draft goes to him. It holds the source prep cases from section 2 and the steps of sections 3 and 4.
 
 ## Source prep cases (end of section 2)
 
-After his answer, prepare the source and corrected words, then begin section 3:
+During his listen the same line runs with `--wait-draft` in a background task. After his answer, run it again on the cut he approved ("same cut": everything built stands; "THE CUT CHANGED": make the words again, re-time, rebuild), then the corrected words:
 ```bash
 python tools/prep_source.py $R/cut.mp4 work/<id> --face-top 0.52
+python tools/prep_source.py --wait half work/<id>    # face_half is ready (kit). Sky and blueprint: --wait 4k. Full-face on or a 4K final: --wait all
 # a face-only take (no screen above the face): python tools/prep_source.py $R/cut.mp4 work/<id> --no-camera --face-top 0.15 --face-bottom 0.63
 #   pick the head-and-shoulders window from a frame grab; a camera file rotated against the take also needs --no-camera
 #   with full-face on, look at one frame of assets/face_full.mp4 too: on a face-only take prep cuts it from the same head-and-shoulders
