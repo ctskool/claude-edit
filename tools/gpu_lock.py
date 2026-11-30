@@ -9,11 +9,16 @@
 The lock is a folder (mkdir is atomic on every OS) holding owner.json. A holder whose process is gone is stale and is
 cleared, so a crashed job never blocks the queue. `run` waits, checking every 5 s, and says who it is waiting for.
 A renderer takes it in-process with `with gpu_lock.held(who):` (the long-form renderers do).
+
+A holder whose owner.json says "yields" (a short's final candidate, tools/beat_review/prefinal.py) gives the lock up to
+anyone who waits. Only then does a waiter write work/.gpu-lock-waiters/<pid>.json and check every 0.5 s, so the
+holder can see it and stop. With no yielding holder nothing here changes.
 """
 import argparse, contextlib, json, os, subprocess, sys, time
 from pathlib import Path
 
 LOCK = Path(__file__).resolve().parents[1] / "work" / ".gpu-lock"
+WAITERS = LOCK.with_name(".gpu-lock-waiters")  # only while a yielding holder has the lock
 ENV = "CLAUDE_EDIT_GPU_LOCK"  # set for everything that runs under the lock, so a renderer started by `run` does not wait for its own parent
 
 
@@ -37,23 +42,60 @@ def owner():
         return None
 
 
+def mark_waiting(pid, who):
+    """Tells a yielding holder that this job waits. Removed with unmark_waiting as soon as it has the lock, or gives up."""
+    WAITERS.mkdir(parents=True, exist_ok=True)
+    (WAITERS / f"{pid}.json").write_text(json.dumps({"who": who, "pid": pid, "since": time.strftime("%H:%M:%S")}), encoding="utf8")
+
+
+def unmark_waiting(pid):
+    (WAITERS / f"{pid}.json").unlink(missing_ok=True)
+
+
 def take(who, pid):
     waited = 0
-    while True:
-        try:
-            LOCK.mkdir(parents=True)
-            (LOCK / "owner.json").write_text(json.dumps({"who": who, "pid": pid, "since": time.strftime("%H:%M:%S")}), encoding="utf8")
-            return
-        except FileExistsError:
-            o = owner()
-            if o and not alive(o.get("pid")):
-                print(f"gpu_lock: clearing a stale lock from {o.get('who')!r}", file=sys.stderr)
-                release()
-                continue
-            if waited % 300 == 0:
-                print(f"gpu_lock: waiting for {o.get('who') if o else 'another job'} (since {o.get('since') if o else '?'})", file=sys.stderr)
-            time.sleep(5)
-            waited += 5
+    marked = False
+    try:
+        while True:
+            try:
+                LOCK.mkdir(parents=True)
+                (LOCK / "owner.json").write_text(json.dumps({"who": who, "pid": pid, "since": time.strftime("%H:%M:%S")}), encoding="utf8")
+                return
+            except FileExistsError:
+                o = owner()
+                if o and not alive(o.get("pid")):
+                    print(f"gpu_lock: clearing a stale lock from {o.get('who')!r}", file=sys.stderr)
+                    release()
+                    continue
+                if waited % 300 == 0:
+                    print(f"gpu_lock: waiting for {o.get('who') if o else 'another job'} (since {o.get('since') if o else '?'})", file=sys.stderr)
+                if o and o.get("yields"):  # a final candidate holds it and stops for us: say so, and look again soon
+                    if not marked:
+                        mark_waiting(pid, who)
+                        marked = True
+                    time.sleep(0.5)
+                    waited += 0.5
+                    continue
+                time.sleep(5)
+                waited += 5
+    finally:
+        if marked:
+            unmark_waiting(pid)
+
+
+@contextlib.contextmanager
+def nudge(who):
+    """For a render that skips the queue (`run.py --no-queue`): it never waits, but a yielding holder still stops for it.
+    Does nothing unless a yielding holder has the lock as it starts."""
+    o = owner()
+    if not (o and o.get("yields") and alive(o.get("pid"))):
+        yield
+        return
+    mark_waiting(os.getpid(), who)
+    try:
+        yield
+    finally:
+        unmark_waiting(os.getpid())
 
 
 def release():
@@ -78,6 +120,66 @@ def held(who):
     finally:
         os.environ.pop(ENV, None)
         release()
+
+
+class Hold:
+    """The lock as held() takes it, but given back as soon as nothing left in the job starts a browser or a GPU encode
+    (release), and taken again, waiting its turn like anyone, if a later stage needs one (take). From scoped() only.
+    Under an outer holder (`gpu_lock.py run`, an outer held(), a prefinal step) both do nothing: the outer job owns the lock."""
+
+    def __init__(self, who):
+        self.who = who
+        self.outer = bool(os.environ.get(ENV))
+        self.mine = False
+        self.since = None
+        self.held_s = 0.0
+        self.waited_s = 0.0
+        self.takes = 0
+        self.released_at = []  # what the job was doing each time it let go early
+
+    def take(self):
+        if self.outer or self.mine:
+            return
+        started = time.perf_counter()
+        take(self.who, os.getpid())
+        self.since = time.perf_counter()
+        self.waited_s += self.since - started
+        self.takes += 1
+        self.mine = True
+        os.environ[ENV] = str(os.getpid())
+
+    def release(self, at=None):
+        if not self.mine:
+            return
+        self.mine = False
+        os.environ.pop(ENV, None)
+        self.held_s += time.perf_counter() - self.since
+        if at:
+            self.released_at.append(at)
+        o = owner()
+        if o and o.get("pid") == os.getpid():  # never someone else's: only the folder this process made goes
+            for attempt in range(20):  # Windows refuses the unlink while a waiter is reading owner.json (WinError 32): look again shortly
+                try:
+                    release()
+                    return
+                except PermissionError:
+                    time.sleep(0.05)
+            release()
+
+    def record(self):
+        return {"outer": self.outer, "held_s": round(self.held_s + (time.perf_counter() - self.since if self.mine else 0), 2),
+                "waited_s": round(self.waited_s, 2), "takes": self.takes, "released_early_at": self.released_at}
+
+
+@contextlib.contextmanager
+def scoped(who):
+    """held(), with a Hold the job can give back early and take again. Leaves the lock free on the way out, whatever happened."""
+    hold = Hold(who)
+    hold.take()
+    try:
+        yield hold
+    finally:
+        hold.release()
 
 
 def main():

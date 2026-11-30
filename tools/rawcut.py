@@ -76,6 +76,40 @@ def ffprobe(path, *args):
                                      check=True, capture_output=True, text=True).stdout)
 
 
+# Two speed-ups, read once per process; with both off (=0) every step runs exactly as before. On by default only on Windows, where they
+# were measured (2026-11-29); elsewhere each is off unless its variable is 1.
+# RAWCUT_FAST_SESSION=1: `session` asks ffprobe once per file (streams with packets counted + the format's start and
+#   duration) instead of up to five times, probes every take and CAMERA file and pulls each take's audio at the same time,
+#   then runs the same steps on those answers. session.json, a48.wav and a16.wav come out the same.
+# RAWCUT_OVERLAP_RENDER=1: `render` queues the cam_cut.mp4 pieces right behind the cut.mp4 pieces in one pool of the same
+#   size (4, or 2 with --low: never more encodes at once than before), so the camera pieces start while cut.mp4 is still
+#   finishing, being joined and counted. Same pieces, same joins, same files.
+FAST_SESSION = os.environ.get("RAWCUT_FAST_SESSION", "1" if sys.platform == "win32" else "0") != "0"  # [Chase, 2026-11-29]; =0 is the old path
+OVERLAP_RENDER = os.environ.get("RAWCUT_OVERLAP_RENDER", "1" if sys.platform == "win32" else "0") != "0"
+_PROBED = {}
+
+
+def probe_once(path):
+    """RAWCUT_FAST_SESSION: everything session() reads about a file, from one ffprobe, kept for the run."""
+    key = os.path.abspath(path)
+    if key not in _PROBED:
+        _PROBED[key] = ffprobe(path, "-count_packets", "-show_entries",
+                               "stream=index,codec_type,width,height,r_frame_rate,nb_read_packets,start_time"
+                               ":format=start_time,duration")
+    return _PROBED[key]
+
+
+def first_stream(path, kind):
+    """[the first `kind` stream] or [], as `-select_streams v:0` / `a:0` gives it."""
+    return [s for s in probe_once(path)["streams"] if s.get("codec_type") == kind][:1]
+
+
+def take_audio(f):
+    """The take's whole audio as 48 kHz stereo s16 (session's decode)."""
+    return subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-vn", "-ac", "2", "-ar", str(SR), "-f", "s16le", "-"],
+                          check=True, capture_output=True).stdout
+
+
 def read_wav(path):
     w = wave.open(path)
     a = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, w.getnchannels()).astype(np.float32) / 32768
@@ -201,18 +235,37 @@ def sync_camera(take, cam, max_lag=180):
 def session(a):
     os.makedirs(a.dir, exist_ok=True)
     files, audio, frames0, fps0, size0 = [], [], 0, None, None
+    pulled = {}
+    if FAST_SESSION:                                                  # every probe and every take's audio at once
+        paths = [os.path.abspath(f) for f in a.files]
+        cams = [] if a.no_camera else [c for c in map(find_camera, paths) if c]
+        with ThreadPoolExecutor(4) as ex:
+            got = ex.map(lambda p: (p, ffprobe(p, "-count_packets", "-show_entries",
+                                               "stream=index,codec_type,width,height,r_frame_rate,nb_read_packets,start_time"
+                                               ":format=start_time,duration")), list(dict.fromkeys(paths + cams)))
+            sound = {p: ex.submit(take_audio, p) for p in dict.fromkeys(paths)}
+            _PROBED.update(got)
+            pulled = {p: fu.result() for p, fu in sound.items()}
     for f in a.files:
         f = os.path.abspath(f)
-        v = ffprobe(f, "-select_streams", "v:0", "-count_packets", "-show_entries",
-                    "stream=width,height,r_frame_rate,nb_read_packets,start_time")["streams"][0]
-        au = ffprobe(f, "-select_streams", "a:0", "-show_entries", "stream=start_time")["streams"][0]
-        fmt0 = float(ffprobe(f, "-show_entries", "format=start_time")["format"].get("start_time", 0))
+        if FAST_SESSION:
+            v = first_stream(f, "video")[0]
+            au = first_stream(f, "audio")[0]
+            fmt0 = float(probe_once(f)["format"].get("start_time", 0))
+        else:
+            v = ffprobe(f, "-select_streams", "v:0", "-count_packets", "-show_entries",
+                        "stream=width,height,r_frame_rate,nb_read_packets,start_time")["streams"][0]
+            au = ffprobe(f, "-select_streams", "a:0", "-show_entries", "stream=start_time")["streams"][0]
+            fmt0 = float(ffprobe(f, "-show_entries", "format=start_time")["format"].get("start_time", 0))
         num, den = map(int, v["r_frame_rate"].split("/")); fps = num / den; n = int(v["nb_read_packets"])
         if fps0 and (fps != fps0 or (v["width"], v["height"]) != size0):
             sys.exit(f"{f}: {v['width']}x{v['height']}@{fps} differs from the first take; record takes with the same settings")
         fps0, size0 = fps, (v["width"], v["height"])
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-vn", "-ac", "2", "-ar", str(SR), "-f", "s16le", "-"],
-                             check=True, capture_output=True).stdout
+        if FAST_SESSION:
+            raw = pulled[f]
+        else:
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-vn", "-ac", "2", "-ar", str(SR), "-f", "s16le", "-"],
+                                 check=True, capture_output=True).stdout
         x = np.frombuffer(raw, np.int16).reshape(-1, 2).astype(np.float32) / 32768
         off = int(round((float(v.get("start_time", 0)) - float(au.get("start_time", 0))) * SR))   # audio starts earlier: drop
         x = x[off:] if off >= 0 else np.concatenate([np.zeros((-off, 2), np.float32), x])
@@ -227,9 +280,13 @@ def session(a):
         print(f"take {len(files):2d}  {os.path.basename(f)}  {n / fps:7.2f}s  at {frames0 / fps:7.2f}s")
         cam = None if a.no_camera else find_camera(f)
         if cam:
-            cv = ffprobe(cam, "-select_streams", "v:0", "-count_packets", "-show_entries",
-                         "stream=width,height,r_frame_rate,nb_read_packets,start_time")["streams"][0]
-            cf0 = float(ffprobe(cam, "-show_entries", "format=start_time")["format"].get("start_time", 0))
+            if FAST_SESSION:
+                cv = first_stream(cam, "video")[0]
+                cf0 = float(probe_once(cam)["format"].get("start_time", 0))
+            else:
+                cv = ffprobe(cam, "-select_streams", "v:0", "-count_packets", "-show_entries",
+                             "stream=width,height,r_frame_rate,nb_read_packets,start_time")["streams"][0]
+                cf0 = float(ffprobe(cam, "-show_entries", "format=start_time")["format"].get("start_time", 0))
             cn, cd = map(int, cv["r_frame_rate"].split("/"))
             if cn / cd != fps:
                 sys.exit(f"{cam}: {cn / cd:g} fps but the take is {fps:g} fps; set the Source Record frame rate to match")
@@ -687,9 +744,15 @@ def render(a):
         os.replace(cmd[-1], out); count["made"] += 1                  # a piece only gets its name once it is whole
         return 0, ""
 
-    def build(name, jobs, audio):
-        with ThreadPoolExecutor(2 if a.low else 4) as ex:
-            for k, (rc, err) in enumerate(ex.map(go, jobs)):
+    def build(name, jobs, audio, done=None):
+        if done is None:
+            with ThreadPoolExecutor(2 if a.low else 4) as ex:
+                for k, (rc, err) in enumerate(ex.map(go, jobs)):
+                    if rc:
+                        sys.exit(f"{name} piece {k} failed: {err}")
+        else:                                                         # RAWCUT_OVERLAP_RENDER: the pieces are already queued
+            for k, fu in enumerate(done):
+                rc, err = fu.result()
                 if rc:
                     sys.exit(f"{name} piece {k} failed: {err}")
         used.update(os.path.basename(p) for _, p in jobs)
@@ -725,15 +788,34 @@ def render(a):
     P = [q for s, e in E["keeps"] for q in parts(s, e)]
     # pic_delay (s): how far the picture runs behind the voice in this take (camera capture delay; see `sync`).
     # The words stay on the sound's clock; each frame is taken that much later in the file, so lips meet the sound.
-    build("cut.mp4", [piece("s", f["path"], f.get("seek_off", 0) + f.get("pic_delay", 0), x - f["start_frame"] + f.get("first", 0), y - x,
-                            f.get("file_frames", f["frames"])) for x, y, f in P], True)
+    if OVERLAP_RENDER:
+        s_jobs = [piece("s", f["path"], f.get("seek_off", 0) + f.get("pic_delay", 0), x - f["start_frame"] + f.get("first", 0), y - x,
+                        f.get("file_frames", f["frames"])) for x, y, f in P]
+        cam_all = all("camera" in f for _, _, f in P)
+        c_jobs = [piece("c", f["camera"]["path"], f["camera"]["seek_off"] + f.get("pic_delay", 0),
+                        x - f["start_frame"] + f.get("first", 0) - f["camera"]["lag"], y - x, f["camera"]["frames"])
+                  for x, y, f in P] if cam_all else []
+        ex = ThreadPoolExecutor(2 if a.low else 4)
+        try:
+            s_done = [ex.submit(go, j) for j in s_jobs]
+            c_done = [ex.submit(go, j) for j in c_jobs]                # start as soon as a worker is free
+            build("cut.mp4", s_jobs, True, s_done)
+            if cam_all:
+                build("cam_cut.mp4", c_jobs, False, c_done)
+            elif any("camera" in f for f in S["files"]):
+                print("NOTE some kept takes have no CAMERA file: cam_cut.mp4 not written (face crops will come from cut.mp4)")
+        finally:
+            ex.shutdown(wait=True, cancel_futures=True)
+    else:
+        build("cut.mp4", [piece("s", f["path"], f.get("seek_off", 0) + f.get("pic_delay", 0), x - f["start_frame"] + f.get("first", 0), y - x,
+                                f.get("file_frames", f["frames"])) for x, y, f in P], True)
 
-    if all("camera" in f for _, _, f in P):                          # clean camera on the same frames (lag per take)
-        build("cam_cut.mp4", [piece("c", f["camera"]["path"], f["camera"]["seek_off"] + f.get("pic_delay", 0),
-                                    x - f["start_frame"] + f.get("first", 0) - f["camera"]["lag"], y - x, f["camera"]["frames"])
-                              for x, y, f in P], False)
-    elif any("camera" in f for f in S["files"]):
-        print("NOTE some kept takes have no CAMERA file: cam_cut.mp4 not written (face crops will come from cut.mp4)")
+        if all("camera" in f for _, _, f in P):                          # clean camera on the same frames (lag per take)
+            build("cam_cut.mp4", [piece("c", f["camera"]["path"], f["camera"]["seek_off"] + f.get("pic_delay", 0),
+                                        x - f["start_frame"] + f.get("first", 0) - f["camera"]["lag"], y - x, f["camera"]["frames"])
+                                  for x, y, f in P], False)
+        elif any("camera" in f for f in S["files"]):
+            print("NOTE some kept takes have no CAMERA file: cam_cut.mp4 not written (face crops will come from cut.mp4)")
     for f in os.listdir(pdir):                                        # pieces this cut does not use, and the scratch files
         if f not in used:
             os.remove(os.path.join(pdir, f))

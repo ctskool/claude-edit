@@ -12,8 +12,8 @@ A segment is reused only if its input key and complete profile match and its byt
 The owner audit runs in the page before anything renders, and a picture becomes current only after both checks ran to the end and neither failed. Any other is in last_attempt.json.
 --inject-fault is for tests: nothing a faulted attempt renders is ever published.
 """
-import argparse, contextlib, json, shutil, subprocess, sys, time
-from concurrent.futures import ThreadPoolExecutor
+import argparse, contextlib, json, os, shutil, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor, wait as wait_all
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -45,6 +45,18 @@ SUSPECTS_MAX = 8
 CHECK_STATUS = {0: "PASS", 1: "FAIL", 3: "UNVERIFIED"}  # beat_check's exit codes for a check that ran to the end. Any other exit, or a hang, says nothing
 AUDIT_SECONDS = 300
 CHECK_SECONDS = 1200  # far above the 47 s and 20 s measured on a busy machine. Past this a check reads UNVERIFIED
+
+# Switches, read once (=0 is the path as it was before 2026-11-29). Each stage still runs, on the same files, with the same arguments.
+# OVERLAP and LOCK_TAIL are on by default only on Windows, where they were measured; elsewhere each is off unless its variable is 1. LPT is off everywhere.
+# CLAUDE_EDIT_RENDER_OVERLAP=1: work that shares nothing runs side by side. The owner audit beside the plan and prepare (it still decides before anything
+#   renders), the voice bed beside the capture, and the output check (CPU only) beside the source check, both after the references they read.
+# CLAUDE_EDIT_LOCK_TAIL=1: tools/gpu_lock.py is given back once nothing left in the run starts a browser or a GPU encode (after the source check), and
+#   taken again, waiting its turn, only if the output check's failed samples need references captured again. Only when this run took the lock itself.
+# CLAUDE_EDIT_RENDER_LPT=1: beats go to workers longest first (each worker still renders its own in time order), so no worker is left with a straggler.
+_ON_HERE = "1" if sys.platform == "win32" else "0"
+OVERLAP = os.environ.get("CLAUDE_EDIT_RENDER_OVERLAP", _ON_HERE) != "0"  # [Chase, 2026-11-29]; =0 is the old order
+LOCK_TAIL = os.environ.get("CLAUDE_EDIT_LOCK_TAIL", _ON_HERE) != "0"  # kit renders; the sky/blueprint player (bp.py) still needs =1
+LPT = os.environ.get("CLAUDE_EDIT_RENDER_LPT") == "1"
 
 
 class Refused(Exception):
@@ -108,10 +120,13 @@ def assign(beats, workers):
     """Beats in time order, each to the least loaded worker, so a worker seeks forward."""
     slots = [[] for _ in range(workers)]
     loads = [0] * workers
-    for b in sorted(beats, key=lambda x: x["start_frame"]):
+    order = sorted(beats, key=lambda x: (x["start_frame"] - x["end_frame"], x["start_frame"])) if LPT else sorted(beats, key=lambda x: x["start_frame"])
+    for b in order:
         i = loads.index(min(loads))
         slots[i].append(b)
         loads[i] += b["end_frame"] - b["start_frame"]
+    if LPT:
+        slots = [sorted(s, key=lambda x: x["start_frame"]) for s in slots]
     return [s for s in slots if s]
 
 
@@ -164,6 +179,10 @@ def check_status(command, seconds):
 
 
 class Run:
+    hold = None  # a gpu_lock.Hold, with CLAUDE_EDIT_LOCK_TAIL only
+    side = ()  # CLAUDE_EDIT_RENDER_OVERLAP's work running beside the main line
+    audit_job = bed_job = None
+
     def __init__(self, args):
         check_version()
         self.project = Path(args.project).resolve()
@@ -192,6 +211,28 @@ class Run:
         self.frame_size = (self.profile["width"], self.profile["height"])
         self.region_top = self.profile["height"] // 2
         self.stamp = project_stamp(self.project, self.map)
+
+    def beside(self, fn, *args):
+        """Starts fn in a thread of its own. Its result, or its exception, comes from .result(). drain() waits for every one."""
+        pool = ThreadPoolExecutor(1)
+        job = pool.submit(fn, *args)
+        pool.shutdown(wait=False)
+        self.side = [*self.side, job]
+        return job
+
+    def drain(self):
+        """Nothing started beside the main line outlives the run, so it never writes into a store the next run has taken."""
+        wait_all(self.side)
+
+    def cpu_tail(self, at):
+        """CLAUDE_EDIT_LOCK_TAIL: from here nothing starts a browser or a GPU encode, so the lock goes to whoever waits."""
+        if self.hold is not None:
+            self.hold.release(at)
+
+    def gpu_again(self):
+        """A later stage needs the browser again: wait for the lock like anyone. Nothing when it was never let go."""
+        if self.hold is not None:
+            self.hold.take()
 
     def stored(self, beat_id):
         """A segment this run may reuse. One whose bytes moved counts as missing, so the beat renders again."""
@@ -380,7 +421,26 @@ class Run:
             todo = list(failures)
         return log, todo
 
+    def start_audit(self):
+        """CLAUDE_EDIT_RENDER_OVERLAP: the owner audit starts now, beside the plan and prepare, which it shares nothing with. Its verdict is still read before anything renders."""
+        if OVERLAP and self.audit_job is None:
+            self.audit_job = self.beside(self.audit_now)
+
     def owner_audit(self):
+        return self.audit_job.result() if self.audit_job is not None else self.audit_now()
+
+    def start_bed(self):
+        """CLAUDE_EDIT_RENDER_OVERLAP: the voice bed, which reads the project's voice and plan only, is mixed while the beats capture."""
+        if OVERLAP and self.bed_job is None:
+            self.bed_job = self.beside(self.bed_now)
+
+    def bed_now(self):
+        started = time.perf_counter()
+        bed = stitcher.audio_bed(self.project, self.root)
+        self.timed("audio_bed", started)
+        return bed
+
+    def audit_now(self):
         """Runs in the page before anything renders. A tween that reaches past its owner makes every key wrong, and no later check can see that on a beat it left alone."""
         conform = ROOT / "tools" / "beat_check" / "conform.py"
         if not conform.is_file():
@@ -395,9 +455,12 @@ class Run:
 
     def finish(self, change, tmp, failed=False):
         """Stitches, captures any reference the picture lacks, checks, and only then moves current.json. Returns the run's status."""
-        started = time.perf_counter()
-        bed = stitcher.audio_bed(self.project, self.root)
-        self.timed("audio_bed", started)
+        if self.bed_job is not None:
+            bed = self.bed_job.result()
+        else:
+            started = time.perf_counter()
+            bed = stitcher.audio_bed(self.project, self.root)
+            self.timed("audio_bed", started)
         if ownership.load(self.project) is None or project_stamp(self.project, self.map) != self.stamp:
             raise Refused("the project changed during this render: nothing was stitched")
         started = time.perf_counter()
@@ -444,8 +507,19 @@ class Run:
         return check_status([sys.executable, str(tool), str(picture), "--project", str(self.project), "--store", str(self.root)], CHECK_SECONDS)
 
     def run_checks(self, picture, beats):
-        """Workstream C's two checks: each one's status, and the names of any that did not run to the end. A tool that is not there, or that hangs, is UNVERIFIED and unfinished, never a pass."""
-        results = {"source": self.source_check(picture, beats), "output": self.output_check(picture)}
+        """Workstream C's two checks: each one's status, and the names of any that did not run to the end. A tool that is not there, or that hangs, is UNVERIFIED and unfinished, never a pass.
+        The source check opens the page; the output check reads only the file, the segments and the references, all written before either starts."""
+        if OVERLAP:
+            output = self.beside(self.output_check, picture)
+            source = self.source_check(picture, beats)
+            self.cpu_tail("source check")
+            results = {"source": source, "output": output.result()}
+        elif self.hold is not None:
+            source = self.source_check(picture, beats)
+            self.cpu_tail("source check")
+            results = {"source": source, "output": self.output_check(picture)}
+        else:
+            results = {"source": self.source_check(picture, beats), "output": self.output_check(picture)}
         return {name: r[0] for name, r in results.items()}, [name for name, r in results.items() if not r[1]]
 
     def recheck_references(self, change, record, picture, tmp):
@@ -459,7 +533,9 @@ class Run:
         beats = [self.beats[b] for b in suspects]
         for beat in beats:
             self.forget_refs(beat)
+        self.gpu_again()  # CLAUDE_EDIT_LOCK_TAIL: the browser again, so the lock again
         self.recapture(tmp, beats, None, "recheck-refs")
+        self.cpu_tail("references recaptured")
         change["references_recaptured"] = suspects
         change["references_missing"] = sorted({j["frame"] for j in self.ref_jobs(list(self.beats.values()))})
         status, finished = self.output_check(picture)
@@ -469,6 +545,8 @@ class Run:
     def close(self, change, status, wall):
         change.update({"status": status, "composition_rev": self.map["composition_rev"], "lock_revision": self.lock["revision"], "profile": self.profile["name"], "workers": self.workers,
                        "wall_s": round(wall, 2), "timings": self.timings, "worker_results": getattr(self, "worker_results", [])})
+        if self.hold is not None:
+            change["gpu_lock"] = self.hold.record()
         path = store.next_change(self.root)
         store.write_json(path, change)
         summary = {k: v for k, v in change.items() if k not in ("rounds", "reasons", "worker_results", "invalidate")}
@@ -491,6 +569,7 @@ def damaged(run, todo):
 
 
 def draft(run, args, tmp, started):
+    run.start_audit()
     run.ensure_plan()
     run.prepare(tmp)
     todo = list(run.beats) if args.force else [b for b in run.beats if not run.stored(b)]
@@ -517,6 +596,7 @@ def change_cmd(run, args, tmp, started):
     if not old_map or not old_stitch:
         raise Refused(f"stitched record is damaged: {old_dir}")
     invalidated = ownership.invalidate(old_map, run.map, run.lock)
+    run.start_audit()
     run.ensure_plan()
     run.prepare(tmp)
     old_keys = {b["beat_id"]: b["key"] for b in old_stitch["beats"]}
@@ -535,6 +615,8 @@ def render_and_finish(run, change, tmp, todo, started, stitch_after=True, failed
         change.update(would_render=todo, rendered=[], reused=[], rounds=[])
         print(f"stopped before rendering: the owner audit is {change['owner_audit']}", flush=True)
         return run.close(change, "FAIL", time.perf_counter() - started)
+    if stitch_after:
+        run.start_bed()
     rounds, unresolved = run.render(tmp, todo) if todo else ([], [])
     change["rounds"] = rounds
     change["retried"] = sorted({b for r in rounds[1:] for b in r["beats"]})
@@ -555,6 +637,7 @@ def render_and_finish(run, change, tmp, todo, started, stitch_after=True, failed
 
 
 def stitch_cmd(run, args, tmp, started):
+    run.start_audit()
     run.ensure_plan()
     run.prepare(tmp)
     return render_and_finish(run, {"kind": "stitch", "rendered": [], "reused": list(run.beats)}, tmp, [], started)
@@ -600,8 +683,13 @@ def main(argv=None):
     # One render at a time across sessions (added 2026-11-16): four sessions asking for review renders together would
     # otherwise split the 16 threads four ways and all finish late. A final run under autofinal already holds the lock,
     # so held() passes straight through there.
-    queue = contextlib.nullcontext() if args.no_queue else gpu_lock.held(f"{args.profile} {args.command} {Path(run.root).parent.name}")
-    with queue:
+    # --no-queue still makes a final candidate (tools/beat_review/prefinal.py) stop for it: gpu_lock.nudge does nothing when none holds the lock.
+    queue = gpu_lock.nudge(f"{args.profile} {args.command} {Path(run.root).parent.name}") if args.no_queue else gpu_lock.held(f"{args.profile} {args.command} {Path(run.root).parent.name}")
+    if LOCK_TAIL and not args.no_queue:  # under an outer holder (a final under autofinal) the Hold does nothing, as held() passes through
+        queue = gpu_lock.scoped(f"{args.profile} {args.command} {Path(run.root).parent.name}")
+    with queue as hold:
+        if isinstance(hold, gpu_lock.Hold) and not hold.outer:
+            run.hold = hold
         return locked_main(run, args, started)
 
 
@@ -619,6 +707,7 @@ def locked_main(run, args, started):
         print("REFUSED:", e)
         return 2
     finally:
+        run.drain()
         unthrottle()
         store.clear_tmp(run.root)
         store.unlock(run.root)

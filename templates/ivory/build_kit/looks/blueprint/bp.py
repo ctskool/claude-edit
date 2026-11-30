@@ -1,7 +1,7 @@
 """Blueprint engine (Python side): drafting primitives, the HyperFrames project it writes, the sound mix, render via HyperFrames.
 A short is a spec module (see examples/rea.py) that defines its regions and keyed moves and calls bp.main(spec).
 Not a build.py look: the whole short is hand-built on this engine (LOOK.md beside this file)."""
-import asyncio, json, math, pathlib, shutil, subprocess, sys, wave
+import asyncio, json, math, os, pathlib, shutil, subprocess, sys, wave
 import numpy as np
 KIT = pathlib.Path(__file__).parent
 REPO = KIT.parents[4]
@@ -277,7 +277,8 @@ def run(spec, argv, build, engine):
       check | stills 3.9 8.2 ... | render [4k]     as before: <OUT>/<NAME>[_4k30].mp4
       player                                       review render at 1080, loaded into the beat review player (tools/look_player.py)
       player --partial b04 b05                     experimental, slower than `player` today: only those beats filmed again (look_player.picture)
-      final <composition_rev> [4k]                 the final of the approved composition, 1080p30 (4K30 with `4k`); his Approve click runs this (autofinal.py)"""
+      final <composition_rev> [4k]                 the final of the approved composition, 1080p30 (4K30 with `4k`); his Approve click runs this (autofinal.py)
+      promote <composition_rev> <picture_sha>      LOOK_PROMOTE=1 only: that 1080p30 final from the kept review render, no second render (look_player.promote)"""
     out = build(spec)
     cmd = argv[0]
     if cmd == "check":
@@ -292,16 +293,40 @@ def run(spec, argv, build, engine):
         import look_player
         if cmd == "player":
             import gpu_lock
-            with gpu_lock.held(f"review render {spec.NAME}"):
+            if os.environ.get("CLAUDE_EDIT_LOCK_TAIL") == "1":
+                # The lock only while HyperFrames runs (its render and its stills check are the browser), as render() above does. Cutting the
+                # beats, the audio, the join and finish.py are libx264 and loudnorm on the CPU, so another render need not wait for them.
                 if argv[1:] and argv[1] != "--partial":
                     sys.exit("`player` takes no beats: it renders the whole short. `player --partial b04 ...` exists but is slower today (tools/look_player.py)")
-                mp4 = look_player.picture(spec, out, hf, finish, argv[2:])
+
+                def hf_locked(args, cwd):
+                    with gpu_lock.held(f"review render {spec.NAME}"):
+                        return hf(args, cwd)
+                mp4 = look_player.picture(spec, out, hf_locked, finish, argv[2:])
+            else:
+                with gpu_lock.held(f"review render {spec.NAME}"):
+                    if argv[1:] and argv[1] != "--partial":
+                        sys.exit("`player` takes no beats: it renders the whole short. `player --partial b04 ...` exists but is slower today (tools/look_player.py)")
+                    mp4 = look_player.picture(spec, out, hf, finish, argv[2:])
             look_player.load(spec, mp4, engine)
         else:
             if look_player.file_hash(out / "index.html") != argv[1]:
                 sys.exit("the spec no longer builds the approved composition: load it again with `player` and have him approve that")
             k4 = argv[2:3] == ["4k"]
             print(f"built {'4k30' if k4 else '1080p30'}:", render(spec, out, k4, tag="_final1080"))
+    elif cmd == "promote":
+        # LOOK_PROMOTE=1 only (autofinal.py tries it before `final`): the 1080p30 final finished from the kept whole render the approved
+        # picture was cut from, with no second render; refuses unless that render and every input are exactly as they were (look_player.promote)
+        sys.path.insert(0, str(REPO / "tools"))
+        import look_player
+        if not look_player.promote_enabled():
+            sys.exit(f"promote is off ({look_player.PROMOTE_ENV}=0 is set): use `final <rev>`")
+        if len(argv) < 3 or look_player.file_hash(out / "index.html") != argv[1]:
+            sys.exit("the spec no longer builds the approved composition: load it again with `player` and have him approve that")
+        try:
+            print("built 1080p30:", look_player.promote(spec, out, finish, argv[1], argv[2]))
+        except look_player.Refused as e:
+            sys.exit(f"promote refused: {e}")
     else:
         sys.exit(f"unknown command {cmd}: check | stills | render [4k] | player | final <rev> [4k]")
 

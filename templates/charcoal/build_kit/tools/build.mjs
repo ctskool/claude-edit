@@ -18,7 +18,14 @@ const range = (process.argv.find((a) => a.startsWith("--range=")) || "").split("
 // one HyperFrames call renders every designed slice, and render_slices.py cuts the result into slices and lays the
 // face window over each with ffmpeg (as it does for footage slices). Only for slices whose window does not move.
 const reel = (process.argv.find((a) => a.startsWith("--reel=")) || "").split("=")[1];
-const noVoice = !!reel || process.argv.includes("--no-voice");   // slice renders never use the page's audio
+// --move-reel=id,id,...  [2026-11-29, only render_slices.py with RENDER_SLICES_MOVE_REEL on passes it] those
+// scenes back to back in one page as --reel does, but WITH the face window drawn by the browser, exactly as --range draws
+// it: the window's places and glides on the whole video's clock, and one <video> per run of scenes that follow each other
+// in the video, each showing the face frames of its own stretch. For the slices whose window moves (pg.moves): one
+// HyperFrames call for all of them instead of one each.
+const moveReel = (process.argv.find((a) => a.startsWith("--move-reel=")) || "").split("=")[1];
+const list = reel || moveReel;   // the scenes of a reel of either kind
+const noVoice = !!list || process.argv.includes("--no-voice");   // slice renders never use the page's audio
 // --range takes the times the sections were written with (as in tools/sections.json) and maps them to today's cut.
 const [A0, B0] = range ? range.split(",").map(Number).map(mapT) : [0, END];
 // A chapter's window is snapped to whole frames, so chapters join with no drift against the voice track.
@@ -50,17 +57,22 @@ if (range) {
   if (cut.length) throw new Error("--range cuts through scenes: " + cut.map((s) => s.id).join(", "));
   for (const s of all) if (!inRange.includes(s)) fs.unlinkSync(`compositions/${s.id}.html`);
 }
-let SEG = null, shown = inRange;
-if (reel) {
-  shown = reel.split(",").map((id) => { const s = all.find((x) => x.id === id); if (!s) throw new Error("--reel: no scene " + id); return s; });
+let SEG = null, RUNS = null, shown = inRange;
+if (list) {
+  shown = list.split(",").map((id) => { const s = all.find((x) => x.id === id); if (!s) throw new Error((reel ? "--reel" : "--move-reel") + ": no scene " + id); return s; });
   for (const s of all) if (!shown.includes(s)) fs.unlinkSync(`compositions/${s.id}.html`);
   // SEG: [first frame in the reel, first frame in the video, frames] per scene
   let R = 0; SEG = shown.map((s) => { const a = snapF(s.start), n = snapF(s.end) - a, g = [R, a, n]; R += n; return g; });
+  // RUNS (--move-reel): scenes that follow each other in the video share one face <video> ([reel frame, video frame, frames])
+  if (moveReel) {
+    RUNS = [];
+    for (const g of SEG) { const p = RUNS[RUNS.length - 1]; if (p && p[1] + p[2] === g[1]) p[2] += g[2]; else RUNS.push([...g]); }
+  }
 }
-const LEN = reel ? Math.floor((SEG.reduce((a, g) => a + g[2], 0) / FPS) * 10000 + 1e-6) / 10000 : Math.floor((B - A) * 10000 + 1e-6) / 10000; // truncated, so it never rounds up to an extra frame
+const LEN = list ? Math.floor((SEG.reduce((a, g) => a + g[2], 0) / FPS) * 10000 + 1e-6) / 10000 : Math.floor((B - A) * 10000 + 1e-6) / 10000; // truncated, so it never rounds up to an extra frame
 // a reel scene starts on its first frame (never a hair after it) and ends inside its last one
-const hostAt = (s, i) => reel ? Math.floor((SEG[i][0] / FPS) * 1e5) / 1e5 : r3(Math.max(0, s.start - A));
-const hostDur = (s, i) => r3(reel ? Math.min(s.end - s.start, Math.floor((SEG[i][2] / FPS) * 1000) / 1000) : s.end - s.start);
+const hostAt = (s, i) => list ? Math.floor((SEG[i][0] / FPS) * 1e5) / 1e5 : r3(Math.max(0, s.start - A));
+const hostDur = (s, i) => r3(list ? Math.min(s.end - s.start, Math.floor((SEG[i][2] / FPS) * 1000) / 1000) : s.end - s.start);
 
 // The ASCII ground: a strip of characters, wider than the frame so it can drift for the whole video.
 const DRIFT = Math.round((END / 30) * 200);
@@ -83,6 +95,18 @@ for (let j = 0; j < ROWS; j++) {
 const PLACE = { stag: "{ x: 1400, y: 372, scale: 0.9833 }", pipT: "{ x: 1512, y: 48, scale: 0.75 }", pip: "{ x: 1512, y: 582, scale: 0.75 }", pipL: "{ x: 48, y: 582, scale: 0.75 }", inset: "{ x: 1424, y: 500, scale: 0.8333 }", cell: "{ x: 1428, y: 411, scale: 0.925 }", mid: "{ x: 1428, y: 305, scale: 0.925 }", right: "{ x: 1344, y: 206, scale: 1 }", corner: "{ x: 1566, y: 538, scale: 0.5375 }", left: "{ x: 96, y: 206, scale: 1 }" };
 faces.sort((a, b) => a.t - b.t);
 if (!faces.length) faces.push({ t: 0, place: "right", dur: 0 });
+// [2026-11-29, measured on a copy of 1128-design-god: 63 moving-window slices became 18 and the
+// first 1080p render went from 1802 s to 1177 s] Two things made a scene count as a moving-window slice (rendered alone,
+// the slow route) when its window never moves. (1) A hard cut written a hair before the next scene's start
+// (face(nextStart - 0.01, place, 0)) sat inside the scene before it, and could show the window in its new place on that
+// scene's last frame. It now belongs to the scene it was written for and happens on that scene's first frame.
+// (2) An entry that names the place the window is already in.
+{
+  const STARTS = all.map((s) => s.start);
+  for (const f of faces) if (!f.dur) { const st = STARTS.find((x) => x > f.t && x - f.t <= 0.015); if (st !== undefined) f.t = st; }
+  faces.sort((a, b) => a.t - b.t);
+  for (let i = faces.length - 1; i > 0; i--) if (faces[i].place === faces[i - 1].place) faces.splice(i, 1);
+}
 const moves = [];
 let cur = faces[0].place === "off" ? "right" : faces[0].place, visible = faces[0].place !== "off";
 for (const f of faces.slice(1)) {
@@ -97,7 +121,7 @@ for (const f of faces.slice(1)) {
   cur = f.place;
 }
 const first = faces[0].place === "off" ? "right" : faces[0].place;
-if (!range && !want && !reel) {
+if (!range && !want && !list) {
   // The whole video must be covered with no gaps before chapters are cut from it.
   if (Math.abs(scenes[0].start) > 0.002) throw new Error(`the first scene starts at ${scenes[0].start}, not 0`);
   for (let i = 1; i < scenes.length; i++) if (scenes[i].start > scenes[i - 1].end + 0.002) throw new Error(`gap between ${scenes[i - 1].id} (ends ${scenes[i - 1].end}) and ${scenes[i].id} (starts ${scenes[i].start})`);
@@ -107,7 +131,7 @@ if (!range && !want && !reel) {
   fs.writeFileSync(new URL("./sections.json", import.meta.url), JSON.stringify({ sections }, null, 1));
 }
 fs.writeFileSync(new URL("./clips.json", import.meta.url), JSON.stringify(clips, null, 1)); // tools/make_clips.py cuts these
-if (!range && !want && !reel) {
+if (!range && !want && !list) {
   // tools/slices.json: one render slice per scene. `key` changes only when that scene's picture changes: its own page,
   // where the face window is during it, its length, the media revision (video.json media_rev: bump it after a re-cut),
   // or this file. A timing change earlier in the video leaves a later slice's key alone, so its render is re-used.
@@ -144,7 +168,7 @@ if (!range && !want && !reel) {
   });
   fs.writeFileSync(new URL("./slices.json", import.meta.url), JSON.stringify(slices, null, 1));
 }
-if (!range && !want && !reel) fs.writeFileSync("faces.json", JSON.stringify(faces.map((f) => ({ t: f.t, place: f.place })), null, 1)); // for the review player's layout lane
+if (!range && !want && !list) fs.writeFileSync("faces.json", JSON.stringify(faces.map((f) => ({ t: f.t, place: f.place })), null, 1)); // for the review player's layout lane
 
 fs.writeFileSync("index.html", `<!doctype html>
 <!-- Generated by tools/build.mjs. Edit tools/sections/*.mjs or tools/kit.mjs and re-run it. -->
@@ -162,7 +186,8 @@ fs.writeFileSync("index.html", `<!doctype html>
       #ground-clip { position: absolute; left: 0; top: 884px; width: 1920px; height: 216px; overflow: hidden; z-index: 1; }
       #ground { position: absolute; left: 0; top: 0; white-space: pre; font: 500 22px/24px "Geist Mono", monospace; color: #77736a; }
       #facewin { position: absolute; left: 0; top: 0; z-index: 3; width: 480px; height: 600px; overflow: hidden; border-radius: ${CFG.face?.radius ?? 0}px; background: #111; box-shadow: ${CFG.face?.ring || "0 0 0 4px #1a1917, 0 0 0 5px #423f3b, 0 30px 60px -20px rgba(0,0,0,.8)"}; }
-      #face { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+      #face { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }${moveReel ? `
+      #facewin > video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }` : ""}
       .scene { z-index: 2; }
     </style>
   </head>
@@ -172,7 +197,10 @@ fs.writeFileSync("index.html", `<!doctype html>
       <div id="ground-clip" data-layout-ignore><pre id="ground">${ground}</pre></div>
 
 ${shown.map((s, i) => `      <div id="${s.id}" class="scene" data-composition-id="${s.id}" data-composition-src="compositions/${s.id}.html" data-start="${hostAt(s, i)}" data-duration="${hostDur(s, i)}" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>`).join("\n")}
-${reel ? "" : `
+${reel ? "" : moveReel ? `
+      <div id="facewin">
+${RUNS.map((g, k) => `        <video id="face-r${k}" class="clip" src="assets/face.mp4" data-start="${Math.floor((g[0] / FPS) * 1e5) / 1e5}" data-duration="${Math.floor((g[2] / FPS) * 10000 + 1e-6) / 10000}" data-media-start="${r3(g[1] / FPS + 0.004)}" data-track-index="0" muted playsinline></video>`).join("\n")}
+      </div>` : `
       <div id="facewin">
         <video id="face" class="clip" src="assets/face.mp4" data-start="0" data-duration="${LEN}" data-media-start="${r3(A + 0.004)}" data-track-index="0" muted playsinline></video>
       </div>`}${noVoice ? "" : `
@@ -185,7 +213,7 @@ ${reel ? "" : `
 ${reel ? "" : `      gsap.set("#facewin", { transformOrigin: "0 0", ...${PLACE[first]}${faces[0].place === "off" ? ", opacity: 0" : ""} });
 `}      tl.fromTo("#ground", { x: 0 }, { x: -${DRIFT}, duration: ${END}, ease: "none" }, 0);
 ${reel ? "" : moves.join("\n")}
-${reel ? `      const main = gsap.timeline({ paused: true });
+${list ? `      const main = gsap.timeline({ paused: true });
       // a reel: each scene's frames show the second of the video they belong to (the ground is where the video has it)
       const SEG = ${JSON.stringify(SEG)}, FPS = ${FPS}, clock = { u: 0 };
       const sync = () => { const t = main.time(), f = Math.floor(t * FPS + 1e-4); let g = SEG[0]; for (const x of SEG) if (x[0] <= f) g = x; tl.time(g[1] / FPS + (t - g[0] / FPS), false); };

@@ -158,17 +158,27 @@ def o5_samples(root, record, lock, picked, suspects, width, height, events):
                   max_block=max(blocks) if blocks else None, block_max=sentinel.BLOCK_MAX)
 
 
-def o6_gates(path, width, is_final):
+def gates_args(band, pack):
+    """What decides a gates.py report besides the file: its band and pack (the rest are gates.py's own defaults)."""
+    return {"band": band, "pack": pack}
+
+
+def o6_gates(path, width, is_final, done=None):
+    """done: a gates.py report deliver.py already made (switch CLAUDE_EDIT_DELIVER_DEDUP), {"sha256", "args", "report"}. It stands in
+    for running gates.py again only when it is of these exact bytes (sha256 read here, now) with these exact arguments. Otherwise, as before."""
     band = "0,0,1080,900" if is_final else "0,0,540,450"
     counted = ("black", "audio", "loudness", "true-peak") if is_final else ("black", "audio")
     skipped = () if is_final else ("frozen-band", "hold", "freeze", "layout-run")
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / "gates.json"
-        command = [sys.executable, str(GATES), str(path), "--band", band, "--json", str(out)] + (["--pack", "editorial"] if is_final else [])
-        r = subprocess.run(command, capture_output=True, text=True, encoding="utf8", errors="replace")
-        if r.returncode not in (0, 1, 2) or not out.is_file():
-            return result(UNVERIFIED, why=f"gates.py exited {r.returncode}: {r.stderr[-300:]}")
-        report = json.loads(out.read_text(encoding="utf8"))
+    if done and done.get("args") == gates_args(band, "editorial" if is_final else None) and done.get("sha256") == sound_mix.file_hash(path):
+        report = done["report"]
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "gates.json"
+            command = [sys.executable, str(GATES), str(path), "--band", band, "--json", str(out)] + (["--pack", "editorial"] if is_final else [])
+            r = subprocess.run(command, capture_output=True, text=True, encoding="utf8", errors="replace")
+            if r.returncode not in (0, 1, 2) or not out.is_file():
+                return result(UNVERIFIED, why=f"gates.py exited {r.returncode}: {r.stderr[-300:]}")
+            report = json.loads(out.read_text(encoding="utf8"))
     blocking = [f for f in report["findings"] if f["check"] in counted]
     warnings = [f for f in report["findings"] if f["check"] not in counted and f["check"] not in skipped and f["check"] not in ("loudness", "true-peak")]
     return result(FAIL if blocking else PASS, blocking=blocking, warnings=warnings, counted=list(counted), skipped=list(skipped), band=band,
@@ -242,9 +252,12 @@ def project_events(project, root, m):
     return [e for e in doc["events"] if "frame" in e]
 
 
-def check(path, project=None, root=None, scan=None):
+def check(path, project=None, root=None, scan=None, gates=None, o6_file=None):
     """scan: the rows, sampled frames and clip suspects of a file already decoded in full whose picture stream is byte for byte
-    this file's (final.check_delivered proves that by fingerprint). Without it, or when it sampled other frames, this file is decoded."""
+    this file's (final.check_delivered proves that by fingerprint). Without it, or when it sampled other frames, this file is decoded.
+    gates, o6_file: final.check_delivered's, only with CLAUDE_EDIT_DELIVER_DEDUP. gates is deliver.py's gates.py report, used by O6 only
+    if it is of the same bytes and arguments (o6_gates). o6_file is the 1080 wide copy O6 reads above 1080, which check_delivered set
+    O6 from anyway after this returned; None (always, with the switch off) reads this file."""
     path = Path(path).resolve()
     root = Path(root or path.parents[2])
     report = {"schema": 1, "check": "output", "file": str(path), "checks": {}}
@@ -296,7 +309,7 @@ def check(path, project=None, root=None, scan=None):
     report["checks"]["O4"] = o4_joins(record, rows, segments, path, lock, m, width)
     report["checks"]["O5"] = o5_samples(root, record, lock, picked, suspects, width, height, events or [])
     is_final = record["profile"] != "review"
-    report["checks"]["O6"] = o6_gates(path, width, is_final)
+    report["checks"]["O6"] = o6_gates(o6_file or path, width, is_final, done=gates) if (gates or o6_file) else o6_gates(path, width, is_final)
     if not is_final:
         report["checks"]["loudness"] = result(UNVERIFIED, why="the review bed is unmastered, because finish.py runs only in delivery")
     if events is None:

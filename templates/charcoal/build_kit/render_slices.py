@@ -40,9 +40,9 @@ import gpu_lock, qos_watch
 PRIO = 0        # Windows process priority for every ffmpeg and HyperFrames call (--background sets idle)
 
 
-def run(cmd, cwd, log):
+def run(cmd, cwd, log, env=None):
     with open(log, 'ab') as f:
-        return subprocess.run(cmd, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, shell=isinstance(cmd, str), creationflags=PRIO).returncode
+        return subprocess.run(cmd, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, shell=isinstance(cmd, str), creationflags=PRIO, env=env).returncode
 
 # One encoder for every slice (reports/2026-11-11-render-speed/part-2-gpu.md says how it was chosen): NVENC H.264, preset p4
 # with an 8-frame look-ahead, constant quality. cq 19 for screen and designed slices, 17 for his camera full frame: each
@@ -61,6 +61,23 @@ TAGS = ['-colorspace:v', 'bt709', '-color_primaries:v', 'bt709', '-color_trc:v',
 # The reel is only an intermediate: encoded by NVENC so the CPU stays on frame capture, at a quality well above the slices'.
 REEL_ARGS = '--gpu --crf 10'
 REEL_FRAMES = 9000          # frames per HyperFrames call at most (5 min of designed slices): keeps a failed call affordable
+# The three switches below are on by default only on Windows, where they were measured (2026-11-29); elsewhere each is off unless its
+# variable is 1. Each =0 is the old path.
+ON_HERE = '1' if sys.platform == 'win32' else '0'
+# [2026-11-29, RENDER_SLICES_JOIN_FIRST] finish the ffmpeg cuts of one reel before the browser draws the next:
+# reel 2 of a test ran at 16 frames a second beside reel 1's cuts, reel 1 at 27 alone.
+JOIN_FIRST = os.environ.get('RENDER_SLICES_JOIN_FIRST', ON_HERE) != '0'   # [Chase, 2026-11-29: "Yes, turn them on"]; =0 is the old order
+# [2026-11-29, RENDER_SLICES_MOVE_REEL] the moving-window slices (`page` below) as reels too:
+# `build.mjs --move-reel=` lays them back to back in one page WITH the face window drawn by the browser as --range draws
+# it, one HyperFrames call per REEL_FRAMES, and each slice is cut out of it with no window added. A project whose
+# build.mjs has no --move-reel, or a call that fails, renders those slices one by one as before.
+MOVE_REEL = os.environ.get('RENDER_SLICES_MOVE_REEL', ON_HERE) != '0'   # =0 renders each moving-window slice alone
+# [2026-11-29, RENDER_SLICES_HF_ENV] HyperFrames 0.9.13 settings for every hyperframes call (reel, move reel, page): the
+# design-god copy went 993 s -> 859 s with them, frames within the noise floor. They are read from HyperFrames' dist, not its
+# documented options, and were only ever tried on Windows. A value already set in the environment is kept.
+HF_ENV = {'HF_CAPTURE_PARALLEL_STREAM': 'true', 'PRODUCER_FORCE_SCREENSHOT': 'true', 'HF_CHROME_MEMORY_SAMPLER': 'false',
+          'HYPERFRAMES_EXTRACT_CACHE_MAX_MB': '16384'}
+HF_RUN_ENV = {**HF_ENV, **os.environ} if os.environ.get('RENDER_SLICES_HF_ENV', ON_HERE) != '0' else None   # None: inherit as before
 
 
 def jsround(x): return math.floor(x + 0.5)
@@ -341,10 +358,11 @@ def main():
             cur.append(s)
         if cur: chunks.append(cur)
         for i, ch in enumerate(chunks):
+            if JOIN_FIRST: tasks.join()
             log = store / f'reel-{i}.log'; out = store / f'_reel-{i}.mp4'; t0 = time.time(); want = sum(s['frames'] for s in ch)
             if log.exists(): log.unlink()
             rc = run(['node', 'tools/build.mjs', '--reel=' + ','.join(s['id'] for s in ch)], w, log)
-            if rc == 0: rc = run(f'npx hyperframes render --quiet{res} {REEL_ARGS} -o "{out}"', w, log)
+            if rc == 0: rc = run(f'npx hyperframes render --quiet{res} {REEL_ARGS} -o "{out}"', w, log, HF_RUN_ENV)
             got = frames(out); dt = time.time() - t0; spent['capture'] += dt
             print(f"reel {i + 1}/{len(chunks)}: {len(ch)} slices, {got}/{want} frames  {dt:5.0f}s  {'ok' if rc == 0 and got in (want, want + 1) else 'FAILED rc=' + str(rc)}", flush=True)
             if rc or got not in (want, want + 1):
@@ -360,11 +378,33 @@ def main():
                     with lock: pidx[pg['pkey']] = [kept.name, R, s['frames']]
                 tasks.put((s, page_base(out, R, (1920 * K, 1080 * K)), pg['win'], pg['place'], 'reel')); R += s['frames']
             with lock: pidx_p.write_text(json.dumps(pidx, indent=0))
+        if JOIN_FIRST: tasks.join()
+        if MOVE_REEL and pages and '--move-reel=' in (FULL / 'tools' / 'build.mjs').read_text(encoding='utf8'):
+            mchunks, cur = [], []
+            for s in pages:             # in the video's order, as todo is
+                if cur and sum(x['frames'] for x in cur) + s['frames'] > REEL_FRAMES: mchunks.append(cur); cur = []
+                cur.append(s)
+            if cur: mchunks.append(cur)
+            alone = []                  # slices of a move reel that failed: rendered one by one below
+            for i, ch in enumerate(mchunks):
+                if JOIN_FIRST and i: tasks.join()
+                log = store / f'mreel-{i}.log'; out = store / f'_mreel-{i}.mp4'; t0 = time.time(); want = sum(s['frames'] for s in ch)
+                if log.exists(): log.unlink()
+                rc = run(['node', 'tools/build.mjs', '--move-reel=' + ','.join(s['id'] for s in ch)], w, log)
+                if rc == 0: rc = run(f'npx hyperframes render --quiet{res} {REEL_ARGS} -o "{out}"', w, log, HF_RUN_ENV)
+                got = frames(out); dt = time.time() - t0; spent['capture'] += dt
+                ok = rc == 0 and got in (want, want + 1)
+                print(f"move reel {i + 1}/{len(mchunks)}: {len(ch)} slices, {got}/{want} frames  {dt:5.0f}s  {'ok' if ok else 'FAILED rc=' + str(rc) + ', rendering them one by one'}", flush=True)
+                if not ok: alone += ch; continue
+                R = 0
+                for s in ch:            # the window is in the picture already: nothing laid on
+                    tasks.put((s, page_base(out, R, (1920 * K, 1080 * K)), None, None, 'mreel')); R += s['frames']
+            pages = alone
         for s in pages:
             log = store / f"{s['id']}.log"; out = store / f"_page-{s['key']}.mp4"; t0 = time.time()
             if log.exists(): log.unlink()
             rc = run(['node', 'tools/build.mjs', f"--range={s['start']},{s['end']}", '--no-voice'], w, log)
-            if rc == 0: rc = run(f'npx hyperframes render --quiet{res} {REEL_ARGS} -o "{out}"', w, log)
+            if rc == 0: rc = run(f'npx hyperframes render --quiet{res} {REEL_ARGS} -o "{out}"', w, log, HF_RUN_ENV)
             spent['capture'] += time.time() - t0
             if rc or frames(out) not in (s['frames'], s['frames'] + 1):
                 with lock: bad.append(s['id'])
@@ -393,6 +433,7 @@ def main():
     unthrottle()
     for f in store.glob('_reel-*.mp4'): f.unlink()
     for f in store.glob('_page-*.mp4'): f.unlink()
+    for f in store.glob('_mreel-*.mp4'): f.unlink()
     # Kept browser renders no scene of today's build uses any more are deleted (a 4K reel is several GB).
     if not bad and not a.partial:
         live = {s['pg']['pkey'] for s in slices if s.get('pg') and s['pg'].get('pkey')}

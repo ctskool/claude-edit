@@ -522,11 +522,14 @@ def renderer_for(spec_name, home):
     return SPECS[spec_name]["profile"]
 
 
-def build(project, spec_name, workers, swaps=None):
-    """Refuses first, because a whole final is a long wait. Returns the record in the bundle."""
+def build(project, spec_name, workers, swaps=None, candidate=False):
+    """Refuses first, because a whole final is a long wait. Returns the record in the bundle.
+    candidate=True is prefinal.py's build while he still reviews: the same build with no approval record yet. Nothing it makes is delivered until
+    his click, and prefinal.promote runs approval_of then."""
     project = Path(project).resolve()
     m, lock = built(project)
-    approval_of(project, m["composition_rev"], lock["revision"])
+    if not candidate:
+        approval_of(project, m["composition_rev"], lock["revision"])
     started = time.perf_counter()
     home = freeze(project)
     if SPECS[spec_name]["fps"] != lock["fps"] or (swaps or {}).get("swaps"):
@@ -541,6 +544,8 @@ def build(project, spec_name, workers, swaps=None):
         raise Refused(f"the render stopped with exit {code}: see {root / 'changes'}")
     record = {"schema": 1, "spec": spec_name, "profile": name, "picture": entry["file"], "file_sha256": entry["file_sha256"], "composition_rev": entry["composition_rev"], "render_exit": code, "status": entry["status"],
               "prepare_s": prepared, "wall_s": round(time.perf_counter() - started, 1), "workers": workers}
+    if candidate:
+        record["candidate"] = True  # built before any approval: only prefinal.promote may deliver it
     store.write_json(home / BUILD, record)
     print(f"built {spec_name}: {entry['file']}")
     return record
@@ -638,8 +643,9 @@ def validate_decoded(seen, project=None):
     return len(rows)
 
 
-def accept(project, picture, reviewed_final=True, listed=()):
-    """Everything that must hold before deliver.py binds this picture. For a reviewed final: a frozen bundle intact, its derivative record if it is one, the complete profile of its spec, and the approval record."""
+def accept(project, picture, reviewed_final=True, listed=(), candidate=False):
+    """Everything that must hold before deliver.py binds this picture. For a reviewed final: a frozen bundle intact, its derivative record if it is one, the complete profile of its spec, and the approval record.
+    candidate=True (deliver.py --candidate, prefinal.py only) leaves out the approval record, because there is none yet: prefinal.promote runs approval_of at his click."""
     project = Path(project).resolve()
     seen = validate_stitched(picture)
     record = seen["record"]
@@ -677,7 +683,7 @@ def accept(project, picture, reviewed_final=True, listed=()):
         now = ownership.load(project)
         if now is None or now["composition_rev"] != base_rev:
             raise Refused(f"the project is not at the approved composition {base_rev[:16]}: go back to it or approve this one")
-        seen["approval"] = approval_of(project, base_rev, base_lock)
+        seen["approval"] = None if candidate else approval_of(project, base_rev, base_lock)
     elif listed:
         raise Refused("listing a swap does not authorize it: a swap is a derivative revision of a reviewed final")
     frames = validate_decoded(seen, ed if reviewed_final else project)  # first: it adds seen["scan"], which the dict below must carry
@@ -712,14 +718,20 @@ def check_delivered(accepted, video):
     scan = accepted.pop("scan", None)
     mark = picture_fingerprint(video) if scan and scan.get("fingerprint") else None
     same = bool(mark) and mark == scan["fingerprint"] and scan.get("of") == record["file_sha256"]
-    report = checks.check(target, accepted["project"], root, scan={**scan, "delivered_fingerprint": mark} if same else None)
-    scan = None
     width = accepted["profile"]["width"]
+    # gates: deliver.py's own gates.py report, there only with CLAUDE_EDIT_DELIVER_DEDUP. O6 then reads it instead of running gates.py
+    # again when it is of the same bytes and arguments (output.o6_gates checks both). Above 1080 wide, O6 reads the 1080 copy in the
+    # first place, where it was going to be set from below, instead of a gates.py run on the full-size file that was then replaced.
+    gates = accepted.get("gates")
+    early = accepted.get("proxy") if gates and width > max(checks.FLASH_WIDTHS) else None
+    scanned = {**scan, "delivered_fingerprint": mark} if same else None
+    report = checks.check(target, accepted["project"], root, scan=scanned, gates=gates, o6_file=early) if gates else checks.check(target, accepted["project"], root, scan=scanned)
+    scan = scanned = None
     if width > max(checks.FLASH_WIDTHS) and "O4" in report["checks"]:
         small = accepted.get("proxy") or proxy_of(video, folder / "proxy-1080.mp4")
         o4, flash = report["checks"]["O4"], checks.flash(small, accepted["lock"], accepted["map"], 1080)
         o4.update(flash=flash, status=checks.worst([checks.FAIL if o4["problems"] else checks.PASS, flash["status"]]))
-        report["checks"]["O6"] = checks.o6_gates(small, 1080, True)
+        report["checks"]["O6"] = checks.o6_gates(small, 1080, True, done=gates) if gates else checks.o6_gates(small, 1080, True)
         checks.apply_waivers(report, checks.waivers_of(accepted["project"], root), {**record, "file_sha256": digest})
         report["status"] = checks.worst(c["status"] for name, c in report["checks"].items() if name != "O7")
         report["proxy"] = str(small)
@@ -735,6 +747,7 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, required=True)
     ap.add_argument("--swaps", help="JSON: {\"swaps\": [{path, file, source, why, authorized_by}]}")
     ap.add_argument("--beats", help="probe: comma-separated beats")
+    ap.add_argument("--candidate", action="store_true", help="build: prefinal.py's candidate, before his click. No approval record is read; nothing it makes is delivered without one")
     a = ap.parse_args(argv)
     swaps = store.read_json(a.swaps) if a.swaps else None
     if a.swaps and swaps is None:
@@ -743,7 +756,7 @@ def main(argv=None):
     unthrottle = qos_watch.start()  # the 4K build is the slowest render a short has: keep its Chrome workers off the efficiency cores
     try:
         if a.command == "build":
-            build(a.project, a.spec, a.workers, swaps)
+            build(a.project, a.spec, a.workers, swaps, candidate=a.candidate)
         else:
             probe(a.project, a.spec, a.workers, a.beats.split(","), swaps)
     except (ValueError, OSError, subprocess.SubprocessError) as e:

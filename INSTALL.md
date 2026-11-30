@@ -163,7 +163,7 @@ Claude cuts the take and **stops for your cut listen**: it opens the cut review 
 
 Run only one render at a time on a machine.
 
-A test suite ships too. It is optional: `python -m pip install pytest`, then `python -m pytest tools/tests -q` (about eight minutes; tests that need the author's own edits skip).
+A test suite ships too. It is optional: `python -m pip install pytest`, then `python -m pytest tools/tests -q` (about eleven minutes; tests that need the author's own edits skip).
 
 ## Optional extras
 

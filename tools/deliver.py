@@ -17,6 +17,10 @@ from doctor import npm_command
 from paths import project_root
 ROOT = project_root()
 TOOLS = ROOT / "tools"
+# CLAUDE_EDIT_DELIVER_DEDUP, read once (gates.py and finish.py read it too, in their own processes): the output check's O6 reuses the
+# gates.py report made below when it is of the same bytes and arguments, instead of running gates.py on them a second time. =0 is the old path.
+# On by default only on Windows, where it was measured (2026-11-29) [Chase]; elsewhere it is off unless the variable is 1.
+DEDUP = os.environ.get("CLAUDE_EDIT_DELIVER_DEDUP", "1" if sys.platform == "win32" else "0") != "0"
 
 
 def run(args, **kwargs):
@@ -156,10 +160,17 @@ def deliver(a):
         raise ValueError("a reviewed project's final needs --stitched, from tools/beat_review/final.py build, which needs the approval record")
     if swaps and not stitched:
         raise ValueError("listing a swap does not authorize it: a swap is a derivative revision, from tools/beat_review/final.py")
+    candidate = bool(getattr(a, "candidate", False))
+    if candidate:
+        # prefinal.py's candidate final, made while he still reviews: every step and check as below, with no approval record yet, into its
+        # own folder and never out/. Only prefinal.promote moves it to out/, after approval_of passes at his click.
+        staged = Path(getattr(a, "out", None) or ".").resolve()
+        if not (stitched and a.mode == "final" and getattr(a, "out", None) and len(staged.parents) > 3 and staged.parents[1].name == "prefinal" and staged.parents[3] == ROOT / "work"):
+            raise ValueError("--candidate is prefinal.py's: a stitched final into work/<id>/prefinal/<candidate>/out, never out/")
     if stitched:
         sys.path.insert(0, str(TOOLS / "beat_review"))
         import final as final_path
-        accepted = final_path.accept(project, stitched, a.mode == "final", swaps)
+        accepted = final_path.accept(project, stitched, a.mode == "final", swaps, candidate=candidate) if candidate else final_path.accept(project, stitched, a.mode == "final", swaps)
         project = accepted["project"]
     selected_revision = None
     if (project / "selection.json").is_file():
@@ -174,7 +185,7 @@ def deliver(a):
             raise ValueError("selection changed during delivery; rebuild the acknowledged selection")
     if Path(a.base).name != a.base or a.base in (".", ".."):
         raise ValueError("base must be a filename without directories")
-    out = ROOT / "out"
+    out = staged if candidate else ROOT / "out"
     out.mkdir(exist_ok=True)
     renders = project / "renders"
     renders.mkdir(exist_ok=True)
@@ -251,10 +262,14 @@ def deliver(a):
         if accepted and bound["width"] > 1080:  # gates.py's bands are 1080x1920 pixels
             gated = accepted["proxy"] = final_path.proxy_of(video, renders / (a.base + ".proxy-1080.mp4"))
         gate_cmd = [sys.executable, str(TOOLS / "gates.py"), str(gated), "--band", "0,0,1080,900", "--pack", "editorial", "--json", str(gates_path)]
+        gated_sha = sound.file_hash(gated) if DEDUP and accepted else None  # the bytes gates.py is about to read
         gate = subprocess.run(gate_cmd, capture_output=True, text=True)
         if gate.returncode not in (0, 1, 2) or not gates_path.is_file():
             raise ValueError(f"gates.py could not run: {gate.stderr}")
         g = json.loads(gates_path.read_text(encoding="utf8"))
+        if gated_sha:
+            # for final_path.check_delivered: band and pack as gate_cmd above; output.o6_gates hashes its file again before it uses this
+            accepted["gates"] = {"sha256": gated_sha, "args": {"band": "0,0,1080,900", "pack": "editorial"}, "report": g}
         # HOUSE.md makes motion findings warn-only. Audio/black findings still block delivery.
         blocking = [f for f in g["findings"] if f["check"] in ("black", "audio", "loudness", "true-peak")]
         checks["gates"] = {"exit_code": gate.returncode, "report": str(gates_path), "verdict": g["verdict"], "findings": g["findings"], "blocking": blocking}
@@ -319,6 +334,8 @@ if __name__ == "__main__":
     ap.add_argument("--fps", type=float)
     ap.add_argument("--resolution", choices=["portrait", "portrait-4k", "landscape", "landscape-4k", "square", "square-4k"])
     ap.add_argument("--source-swap", action="append", nargs="+", default=[])
+    ap.add_argument("--candidate", action="store_true", help="tools/beat_review/prefinal.py only: a final candidate before his click, into --out")
+    ap.add_argument("--out", help="with --candidate: work/<id>/prefinal/<candidate>/ (never out/)")
     a = ap.parse_args()
     try:
         sys.exit(deliver(a))

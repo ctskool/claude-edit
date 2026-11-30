@@ -157,8 +157,32 @@ def make_handler(project, api=None):
     native = NativeJobs(project, api)
     sound = SoundJobs(project, api)
     stills = {}
+    kicks = {"at": 0.0, "busy": False}
+
+    def kick_prefinal():
+        """With tools/beat_review/prefinal.py's switch on, keeps a final candidate for the picture he is watching, at most every 20 s, off the request thread. Off: nothing."""
+        if kicks["busy"] or time.time() - kicks["at"] < 20 or getattr(api, "__name__", "") != "review":
+            return
+        kicks["at"] = time.time()
+        try:
+            import prefinal
+        except Exception:
+            return
+        if not prefinal.enabled():
+            return
+        kicks["busy"] = True
+
+        def go():
+            try:
+                prefinal.kick(project)
+            except Exception as e:  # a candidate only ever saves time
+                print("prefinal:", e, flush=True)
+            finally:
+                kicks["busy"] = False
+        threading.Thread(target=go, daemon=True).start()
 
     def payload():
+        kick_prefinal()
         state = api.state(project)
         sha = (state.get('picture') or {}).get('file_sha256')
         stills.update({str(n.get('id')): n['still'] for n in state.get('notes') or [] if n.get('still')})

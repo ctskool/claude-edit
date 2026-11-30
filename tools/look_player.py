@@ -25,7 +25,7 @@ The spec's own `player` command renders and calls load(); nothing here is run by
 Notes are a normal round: review.freeze(project), edit the spec, `player` again, review.close_round(project, done=[...]).
 His Approve click starts the final, 1080p30 unless he asked for 4K (autofinal.py runs the spec's `final`).
 """
-import json, shutil, subprocess, sys
+import json, os, shutil, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -204,14 +204,31 @@ def picture(spec, out, hf, finish, names=()):
     elif meta["ranges"] != ranges:
         why = "the beats moved"
     raw = out / "renders" / f"{spec.NAME}_raw.mkv"
+    bind = None
+    if promote_enabled():
+        (out / "renders" / BIND).unlink(missing_ok=True)   # only a whole render below writes a new one
     if why:
         print(f"whole render: {why}")
         whole = out / "renders" / f"{spec.NAME}_whole.mp4"
+        before = render_inputs(out) if promote_enabled() else None
         if hf(f'render -o "renders/{whole.name}"', out):
             sys.exit("the render failed")
         if probe(whole)[1] != total:
             sys.exit(f"the render is {probe(whole)[1]} frames and END says {total}")
+        if before is not None:
+            bind = (whole, before)
         shutil.rmtree(parts, ignore_errors=True); parts.mkdir(parents=True)
+        if direct_enabled():
+            # LOOK_DIRECT_PICTURE=1: the review picture is the whole render finished as the final is (no per-beat re-encode). The segments only
+            # feed `player --partial`; with none kept and no parts.json, a later --partial round renders whole ("the kept segments are not ...")
+            final = out / "renders" / f"{spec.NAME}.mp4"
+            finish(whole, final)
+            if probe(final)[1] != total:
+                sys.exit(f"the finished picture is {probe(final)[1]} frames, not {total}")
+            print(f"filmed {len(rows)} of {len(rows)} beats, finished straight from the whole render ({DIRECT_ENV}=1)")
+            if bind:
+                write_bind(out, bind[0], final, total, bind[1])
+            return final
         cut(whole, rows, 0, parts, fps)
         ff("-i", whole, "-vn", "-ar", "48000", "-c:a", "pcm_s16le", parts / "audio.wav")
         filmed = [r["beat_id"] for r in rows]
@@ -247,6 +264,119 @@ def picture(spec, out, hf, finish, names=()):
         sys.exit(f"the joined picture is {probe(final)[1]} frames, not {total}")
     store.write_json(parts / "parts.json", {"picture": file_hash(final), "ranges": ranges, "filmed": filmed})
     print(f"filmed {len(filmed)} of {len(rows)} beats: {', '.join(filmed)}")
+    if bind:
+        write_bind(out, bind[0], final, total, bind[1])
+    return final
+
+
+# ---- promote (on by default on Windows since 2026-11-29, off elsewhere unless LOOK_PROMOTE=1; LOOK_PROMOTE=0 turns it off): the 1080p30 final without a second render
+#
+# The review picture above is NOT the final's file: its frames are cut out of the whole render and encoded again (ENC), and its sound goes
+# through a wav. The 1080p30 final (`final <rev>`, bp.render) renders the same composition again and finishes that render directly. HyperFrames
+# renders the same inputs to the same bytes (measured 2026-11-29 on Windows: a sky short's review render and its final render, two hours
+# apart, are one sha256; never measured on another system), so finishing the kept whole render gives the final's file, byte for byte, in the time finish.py takes.
+# With the switch on, a whole render writes renders/promote.json: the whole render's hash, the review picture cut from it, and the hash of every
+# file the render read plus the tools that made it. `promote <rev> <picture_sha>` refuses (and the normal final runs) unless all of it still holds.
+
+PROMOTE_ENV = "LOOK_PROMOTE"
+BIND = "promote.json"
+KIT = ROOT / "templates" / "ivory" / "build_kit"
+
+
+class Refused(Exception):
+    pass
+
+
+def promote_enabled():
+    # [Chase, 2026-11-29: "Yes, turn both on"]. On by default only on Windows, where it was measured; elsewhere off unless LOOK_PROMOTE=1. =0 is the old path
+    return os.environ.get(PROMOTE_ENV, "1" if sys.platform == "win32" else "0") != "0"
+
+
+DIRECT_ENV = "LOOK_DIRECT_PICTURE"
+
+
+def direct_enabled():
+    """LOOK_DIRECT_PICTURE=1 (off by default): a whole review render is finished straight from HyperFrames' file instead of cut into per-beat
+    segments, encoded again (ENC) and joined. Measured 2026-11-29 on an 84 s sky short: 93 s of cut saved, and the picture he reviews is then the
+    same file `final <rev>` makes (one encode, not two). It changes every byte of the review picture, so it is a switch."""
+    return os.environ.get(DIRECT_ENV) == "1"
+
+
+def render_inputs(out):
+    """sha256 of every file a HyperFrames render of <out> reads: the page, its two project files, everything under assets/."""
+    out = Path(out)
+    rows = {rel: (file_hash(out / rel) if (out / rel).is_file() else None) for rel in ("index.html", "hyperframes.json", "package.json")}
+    if (out / "assets").is_dir():
+        for p in sorted((out / "assets").rglob("*")):
+            if p.is_file():
+                rows[p.relative_to(out).as_posix()] = file_hash(p)
+    return rows
+
+
+def render_tools():
+    """What turns those inputs into the final besides them: the render and finish commands (bp.py, finish.py), ffmpeg, node, HyperFrames'
+    Chrome, and the environment variables HyperFrames reads. A change to any refuses a promote: the final would be rendered by something else."""
+    def first_line(cmd):
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True).stdout.splitlines()[0]
+        except (OSError, IndexError):
+            return None
+    chrome = Path.home() / ".cache" / "hyperframes" / "chrome"
+    return {"bp.py": file_hash(KIT / "looks" / "blueprint" / "bp.py"), "finish.py": file_hash(ROOT / "tools" / "finish.py"),
+            "ffmpeg": first_line(["ffmpeg", "-version"]), "node": first_line(["node", "--version"]),
+            "chrome": sorted(p.relative_to(chrome).as_posix() for p in chrome.glob("*/*")) if chrome.is_dir() else None,
+            # names in the clear, values as one hash: HF_ also matches Hugging Face's variables (HF_TOKEN), which must never be written to a file
+            "env": env_digest({k: v for k, v in os.environ.items() if k.startswith(("PRODUCER_", "HF_", "HYPERFRAMES_"))})}
+
+
+def env_digest(env):
+    import hashlib
+    return {"names": sorted(env), "sha256": hashlib.sha256(json.dumps(sorted(env.items())).encode("utf8")).hexdigest()}
+
+
+def write_bind(out, whole, picture, total, before):
+    out = Path(out)
+    after = render_inputs(out)
+    if after != before:
+        print("promote: an input changed during the render, so this picture gets no promote record")
+        return None
+    rec = {"schema": 1, "whole": Path(whole).name, "whole_sha256": file_hash(whole), "picture_sha256": file_hash(picture),
+           "frames": total, "inputs": after, "tools": render_tools()}
+    store.write_json(out / "renders" / BIND, rec)
+    return rec
+
+
+def promote(spec, out, finish, rev, picture_sha):
+    """The approved picture's 1080p30 final from the whole render it was cut from: refuses unless that render, every input it read and the tools
+    that made it are exactly as they were. Returns the finished file, where `final <rev>` puts it."""
+    out = Path(out)
+    rec = store.read_json(out / "renders" / BIND)
+    if not rec or rec.get("schema") != 1:
+        raise Refused(f"no {BIND}: the approved picture was not rendered whole with {PROMOTE_ENV}=1")
+    if rec["picture_sha256"] != picture_sha:
+        raise Refused("the kept whole render is not the approved picture's")
+    if file_hash(out / "index.html") != rev or rec["inputs"].get("index.html") != rev:
+        raise Refused("index.html is not the approved composition")
+    whole = out / "renders" / rec["whole"]
+    if not whole.is_file() or file_hash(whole) != rec["whole_sha256"]:
+        raise Refused(f"{whole.name} is gone or was written over")
+    total = round(spec.END * 30)
+    fps, frames, audio = probe(whole)
+    if abs(fps - 30) > 1e-6 or frames != total or frames != rec["frames"] or not audio:
+        raise Refused(f"{whole.name} is {frames} frames at {fps} fps (audio: {audio}); the final is {total} at 30")
+    now = render_inputs(out)
+    moved = sorted(k for k in set(now) | set(rec["inputs"]) if now.get(k) != rec["inputs"].get(k))
+    if moved:
+        raise Refused(f"changed since the render: {', '.join(moved[:6])}{' ...' if len(moved) > 6 else ''}")
+    tools = render_tools()
+    moved = sorted(k for k in set(tools) | set(rec["tools"]) if tools.get(k) != rec["tools"].get(k))
+    if moved:
+        raise Refused(f"the tools changed since the render: {', '.join(moved)}")
+    final = out / "renders" / f"{spec.NAME}_final1080.mp4"      # where bp.render puts a 1080 final (tag _final1080) in a player project
+    finish(whole, final)
+    fps, frames, audio = probe(final)
+    if frames != total or not audio:
+        raise Refused(f"the finished file is {frames} frames (audio: {audio}), not {total}")
     return final
 
 

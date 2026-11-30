@@ -16,9 +16,18 @@ Exit code: 0 pass, 1 pass with warnings, 2 fail.
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
+import threading
+from pathlib import Path
+
+# CLAUDE_EDIT_DELIVER_DEDUP, read once: the video detectors below share one decode (one_decode). =0 is the old path, launch for
+# launch: band_motion twice (each can launch ffmpeg twice, on a build that prints metadata to stdout), freezedetect, blackdetect, ebur128.
+# On by default only on Windows, where it was measured (2026-11-29); elsewhere it is off unless the variable is 1.
+ONE_DECODE = os.environ.get("CLAUDE_EDIT_DELIVER_DEDUP", "1" if sys.platform == "win32" else "0") != "0"
 
 # (static seconds per 30 s, longest hold s) - measured donor targets, styles/CALIBRATION.md
 PACK_TARGETS = {"dense": (3.5, 1.5), "editorial": (8.0, 2.5), "signal": (3.0, 1.2)}
@@ -45,6 +54,39 @@ def band_motion(video, band):
                              capture_output=True, text=True)
         vals = [float(v) for v in re.findall(r"lavfi\.signalstats\.YAVG=([0-9.]+)", res.stdout + res.stderr)]
     return vals
+
+
+def one_decode(video, band, face, audio):
+    """main()'s detectors with the file decoded once. Each detector is its own output with the exact filter string of the old path,
+    so each sees the same frames. The two motion bands print to their own files (with file=- both would share stdout); freezedetect
+    and blackdetect log to stderr, which the old regexes read, and only their own lines carry their keys. ebur128 reads only the
+    audio, as the old command, in a thread at the same time. Returns what the old calls returned: YAVG lists and stderr texts."""
+    src = str(Path(video).resolve())  # the decode runs in a temporary folder, where the metadata files land
+
+    def motion(b, name):
+        x, y, w, h = b
+        return (f"crop={w}:{h}:{x}:{y},fps=10,scale=320:-2,format=gray,tblend=all_mode=difference,"
+                f"signalstats,metadata=print:key=lavfi.signalstats.YAVG:file={name}")
+    eb = {}
+    loud = threading.Thread(target=lambda: eb.update(text=ff(["-i", src, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"]))) if audio else None
+    if loud:
+        loud.start()
+    x, y, w, h = band
+    with tempfile.TemporaryDirectory() as tmp:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", src,
+                            "-an", "-vf", motion(band, "band.txt"), "-f", "null", "-",
+                            "-an", "-vf", motion(face, "face.txt"), "-f", "null", "-",
+                            "-an", "-vf", f"crop={w}:{h}:{x}:{y},freezedetect=n=0.003:d=0.6", "-f", "null", "-",
+                            "-an", "-vf", "blackdetect=d=0.1:pix_th=0.05", "-f", "null", "-"], capture_output=True, text=True, cwd=tmp)
+
+        def yavg(name):
+            p = Path(tmp) / name
+            return [float(v) for v in re.findall(r"lavfi\.signalstats\.YAVG=([0-9.]+)", p.read_text(encoding="utf8", errors="replace"))] if p.is_file() else []
+        seen = {"band": yavg("band.txt"), "face": yavg("face.txt"), "log": r.stderr}
+    if loud:
+        loud.join()
+    seen["eb"] = eb.get("text", "")
+    return seen
 
 
 def main():
@@ -78,7 +120,9 @@ def main():
         if sr < 44100 or ch < 2:
             finding("HIGH", "audio", f"suspicious audio stream {sr} Hz / {ch} ch (scratch track muxed?)")
 
-    vals = band_motion(a.video, band)
+    face = [0, 1010, 1080, 910]
+    seen = one_decode(a.video, band, face, bool(audio)) if ONE_DECODE else None
+    vals = seen["band"] if seen else band_motion(a.video, band)
     static = [v < 0.35 for v in vals]
     longest = run = 0
     holds = []
@@ -100,7 +144,7 @@ def main():
     if longest / 10 > a.max_hold:
         finding("MEDIUM", "hold", f"longest static hold {longest / 10:.1f}s (max {a.max_hold}s)")
 
-    lv = band_motion(a.video, [0, 1010, 1080, 910])
+    lv = seen["face"] if seen else band_motion(a.video, face)
     cuts = []
     for i, v in enumerate(lv):
         if v > CUT_THRESHOLD and (not cuts or i / 10 - cuts[-1] >= 0.5):
@@ -115,20 +159,20 @@ def main():
                 f"line there that earns a takeover (soft guardrail {LAYOUT_TARGETS[a.pack]}s)")
 
     x, y, w, h = band
-    fz = ff(["-i", a.video, "-an", "-vf", f"crop={w}:{h}:{x}:{y},freezedetect=n=0.003:d=0.6", "-f", "null", "-"])
+    fz = seen["log"] if seen else ff(["-i", a.video, "-an", "-vf", f"crop={w}:{h}:{x}:{y},freezedetect=n=0.003:d=0.6", "-f", "null", "-"])
     freezes = re.findall(r"freeze_start: ([0-9.]+).*?freeze_end: ([0-9.]+)", fz.replace("\n", " "))
     report["freezes"] = [(float(s), float(e)) for s, e in freezes]
     for s, e in report["freezes"]:
         finding("MEDIUM", "freeze", f"band frozen {float(s):.2f}-{float(e):.2f}s")
 
-    bd = ff(["-i", a.video, "-an", "-vf", "blackdetect=d=0.1:pix_th=0.05", "-f", "null", "-"])
+    bd = seen["log"] if seen else ff(["-i", a.video, "-an", "-vf", "blackdetect=d=0.1:pix_th=0.05", "-f", "null", "-"])
     blacks = re.findall(r"black_start:([0-9.]+) black_end:([0-9.]+)", bd)
     report["black"] = [(float(s), float(e)) for s, e in blacks]
     for s, e in report["black"]:
         finding("CRITICAL", "black", f"black frames {s}-{e}s")
 
     if audio:
-        eb = ff(["-i", a.video, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"])
+        eb = seen["eb"] if seen else ff(["-i", a.video, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"])
         m_i = re.findall(r"I:\s+(-?[0-9.]+) LUFS", eb)
         m_tp = re.findall(r"Peak:\s+(-?[0-9.]+) dBFS", eb)
         lufs = float(m_i[-1]) if m_i else None

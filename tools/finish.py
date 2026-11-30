@@ -5,11 +5,18 @@ Two-pass EBU R128 to -14 LUFS / -2.5 dBTP limiter (-2.0 landed at -1.4 dBTP afte
 """
 import argparse
 import json
+import os
 import subprocess
+import sys
+
+# CLAUDE_EDIT_DELIVER_DEDUP, read once: the measuring pass reads only the audio (-vn). The old pass also decoded every video frame
+# into a null output, which loudnorm never sees, so the measurement and the file it leads to are the same. =0 is the old command.
+# On by default only on Windows, where it was measured (2026-11-29); elsewhere it is off unless the variable is 1.
+AUDIO_ONLY_MEASURE = os.environ.get("CLAUDE_EDIT_DELIVER_DEDUP", "1" if sys.platform == "win32" else "0") != "0"
 
 
 def loudnorm(src, dst):
-    probe = subprocess.run(["ffmpeg", "-hide_banner", "-i", src, "-af", "loudnorm=I=-14:TP=-2.5:LRA=11:print_format=json",
+    probe = subprocess.run(["ffmpeg", "-hide_banner", "-i", src, *(["-vn"] if AUDIO_ONLY_MEASURE else []), "-af", "loudnorm=I=-14:TP=-2.5:LRA=11:print_format=json",
                             "-f", "null", "-"], capture_output=True, text=True).stderr
     m = json.loads(probe[probe.rindex("{"):probe.rindex("}") + 1])
     af = (f"loudnorm=I=-14:TP=-2.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"

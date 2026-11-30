@@ -41,6 +41,11 @@ PARAMS = [0.3, 1.5, 1.0, 1.0, 2.0]  # unique threshold, DROP, EMPTY, FAR, ISO (e
 HORIZON = 40  # ticks a carried (held) state stays alive in the DP (fixer value)
 PROXY_W = 320
 DEVNULL = subprocess.DEVNULL
+# FACE_RETIME_SHARED_DECODE=1 (off by default, read once): every --out group from ONE decode of the source, all encoders
+# at once (encode_shared below), instead of one full decode + encode per group in turn. Same frames and same encoder line,
+# so the same files byte for byte (checked on 1127-aos on Windows, 2026-11-29: four outputs, sha256 equal). The pipes are Windows named
+# pipes there; the fifo branch for macOS and Linux (_Pipes) has never run.
+SHARED_DECODE = os.environ.get("FACE_RETIME_SHARED_DECODE") == "1"
 
 
 # ---------------------------------------------------------------------------------------------------------------- probing
@@ -298,6 +303,168 @@ def encode(src, info, fmap, crop, size, out):
     os.replace(tmp, out)
 
 
+def encoder_cmd(info, size, tmp):
+    """The encoder line encode() uses, for one output."""
+    sw, sh = size
+    c = info["color"]
+    return ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p",
+            "-s", f"{sw}x{sh}", "-r", str(FPS_OUT), "-color_range", c["color_range"],
+            "-colorspace", c["colorspace"], "-color_trc", c["color_trc"],
+            "-color_primaries", c["color_primaries"], "-i", "-", "-an", "-c:v", "libx264", "-crf", "16",
+            "-g", "15", "-preset", "medium", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", tmp]
+
+
+def shared_decoder_cmd(src, jobs, pipes):
+    """One ffmpeg that decodes src once and runs each job's crop + scale (encode()'s filters) as its own filtergraph, so
+    the scales run side by side, each graph writing raw yuv420p frames to its own named pipe."""
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", src]
+    for i, (crop, (sw, sh), _) in enumerate(jobs):
+        cmd += ["-filter_complex", f"[0:v]{crop_vf(crop)}scale={sw}:{sh}[o{i}]"]
+    for i, path in enumerate(pipes):
+        cmd += ["-map", f"[o{i}]", "-an", "-sn", "-dn", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", path]
+    return cmd
+
+
+class _Pipes:
+    """Named pipes the shared decoder writes into, one per job, read here as plain files. Windows: \\\\.\\pipe\\...
+    made with _winapi; elsewhere fifos in a temp folder."""
+
+    def __init__(self, n, fs):
+        self.paths, self._h, self._tmp = [], [], None
+        if os.name == "nt":
+            import _winapi
+            for i in range(n):
+                path = rf"\\.\pipe\face_retime-{os.getpid()}-{i}"
+                self._h.append(_winapi.CreateNamedPipe(path, _winapi.PIPE_ACCESS_INBOUND,
+                                                      _winapi.PIPE_WAIT,  # byte mode (PIPE_TYPE_BYTE = PIPE_READMODE_BYTE = 0)
+                                                      1, 1 << 20, 1 << 20, 0, _winapi.NULL))
+                self.paths.append(path)
+        else:
+            import tempfile
+            self._tmp = tempfile.mkdtemp(prefix="face_retime-")
+            for i in range(n):
+                path = os.path.join(self._tmp, f"p{i}")
+                os.mkfifo(path)
+                self.paths.append(path)
+        self.fs, self.opened = fs, set()
+
+    def open(self, i):
+        """Wait for the decoder to open pipe i; returns it as a binary file."""
+        try:
+            return self._open(i)
+        finally:
+            self.opened.add(i)
+
+    def unblock(self):
+        """The decoder is gone: open every pipe it never opened from this side and close it again, so a reader still
+        waiting for it wakes up and sees the end of the stream instead of waiting forever."""
+        for i, path in enumerate(self.paths):
+            if i not in self.opened:
+                try:
+                    if os.name == "nt":
+                        open(path, "wb").close()
+                    else:
+                        os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
+                except OSError:
+                    pass
+
+    def _open(self, i):
+        if os.name == "nt":
+            import _winapi
+            import msvcrt
+            try:
+                _winapi.ConnectNamedPipe(self._h[i], False)
+            except OSError as e:
+                if getattr(e, "winerror", None) != _winapi.ERROR_PIPE_CONNECTED:   # it opened before we waited
+                    raise
+            return os.fdopen(msvcrt.open_osfhandle(self._h[i], os.O_RDONLY | getattr(os, "O_BINARY", 0)), "rb",
+                             buffering=self.fs[i] * 2)
+        return open(self.paths[i], "rb", buffering=self.fs[i] * 2)
+
+    def cleanup(self):
+        if self._tmp:
+            import shutil
+            shutil.rmtree(self._tmp, ignore_errors=True)
+
+
+def encode_shared(src, info, fmap, jobs):
+    """encode() for several (crop, size, out) jobs from ONE decode of src. A single ffmpeg decodes the source and runs each
+    job's crop + scale in its own filtergraph, each writing to its own named pipe; one thread per job picks each tick's
+    mapped frame from its pipe and writes it to that job's encoder, all encoders running at once. The filters per job, the
+    frame picked for each tick and the encoder line are encode()'s, so every output is the file encode() writes. Outputs
+    are written to .part files and moved into place only when every one is whole."""
+    import threading
+    for _, (sw, sh), out in jobs:
+        if sw % 2 or sh % 2:
+            raise SystemExit(f"{out}: yuv420p needs even dimensions, got {sw}x{sh}")
+    fss = [sw * sh * 3 // 2 for _, (sw, sh), _ in jobs]
+    pipes = _Pipes(len(jobs), fss)
+    tmps = [out + ".part" for _, _, out in jobs]
+    errors, encs, dec = [], [], None
+    try:
+        encs = [subprocess.Popen(encoder_cmd(info, size, tmp), stdin=subprocess.PIPE) for (_, size, _), tmp in zip(jobs, tmps)]
+        dec = subprocess.Popen(shared_decoder_cmd(src, jobs, pipes.paths), stdin=DEVNULL)
+
+        def feed(i):
+            out, fs, enc = jobs[i][2], fss[i], encs[i]
+            try:
+                with pipes.open(i) as f:
+                    idx, buf = -1, None
+                    for n, want in enumerate(fmap):
+                        while idx < want:
+                            b = f.read(fs)
+                            if len(b) < fs:
+                                raise SystemExit(f"{out}: decoder ended at source frame {idx} (tick {n} wants {want})")
+                            buf, idx = b, idx + 1
+                        enc.stdin.write(buf)
+                    enc.stdin.close()
+                    while len(f.read(fs)) == fs:  # drain: the source can run a frame or two past the last tick
+                        pass
+            except BrokenPipeError:
+                errors.append(f"{out}: encoder exited early")
+            except BaseException as e:  # noqa: BLE001 - reported below, the decoder is stopped so no thread waits forever
+                errors.append(str(e) or repr(e))
+            if errors and dec.poll() is None:
+                dec.kill()
+        threads = [threading.Thread(target=feed, args=(i,), daemon=True) for i in range(len(jobs))]
+        for t in threads:
+            t.start()
+        while any(t.is_alive() for t in threads):
+            for t in threads:
+                t.join(timeout=0.5)
+            if dec.poll() is not None:                      # a pipe it never opened would keep its reader waiting
+                pipes.unblock()
+        if dec.wait() != 0 and not errors:
+            errors.append(f"{', '.join(os.path.basename(o) for _, _, o in jobs)}: decoder failed (exit {dec.returncode})")
+        for e, (_, _, out) in zip(encs, jobs):
+            if errors:
+                e.kill()
+            if e.wait() != 0 and not errors:
+                errors.append(f"{out}: encoder failed (exit {e.returncode})")
+        if errors:
+            raise SystemExit(errors[0])
+        for tmp, (_, _, out) in zip(tmps, jobs):
+            got = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames", "-of",
+                                  "csv=p=0", tmp], check=True, capture_output=True, text=True, stdin=DEVNULL).stdout.strip()
+            if got != str(len(fmap)):
+                raise SystemExit(f"{out}: wrote {got} frames, expected {len(fmap)}")
+        for tmp, (_, _, out) in zip(tmps, jobs):
+            os.replace(tmp, out)
+        tmps = []
+    finally:
+        if dec is not None and dec.poll() is None:
+            dec.kill()
+            dec.wait()
+        for e in encs:
+            if e.poll() is None:
+                e.kill()
+                e.wait()
+        for tmp in tmps:  # leave no half-written file behind
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        pipes.cleanup()
+
+
 # ---------------------------------------------------------------------------------------------------------------- cli
 class _Job(argparse.Action):
     def __call__(self, parser, ns, values, option_string=None):
@@ -372,6 +539,11 @@ def main(argv=None):
               file=sys.stderr)
     print(f"face_retime: map -> {os.path.abspath(a.map)} ({d['method']}, {d['src_frames']} source frames at "
           f"{d['src_fps']:g} fps)", file=sys.stderr)
+    if SHARED_DECODE and len(parsed) > 1:
+        encode_shared(src, info, d["map"], parsed)
+        for c, size, out in parsed:
+            print(f"face_retime: wrote {out} {size[0]}x{size[1]} {len(d['map'])} frames", file=sys.stderr)
+        return
     for c, size, out in parsed:
         encode(src, info, d["map"], c, size, out)
         print(f"face_retime: wrote {out} {size[0]}x{size[1]} {len(d['map'])} frames", file=sys.stderr)

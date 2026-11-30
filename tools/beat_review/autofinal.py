@@ -108,6 +108,19 @@ def step(cmd, what):
     return r.stdout
 
 
+def prefinal_delivered(project, picture_sha, spec, stage):
+    """With tools/beat_review/prefinal.py's switch on: the final candidate it built while he reviewed, delivered in seconds if it is exactly this
+    approved picture's and still passes every check. False (switch off, no candidate, or any doubt): the build below runs as before."""
+    try:
+        import prefinal
+        if not prefinal.enabled():
+            return False
+        return bool(prefinal.promote(project, picture_sha, spec, stage))
+    except Exception as e:  # a candidate can only ever save time: any problem with it is today's path
+        print(review.now(), f"prefinal: not used ({e}); building as before", flush=True)
+        return False
+
+
 def run(project, picture_sha, spec=None):
     project = Path(project).resolve()
     home = review.home_of(project)
@@ -126,6 +139,8 @@ def run(project, picture_sha, spec=None):
         raise
     if look:
         return run_look(project, picture_sha, look, home, stage, spec)
+    if prefinal_delivered(project, picture_sha, spec, stage):
+        return
     try:
         four_k = spec == "4k30"
         if four_k and not (home / FACE_4K).is_file():
@@ -155,6 +170,23 @@ def run(project, picture_sha, spec=None):
         raise
 
 
+def look_promoted(look, pic, picture_sha, spec, stage):
+    """LOOK_PROMOTE=1 only: the spec's `promote`, which finishes the kept whole review render instead of rendering again (no gpu_lock: it
+    renders nothing). The `built 1080p30: <file>` match, or None (switch off, or any refusal or failure): then `final` runs as before."""
+    if spec != "1080p30" or not look_player.promote_enabled():
+        return None
+    stage("delivering", spec=spec, promote="trying", promoting=review.now())
+    try:
+        out = step([sys.executable, "-B", look["spec"], "promote", pic["composition_rev"], picture_sha], "promote")
+    except Exception as e:
+        print(review.now(), f"promote: not used ({e}); rendering the final as before", flush=True)
+        stage("waiting", spec=spec, promote=f"refused: {str(e)[:300]}")
+        return None
+    built = re.search(rf"^built {spec}: (.+)$", out, re.M)
+    stage("delivering", spec=spec, promote="done" if built else "printed no file")
+    return built
+
+
 def run_look(project, picture_sha, look, home, stage, spec="1080p30"):
     """A hand-built look's final (blueprint, sky): the spec's own `final`, which rebuilds, refuses unless that is the approved composition, and renders 1080p30 (or 4K30) at -14 LUFS."""
     try:
@@ -164,12 +196,14 @@ def run_look(project, picture_sha, look, home, stage, spec="1080p30"):
         if pic is None or pic["file_sha256"] != picture_sha:
             raise RuntimeError("the approved picture is no longer the newest")
         four_k = spec == "4k30"
-        stage("building", spec=spec, building=review.now())
-        lock = [sys.executable, ROOT / "tools/gpu_lock.py", "run", "--who", f"{spec} final {home.name}", "--"]
-        out = step(lock + [sys.executable, "-B", look["spec"], "final", pic["composition_rev"]] + (["4k"] if four_k else []), "build")
-        built = re.search(rf"^built {spec}: (.+)$", out, re.M)
+        built = None if four_k else look_promoted(look, pic, picture_sha, spec, stage)
         if not built:
-            raise RuntimeError("the build printed no file")
+            stage("building", spec=spec, building=review.now())
+            lock = [sys.executable, ROOT / "tools/gpu_lock.py", "run", "--who", f"{spec} final {home.name}", "--"]
+            out = step(lock + [sys.executable, "-B", look["spec"], "final", pic["composition_rev"]] + (["4k"] if four_k else []), "build")
+            built = re.search(rf"^built {spec}: (.+)$", out, re.M)
+            if not built:
+                raise RuntimeError("the build printed no file")
         stage("delivering", spec=spec)
         file = ROOT / "out" / f"{home.name}_{project.name}_final{'_4k30' if four_k else ''}.mp4"
         file.parent.mkdir(exist_ok=True)

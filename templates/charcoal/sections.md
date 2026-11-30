@@ -42,7 +42,7 @@ scene("r2-claims", 133.8, 145.3, { wrap, css, html, tl: (T) => [ ...timeline lin
 shots("sl", 151.0, [
   [114.966, "screen"],                       // he walks through the page on his screen
 ]);
-face(151.0, "pip", 0);                       // dur 0: the window is placed on that frame, a hard cut
+face(151.0, "pip", 0);                       // dur 0: the window is placed on that frame, a hard cut. Write the scene's own start, never a hair before it
 scene("sl-fix", 151.0, tQ, { wrap: FULLW, exit: false, css, html, tl });   // a graphic for the next idea
 shots("sl", 173.85, [[tQ, "face"]]);         // back to him for one sentence
 ```

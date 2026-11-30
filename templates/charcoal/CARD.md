@@ -29,8 +29,10 @@ Every Python line runs from the project root. Every `node tools/...` and `npx hy
 | 5 | **Plan.** `full/tools/segments.json`: the video as named segments, one idea each, 10 to 40 s. Per segment: face, screen, or a graphic. Write the graphic scenes, build, then `storyboard.py` | **He approves the storyboard by number** |
 | 6 | **Pilot.** The intro and first chapter, rendered and in the player first [Chase agreed] | His notes |
 | 7 | **The rest**, one section file per chapter | |
-| 8 | **Review render** (about 5 min for 16 min of video), player, notes. Change only what he noted; only the slices a note touched render again (under a minute for one graphic) | His notes, by segment |
+| 8 | **Review render** (a first full render is about 9 to 14 min for a 10 to 13 min video since 2026-11-29, measured on two copies; it had grown to 30), player, notes. Change only what he noted; only the slices a note touched render again (under a minute for one graphic) | His notes, by segment |
 | 9 | **Final** after his approval in chat: `--res 4k`. Its slices are drawn during his review (see `build_kit/README.md` "Final"), so approval to file is the changed slices plus the join. Frame count, a full decode, a frame from every chapter | Offer the louder copy (about -14 LUFS) beside the original |
+
+**The layout check is a fixed step** [Chase, 2026-11-29: "Yes, fixed step"]. After the build passes (`build.mjs`, `cuecheck.mjs`, `joins_check.py`): `python templates/charcoal/build_kit/layout_gate.py work/<id>`. It reads every scene about once a second for text out of its box, things on text, lines through text and text against a card edge; 2 to 3 minutes on a quiet machine (7 on 1128-motion beside a test run), on a temp copy, so it cannot disturb a render. A pilot build (`--partial`) is checked the same way. **It must exit 0 before a storyboard, a pilot or a review render reaches him.** For each finding, look at a still of that scene at that time, then either fix the scene or, when the layering is meant (a code window that crops its lines, a strike-through, a label on a plate over a bar), mark that one element in the scene source with `data-layout-allow-overflow`, `data-layout-allow-overlap`, `data-layout-allow-occlusion` or `data-layout-ignore`. A repeated pattern that is meant (a grid of labelled swatches gave 120 lines on 1128-motion) takes one marker on its container. Never switch a class off in the gate, and never mark an element you have not looked at. After a fix, `--scenes a,b` (about 30 s); in a note round, run `--scenes` on the scenes the note touched before the render. It reads the page, not the picture: a `layered_scene` line (not judged), words inside a captured image, uneven cards and misalignment are not its job, so look at those in the stills yourself. Say in the handoff how many findings were fixed and how many were marked as meant. On four approved videos it failed about 1 scene in 12, half of them meant.
 
 ## Commands
 
@@ -40,6 +42,7 @@ python templates/charcoal/build_kit/new_project.py <id> --quick --crop W:H:X:Y -
 python templates/charcoal/build_kit/new_project.py <id> --refresh-media [--keep draft]           # the face track; --keep after his approval
 node tools/cuecheck.mjs                    # every cue() and at() phrase against the cut's words
 python templates/charcoal/build_kit/joins_check.py work/<id>   # every BIG join on a scene change
+python templates/charcoal/build_kit/layout_gate.py work/<id> [--scenes a,b]   # the layout check: exit 0 before he sees anything
 node tools/build.mjs --sections=00,01          # while writing; --partial while later sections are missing
 npx hyperframes snapshot --at 12.5,31          # look at every scene you wrote, mid-reveal and revealed
 python templates/charcoal/build_kit/storyboard.py work/<id> --name storyboard-v1

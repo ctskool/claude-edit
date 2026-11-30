@@ -34,6 +34,26 @@ list(m.transcribe(np.zeros(16000, dtype=np.float32))[0])
 '''
 
 
+# ASR_LIGHT_PROBE=1 (off by default, read once): the throwaway probe loads PROBE_MODEL (base, 145 MB) instead of the model
+# the run then loads again in-process (large-v3, 3 GB read and put on the GPU twice). Same CUDA, cuBLAS and cuDNN calls on
+# the same device, so a missing DLL or a driver fault still shows in the probe; only when that small model is already on
+# disk (never a download), else the probe uses the real model as before. The transcript does not change: the probe's
+# model is thrown away. Not caught by it: a fault only the big model's size brings on (out of VRAM raises in-process
+# and falls back to the CPU as before).
+LIGHT_PROBE = os.environ.get("ASR_LIGHT_PROBE") == "1"
+PROBE_MODEL = "base"
+
+
+def cached_model(name):
+    """True when faster-whisper's `name` is complete in the local Hugging Face cache (loading it downloads nothing)."""
+    try:
+        from faster_whisper.utils import download_model
+        path = download_model(name, local_files_only=True)
+        return os.path.isfile(os.path.join(path, "model.bin"))
+    except Exception:
+        return False
+
+
 def gpu_ok(name, timeout=300):
     """Try CUDA in a throwaway process first. A driver fault (0xC0000005 on Windows, often another app such as a video
     export holding the GPU) kills the process outright, so an in-process try/except never gets to fall back."""
@@ -44,8 +64,9 @@ def gpu_ok(name, timeout=300):
             return False, "no CUDA device (normal on a Mac)"
     except Exception as e:
         return False, str(e)[:120]
+    probe = PROBE_MODEL if LIGHT_PROBE and cached_model(PROBE_MODEL) else name
     try:
-        p = subprocess.run([sys.executable, "-c", GPU_PROBE, os.path.dirname(os.path.abspath(__file__)), name],
+        p = subprocess.run([sys.executable, "-c", GPU_PROBE, os.path.dirname(os.path.abspath(__file__)), probe],
                            capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return False, f"GPU probe hung for {timeout} s"
