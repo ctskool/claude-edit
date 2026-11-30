@@ -85,7 +85,7 @@ Then one defects-only round on this picture, which Chase does not see: `python t
 ```bash
 python -B tools/beat_review_v2/server.py work/<id>/v2/editorial
 ```
-Run it in the background. It serves `http://localhost:4750`. Set `PORT` when another video's player holds that port; 4744 and 4745 are refused. Open it in the Browser pane, give him the handoff, then wait. Going back a round and waivers: `short-review.md`.
+Run it in the background. It serves `http://localhost:4750`. Set `PORT` when another video's player holds that port; 4744 and 4745 are refused. Open it in the Browser pane, give him the handoff, then wait. The first open plays an 8 s show of the edit being built, once per project (Shift+P replays it). Going back a round, waivers and the show: `short-review.md`.
 
 ## 7. Note round
 

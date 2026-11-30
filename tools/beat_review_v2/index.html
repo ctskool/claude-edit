@@ -273,6 +273,7 @@ button.primary { background: var(--ink); border-color: var(--ink); color: var(--
 #sound-btn[aria-pressed="true"] { border-color: var(--ink); color: var(--ink) }
 .note.flash { background: var(--line) }
 </style>
+<script src="/spectacle.js"></script>
 <script>/* ?skin=<name> loads skins/<name>.css on top of the v2 skin. With no ?skin the plain v2 skin shows: 29/30's look, Chase's pick (2026-11-02). */
 { const s = new URLSearchParams(location.search).get("skin"); if (s && s !== "none" && /^[a-z0-9-]+$/.test(s)) document.write(`<link rel="stylesheet" href="/skins/${s}.css">`); }</script>
 </head>
@@ -1175,6 +1176,65 @@ theme.onchange = () => { setTheme(theme.value); theme.blur(); };
 
 window.beatReview = { seek, frame: () => shown.frame };  // for the browser test, and the console
 poll();
+
+// ---- The opening show (tools/cut_review/spectacle-player.js). The first time a project's picture opens, the take's real
+// edit plays out in this page's own layout as agents on an editor, and the show ends on the page itself. Once per project
+// in this browser. ?show plays it again, ?noshow skips it, Shift+P replays. ?capture only prepares it, for
+// tools/cut_review/capture_spectacle.py.
+async function prepareSpectacle() {
+  const st = await fetch("/spectacle/state").then((r) => r.ok ? r.json() : null);
+  if (!st || !st.video.some((v) => v.ready)) return null;   // no camera copy left by the cut review (older projects): no show
+  const pk = new Uint8Array(await fetch("/spectacle/peaks").then((r) => r.arrayBuffer()));
+  const fileOf = (f) => { let k = 0; st.files.forEach((x, i) => { if (f >= x.start_frame) k = i; }); return k; };
+  const vtOf = (ts) => { const k = fileOf(ts * st.fps), v = st.video[k]; if (!v) return null;
+    return { src: `/spectacle/video/${v.vid}.mp4`, ready: v.ready, t: Math.max(0, (ts * st.fps - st.files[k].start_frame + v.first - v.lag) / st.fps + (v.delay || 0)) }; };
+  Spectacle.grab(vtOf, st.frames / st.fps); Spectacle.grabRender(S.video, total / fps, video.currentTime || 0);
+  const box = (b) => ({ x: b.x, y: b.y, w: b.width, h: b.height }), el = (q) => document.querySelector(q), rect = (q) => el(q) ? box(el(q).getBoundingClientRect()) : null;
+  // the show runs in this page's own layout, fonts and colours, and reveals the page itself at the end
+  const targets = () => {
+    const e = video.getBoundingClientRect(), a = (video.videoWidth || 9) / (video.videoHeight || 16), w = Math.min(e.width, e.height * a), h = w / a;
+    const list = el("#beat-list").getBoundingClientRect(), cells = {}, rows = {};
+    document.querySelectorAll("#cells .cell").forEach((c) => { cells[c.dataset.id] = { ...box(c.getBoundingClientRect()), bg: getComputedStyle(c).backgroundColor }; });
+    document.querySelectorAll("#beat-list .beat").forEach((r) => { const b = r.getBoundingClientRect(); if (b.bottom > list.top + 4 && b.top < list.bottom - 4) rows[r.dataset.id] = box(b); });
+    const t = el("#beat-list .beat .t") || document.body, cs = getComputedStyle(document.body);
+    return { header: rect("header"), stage: rect(".stage"), col: rect("#beats"), list: box(list), rail: rect(".rail"), dock: rect(".dock"), tl: rect("#cells"),
+      video: { x: e.x + (e.width - w) / 2, y: e.y + (e.height - h) / 2, w, h }, vt: video.currentTime || 0, cells, rows,
+      colors: { bg: cs.backgroundColor, text: cs.color, dim: getComputedStyle(t).color, line: getComputedStyle(el(".dock") || document.body).borderTopColor },
+      fonts: { sans: cs.fontFamily, mono: getComputedStyle(t).fontFamily } };
+  };
+  return Spectacle.build({ id: st.id, fps: st.fps, frames: st.frames, words: st.words, keeps: st.keeps, peaks: pk, drops: st.drops,
+    beats: beats.map((b) => ({ id: b.id, start: b.start, end: b.end, script: b.script })), renderDur: total / fps, targets });
+}
+async function spectacle(force) {
+  if (!window.Spectacle || !S?.picture || document.getElementById("spectacle")) return;
+  const key = `spectacle-seen:${S.project}`, q = new URLSearchParams(location.search);
+  let seen = false; try { seen = !!localStorage.getItem(key); } catch {}
+  if (!force && (seen || q.has("noshow"))) return;
+  // Only while someone can see it: it waits for the page to be on screen, starts over if the page is hidden part way,
+  // and counts as seen only once it has played to the end.
+  const onScreen = () => new Promise((r) => { const f = () => { if (document.visibilityState === "visible") { document.removeEventListener("visibilitychange", f); r(); } };
+    document.addEventListener("visibilitychange", f); f(); });
+  try {
+    const m = await prepareSpectacle(); if (!m) return;
+    for (;;) {
+      await onScreen();
+      await Spectacle.whenThumbs(6000, 14);                     // starts once the take is roughly covered; the rest fill in
+      if (document.visibilityState !== "visible") continue;
+      if (!video.paused) video.pause();
+      if (await Spectacle.play(m)) break;
+    }
+    try { localStorage.setItem(key, "1"); } catch {}
+  } catch (e) { console.warn("spectacle:", e); }
+}
+addEventListener("keydown", (e) => {
+  if (e.shiftKey && e.key.toLowerCase() === "p" && !e.target.closest?.("input, textarea, select")) { e.preventDefault(); e.stopPropagation(); spectacle(true); }
+}, true);
+(function waitForPicture() {
+  if (!(S?.picture && beats.length && video.readyState >= 1)) return setTimeout(waitForPicture, 300);
+  const q = new URLSearchParams(location.search);
+  if (q.has("capture")) prepareSpectacle().then((m) => { window.__spectacle = { model: () => m }; });
+  else spectacle(q.has("show"));
+})();
 </script>
 </body>
 </html>

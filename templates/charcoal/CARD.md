@@ -58,7 +58,7 @@ python templates/charcoal/build_kit/to_player.py work/<id> work/<id>/out/<id>-v1
 python templates/charcoal/build_kit/render_slices.py work/<id> --rev final --res 4k
 ```
 
-Player: serve `work/<id>/v2/editorial` with `tools/beat_review_v2/server.py` (a `.claude/launch.json` entry with its own port) and open `/?skin=wide`. One beat per segment. Approve records his approval and starts nothing (`to_player.py` writes `longform.json`) [Chase, 2026-11-30]: keep `python tools/beat_review/clicks.py wait work/<id>/v2/editorial` running in the background while he reviews; its `longform_ok` line is your cue to tell him and start the final. His word in chat still counts.
+Player: serve `work/<id>/v2/editorial` with `tools/beat_review_v2/server.py` (a `.claude/launch.json` entry with its own port) and open `/?skin=wide`. One beat per segment. Approve records his approval and starts nothing (`to_player.py` writes `longform.json`) [Chase, 2026-11-30]: keep `python tools/beat_review/clicks.py wait work/<id>/v2/editorial` running in the background while he reviews; its `longform_ok` line is your cue to tell him and start the final. His word in chat still counts. The first open plays the 8 s opening show of the real edit, once per project (Shift+P replays it; `.claude/skills/claude-edit/short-review.md` section 6).
 
 ## What you write
 

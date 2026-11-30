@@ -12,6 +12,10 @@ if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.beat_review.server import make_handler as live_make_handler
 
+CUT = Path(__file__).resolve().parents[1] / 'cut_review'
+sys.path.insert(0, str(CUT))
+import spectacle_data  # noqa: E402
+
 SKINS = Path(__file__).with_name('skins')
 
 
@@ -21,6 +25,24 @@ def make_handler(project, api=None):
             route = unquote(urlsplit(self.path).path)
             if route in ('/', '/index.html'):
                 return self.send_file(Path(__file__).with_name('index.html'), 'text/html; charset=utf-8')
+            # The opening show (tools/cut_review/spectacle-player.js) and the take it is made of.
+            if route == '/spectacle.js':
+                return self.send_file(CUT / 'spectacle-player.js', 'text/javascript; charset=utf-8')
+            if route.startswith('/spectacle/'):
+                try:
+                    raw = spectacle_data.raw_of(project)
+                    if route == '/spectacle/state':
+                        return self.json(spectacle_data.state(raw))
+                    if route == '/spectacle/peaks':
+                        body = spectacle_data.peaks(raw)
+                        self.send_response(200); self.send_header('Content-Type', 'application/octet-stream')
+                        self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body); return
+                    vid = re.fullmatch(r'/spectacle/video/(\d+)\.mp4', route)
+                    if vid and spectacle_data.video(raw, vid.group(1)):
+                        return self.send_file(Path(spectacle_data.video(raw, vid.group(1))), 'video/mp4')
+                except (OSError, ValueError, KeyError, TypeError) as e:
+                    return self.json({'error': str(e)}, 404)
+                return self.send_error(404)
             # Skins are plain stylesheets in skins/, picked with ?skin=<name>.
             skin = re.fullmatch(r'/skins/([a-z0-9-]+\.(?:css|svg|png|woff2))', route)
             if skin and (SKINS / skin.group(1)).is_file():
