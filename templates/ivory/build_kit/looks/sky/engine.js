@@ -8,6 +8,12 @@
 //   typeInto(id, text, t0, d)  types real text in       FL  the floor line his feet stand on, S(n) a stepped ease
 document.fonts.ready.then(() => {
 const tl = gsap.timeline({paused: true});
+// Every time a short gives lands on its own frame: a time within 1/100 frame of a frame start is moved 0.1 ms before it.
+// Written times are rounded (77.866667 is a hair past frame 2336 = 77.8666667), and a tl.set a hair past a frame fires one
+// frame late, so a scene cut on a jump cut showed one frame of the old top over the new face [1127-aos, 2026-11-27].
+const AT = (t) => { if (typeof t !== 'number') return t; const f = t * 30, r = Math.round(f); return r > 0 && Math.abs(f - r) < 0.01 ? r / 30 - 1e-4 : t; };
+['set', 'to', 'from'].forEach((m) => { const o = tl[m].bind(tl); tl[m] = (a, b, p, ...r) => o(a, b, AT(p), ...r); });
+{ const o = tl.fromTo.bind(tl); tl.fromTo = (a, b, c, p, ...r) => o(a, b, c, AT(p), ...r); }
 const FL = 950;
 const S = (n) => 'steps(' + n + ')';
 const SCN = Array.from(document.querySelectorAll('.scn')).map(e => '#' + e.id);
