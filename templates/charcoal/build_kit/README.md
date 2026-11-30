@@ -19,7 +19,9 @@ HyperFrames stays 0.9.13. Every Python and `capture_docs.mjs` line runs from the
 | `facewin_assets.mjs` | Draws the face window's ring and mask stills the renderers lay on with ffmpeg |
 | `face_track.py` | Builds `assets/face.mp4` on the GPU and repairs it by splice |
 | `to_player.py` | Loads a render into the review player |
-| `layout_gate.py`, `layout_audit.mjs` | The layout check, a fixed step after the build passes and before he sees anything [Chase, 2026-11-29]: text out of its box, things on text, lines through text, text against a card edge. Exit 1 on a failing finding. `CARD.md` has the rule and what it does not catch |
+| `BUILD-BRIEF.md`, `REVIEW-BRIEF.md` | The standing brief for whoever builds (one agent, or a chapter writer), and the outside reviewer's task. Both from 1128-motion |
+| `layout_gate.py`, `layout_audit.mjs` | The layout check, a fixed step before the still review [Chase, 2026-11-29]: text out of its box, things on text, lines through text, text against a card edge. Exit 1 on a failing finding. `CARD.md` has the rule and what it does not catch |
+| `capture_page.mjs` | Any public or localhost page as a dense still (3x at 1440 wide by default) |
 | `examples/` | Two approved section files from 1109-fable (another video's facts: read, never copy) |
 
 ## new_project.py
