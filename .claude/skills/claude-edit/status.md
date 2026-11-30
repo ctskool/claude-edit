@@ -6,7 +6,7 @@ Rewritten 2026-11-22 from what the author has shipped with it on his own machine
 |---|---|---|
 | Raw to final, a short | Works | Every short since 1030-2 (2026-11-01). The newest runs: 1117-audit, 1117-code-mode, 1118-astryx, 1118-rea, each delivered in three looks |
 | Spine and cut (`rawcut.py`, `prep_source.py`) | Works | Every video. `verify` exits 0 either way, so read its lines. RUN-ON and NUMBER lines since 2026-11-09 |
-| Cut review page | Works | The standing cut listen since 2026-11-12: he fixes joins by ear and approves there. Lip-sync offset since 2026-11-16, only when he reports it |
+| Cut review page | Works | The standing cut listen since 2026-11-12: he fixes joins by ear and approves there. Lip-sync offset since 2026-11-16, only when he reports it; clap sync per take since 2026-11-25 (`clap-sync.md`): finds real claps, but read the hand strips by eye; the OBS offset test is owed |
 | One-agent build (the light path) | Works | The only path since 2026-11-12, and what built every short after it. A three-look short costs about $53 at API price, most of it rework and sound (2026-11-18 test) |
 | Pilot look | Works | Section 4. In use on shorts since 2026-11-10 |
 | Kit looks | Works | `charcoal`, `neo-brutalist`, `collage` delivered and posted on several shorts; `charcoal-light` and `inverse` as hook-variant recolours. `cobalt` and `paper` exist and have not been delivered on a short that I can find |

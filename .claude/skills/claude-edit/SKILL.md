@@ -50,6 +50,7 @@ python tools/rawcut.py cut $R ; python tools/rawcut.py verify $R
 python tools/rawcut.py render $R ; python tools/rawcut.py times $R
 ```
 - Camera [Chase, 2026-11-10]: he may record with the camera hidden in OBS (screen only in the take) and the face only in the CAMERA file. `session` then syncs by the mic audio both files carry (`audio match`, should be 0.9+) and `prep_source.py` centres the face crops on his face found in the camera. A `motion match` line under 0.5 on a take with no face means the CAMERA file has no audio: stop and tell him the Source Record filter's Different Audio (Mic/Aux) is off. A CAMERA file at a different frame rate than the take is refused: the filter's Framerate must equal the canvas rate.
+- **Clap sync** [Chase, 2026-11-25]: he claps three times right after pressing record. Right after `session`, run `python tools/clap_sync.py measure $R --apply` and read its strips in `$R/clap/` before trusting the number. With no clap, use `lips`. Steps, and what is still unproven: `clap-sync.md`.
 - Keep the wrong-to-right list in `$R/corrections.json`. No tool reads it yet, so pass each pair as `--fix`.
 - Run the full read-through in `story.md`, with its fresh reader, before `render`.
 - Read every `RUN-ON` line `cut` prints and listen to that second before `render`: it means he may still be speaking when the join lands (`story.md` step 7). `NUMBER` lines point at the usual cause.
