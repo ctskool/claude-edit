@@ -1,6 +1,6 @@
 # Build brief for a long-form builder or chapter writer (charcoal)
 
-The standing brief [Chase, 2026-11-28]. First written for 1128-motion, the video he called "a step above what we have done in the past". **One agent builds a long-form by default** and reads this before writing a scene. Parallel chapter writers are for when he asks for speed: each gets this file plus a task naming its project copy, its section file, its prefix, its exact range as two `at()` expressions, what he says there, and direction.
+The standing brief [Chase, 2026-11-28]. First written for 1128-motion, the video he called "a step above what we have done in the past". **Parallel chapter writers build a long-form by default** and each reads this before writing a scene (one agent only when he asks for it): each gets this file plus a task naming its project copy, its section file, its prefix, its exact range as two `at()` expressions, what he says there, and direction.
 
 Fill in for the video, in `work/<id>/BUILD-BRIEF.md` or in the task: the title, what kind of take it is (camera only, or screen and camera), who it is for, and anything he said about this edit in his own words.
 
