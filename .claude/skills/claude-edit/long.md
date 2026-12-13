@@ -1,0 +1,31 @@
+# 16:9 long form
+
+Use `--format long`. Lead from [episode direction](creative/episode.md) before looking at scene recipes. Read the hard rules at the top of [Charcoal](../../../templates/charcoal/CARD.md). [Long-form operations](../../../docs/v3/long.md) covers chapter copies, review, cache and delivery. Only the player server is shared with Shorts.
+
+## Cut and direct
+
+Before the spine, inspect the original camera at about 10 seconds and choose a clean, unmasked 4:5 crop in camera pixels. If the face is already masked, stop and explain the recording issue. Use the shared spine and cut page. Listen to short removed gaps and recover clipped speech. Skip Shorts prep.
+
+As soon as the listen starts, run `python -B templates/charcoal/build_kit/new_project.py <id> --quick --crop W:H:X:Y`. Once draft media exist, inspect `face-check.jpg` from `new_project.py <id> --check-face --crop W:H:X:Y` in that kit before using `--refresh-media`. Prepare evidence, storyboard and draft scenes in parallel.
+
+Plan once across the take. Use Chase's four questions in `RUN.md` and a short shared direction in `work/<id>/BUILD-BRIEF.md` or the existing handoff. Give the opening special attention. Preserve the camera and screen demonstration structure. Keep type off his full-frame face. The usual limit on a face-only stretch is about 12 seconds unless it earns more.
+
+## Write in parallel
+
+Use the [chapter brief](../../../templates/charcoal/build_kit/BUILD-BRIEF.md). One group per copy, parallel by default unless Chase requests a single builder. Give each writer and reviewer the absolute editor root, project path and assigned copy. Set the working directory for each command, including local clip preparation inside that copy. Pass along the spoken edges, real sources and any necessary connections. Every writer finds their own approach before opening the scene inventory. On resume, read the current direction and notes. When footage arrives or the timing changes, use [the chapter commands](../../../docs/v3/long.md#parallel-chapters) to sync active copies to the agreed cut. Keep writing while media refresh. Revisit only affected ideas.
+
+Start the existing independent stills review as each group clears its checks. Keep corrections parallel. Collect just the ready chapters and new assets in `full/`. At assembly check the joins between groups and any distant setups and payoffs using existing stills and playback. Keep the original independent coverage of every designed scene. No additional review team.
+
+## Show and finish
+
+In `full/`, build the current scope and prepare clip previews with `python -B tools/make_clips.py --all` when draft media exist. From the editor root use `python -B templates/charcoal/build_kit/joins_check.py work/<id> --partial` for a pilot. Omit `--partial` for a complete build. Run the layout gate and reconcile approvals and timing before sharing.
+
+Show the numbered storyboard and ask once about sound. Default to voice only, preserving any real demo audio that explains the result. Listen to the action and its response together. Keep deliberate pauses. For requested cues keep the clean narration separately. The join reads `full/assets/voice.m4a`. Supply the same length-matched mix for review and final, retain its sources and verify it after a media refresh. Recheck sound across changed cuts. A refresh copies cut audio back into the project. Reconcile any preserved demo sound or custom mix to the new timing before previewing.
+
+Show the intro and first chapter as a pilot before committing to the rest. Follow the [player listener](application.md) for the pilot and again for the complete review. A pilot click applies only to the pilot. Warm the 4K slices while he watches. Use normal priority unless he is recording. Address only his notes.
+
+On his approval of the full current review, use `render_slices.py work/<id> --rev final --res 4k` from the kit as described in [the guide](../../../docs/v3/long.md). If he approved in chat, capture his words against that exact picture. Never fabricate a quote or infer scope from a legacy file. Preserve prior finals. Use the next available revision on a requested change. Verify the sole -14 LUFS 4K delivery. Provide local links, chapters and captions as requested. Publishing requires explicit direction.
+
+### Showing revisions
+
+If the user wants to find the edits on the timeline, [mark the revised ranges](../../../docs/v3/highlights.md) against the exact picture after the round. Use the new frame positions and short labels that describe what changed. Verify the bars in the player and share its full link. A highlight carries no approval.

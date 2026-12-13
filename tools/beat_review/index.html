@@ -268,7 +268,7 @@ button, input, textarea, select, kbd, dialog, .pill, .meter, #banner, .go-line, 
       <span id="readout">0:00.00</span>
       <button id="note-btn">Note</button>
       <button id="whole-btn" title="A note on the whole video">Whole video</button>
-      <button id="sound-btn" aria-pressed="false" title="S: toggle a listening preview with cues">Sound: voice only</button>
+      <button id="sound-btn" disabled aria-pressed="false" title="S: toggle a listening preview with cues">Sound: voice only</button>
       <span id="sound-status" role="status" aria-live="polite"></span>
       <span id="go-hint" hidden></span>
     </div>
@@ -357,7 +357,7 @@ const video = $("#v");
 let ns = "beat-review:";
 const mem = {
   get(k, d) { try { const v = localStorage.getItem(ns + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(ns + k, JSON.stringify(v)); } catch {} },
+  set(k, v) { try { localStorage.setItem(ns + k, JSON.stringify(v)); return true; } catch { return false; } },
   del(k) { try { localStorage.removeItem(ns + k); } catch {} },
 };
 
@@ -398,7 +398,9 @@ function settle() {
 }
 
 // Seeks to the middle of a frame, so a rounding error can never land on its neighbour. Rapid steps coalesce.
+let cueStart = null;
 function seek(frame) {
+  cueStart = null;
   want = clamp(frame);
   if (video.readyState >= 1 && !video.seeking) applySeek();
 }
@@ -414,7 +416,25 @@ function jumpBeat(d) {
   const i = beats.indexOf(b), t = beats[Math.max(0, Math.min(beats.length - 1, i + d))];
   video.pause(); seek(t.start_frame);
 }
-function toggle() { if (!S?.picture) return; if (composing) return $("#text").focus(); if (switching) { switching.resume = !switching.resume; return; } if (video.paused) video.play().catch(() => {}); else video.pause(); }
+// Notes still use the exact event frame. Only the first Play after selecting
+// a cue backs up to let the attack and the preceding syllable through.
+function selectCue(cue) {
+  if (switching) switching.resume = false;
+  video.pause();
+  seek(Math.round(cue.t * fps));
+  const attack = Number.isFinite(cue.at) ? Math.min(cue.at, cue.t) : cue.t;
+  cueStart = { time: Math.max(0, attack - 0.25), picture: loaded, sheet: S.sound?.identity };
+}
+function resumeVideo() {
+  const selected = cueStart;
+  cueStart = null;
+  if (selected && selected.picture === loaded && selected.sheet === S.sound?.identity) {
+    want = applied = null;
+    video.currentTime = selected.time;
+  }
+  video.play().catch(() => {});
+}
+function toggle() { if (!S?.picture) return; if (composing) return $("#text").focus(); if (switching) { switching.resume = !switching.resume; return; } if (video.paused) resumeVideo(); else video.pause(); }
 function playBeat(b) { seek(b.start_frame); video.play().catch(() => {}); }
 function savePosition() { if (loaded) mem.set("pos:" + loaded, shown.frame); }
 
@@ -480,13 +500,34 @@ $("#text").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitNote(); }
 });
 $("#composer").addEventListener("submit", (e) => { e.preventDefault(); submitNote(); });
+// One key per unsent note. Another tab acknowledging its own note must not
+// erase this one. A retry uses the original client ID even after a reload.
+function pendingNotes() {
+  const pending = new Map();
+  const legacy = mem.get("outbox", []);
+  let migrated = true;
+  for (const item of legacy) {
+    if (S.notes.some(n => !n.request_id && n.text === item.text && n.frame === item.frame &&
+        n.picture_sha === item.picture_sha && n.scope === item.scope)) continue;
+    pending.set(item.local, item);
+    if (!mem.set("pending:" + item.local, item)) migrated = false;
+  }
+  if (legacy.length && migrated) mem.del("outbox");
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith(ns + "pending:")) {
+      const item = mem.get(key.slice(ns.length));
+      if (item?.local) pending.set(item.local, item);
+    }
+  } catch {}
+  return [...pending.values()];
+}
 function submitNote() {
   const text = $("#text").value.trim();
   if (!text) return closeComposer();
   const { scope, picture } = composing;
-  const item = { local: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, text, scope, frame: scope === "video" ? null : shown.frame, picture_sha: picture };
+  const item = { local: crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, text, scope, frame: scope === "video" ? null : shown.frame, picture_sha: picture };
   if (scope === "sound") Object.assign(item, { cue_index: composing.cue.index, cue_time: composing.cue.t, cue_name: composing.cue.name, sheet_identity: composing.sheet_identity });
-  outbox.push(item); mem.set("outbox", outbox);
+  outbox.push(item); mem.set("pending:" + item.local, item);
   closeComposer();
   paintNotes(item.local);
   flush();
@@ -498,11 +539,12 @@ async function flush() {
     const item = outbox.find((n) => !n.refused); if (!item) break;
     try {
       const { local, refused, ...note } = item;
-      const r = await fetch("/api/notes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(note) });
+      note.request_id = local;
+      const r = await fetch("api/notes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(note) });
       const body = await r.json();
-      if (r.status >= 400 && r.status < 500) { item.refused = body.error || `Refused (${r.status})`; mem.set("outbox", outbox); paintNotes(); continue; }
+      if (r.status >= 400 && r.status < 500) { item.refused = body.error || `Refused (${r.status})`; mem.set("pending:" + item.local, item); paintNotes(); continue; }
       if (!r.ok) throw Error(body.error);
-      outbox = outbox.filter((n) => n !== item); mem.set("outbox", outbox);
+      outbox = outbox.filter((n) => n !== item); mem.del("pending:" + item.local);
       S.notes = [...S.notes.filter((n) => n.id !== body.id), body];
       paintNotes(); paintApproval();
       setSaved("Saved");
@@ -538,12 +580,17 @@ $("#whole-btn").onclick = () => openComposer("video");
 $("#sound-btn").onclick = toggleSound;
 
 // Listening media never changes loaded, S.video, or any picture-bound action.
+function pictureUrl(sha) {
+  return new URL("media/picture/" + sha.slice(0, 16) + ".mp4", location.href).pathname;
+}
 function listeningSource(url) {
   if (video.getAttribute("src") === url) return;
   const time = want != null ? (want + .5) / fps : switching?.time ?? video.currentTime;
   const resume = switching?.resume ?? !video.paused, serial = ++mediaSerial;
   switching = { time, resume, serial };
-  video.pause(); want = applied = null;
+  // Set a paused switch's pending frame before Chrome presents frame zero.
+  // A keystroke during the load must step from the requested position.
+  video.pause(); want = resume ? null : clamp(Math.floor(time * fps + 1e-6)); applied = null;
   video.src = url;
   video.addEventListener("loadedmetadata", () => {
     if (serial !== mediaSerial) return;
@@ -552,7 +599,7 @@ function listeningSource(url) {
     video.addEventListener("seeked", () => {
       if (serial !== mediaSerial) return;
       const play = switching?.resume; switching = null;
-      if (play) video.play().catch(() => {});
+      if (play) resumeVideo();
     }, { once: true });
   }, { once: true });
 }
@@ -564,30 +611,38 @@ async function toggleSound() {
   paintSoundStatus();
 }
 async function askForPreview() {
-  const job = S.sound_preview, matches = job?.picture_sha === loaded && job?.sheet_identity === S.sound?.identity;
-  if (!soundWanted || askingPreview || (matches && job.state !== "failed") || !S.sound?.identity || loaded !== S.picture?.file_sha256) return;
+  const blocked = S.sound?.stale || S.sound?.error || S.sound?.baked;
+  const job = S.sound_preview, matches = !blocked && job?.picture_sha === loaded && job?.sheet_identity === S.sound?.identity
+    && (job?.binding || "") === (S.sound?.listening?.mix || "");
+  if (blocked || !soundWanted || askingPreview || (matches && job.state !== "failed") || !S.sound?.identity || loaded !== S.picture?.file_sha256) return;
   askingPreview = true;
-  const next = await post("/api/sound-preview", { picture_sha: loaded, sheet_identity: S.sound.identity });
+  const next = await post("api/sound-preview", { picture_sha: loaded, sheet_identity: S.sound.identity });
   askingPreview = false;
   if (!next) soundWanted = false;
   else S.sound_preview = next;
   schedulePoll(700);
 }
 function paintSoundStatus() {
-  const job = S.sound_preview, matches = job?.picture_sha === loaded && job?.sheet_identity === S.sound?.identity;
-  if (soundWanted && !matches && !askingPreview && S.sound?.identity && loaded === S.picture?.file_sha256) askForPreview().then(() => { if (!askingPreview) paintSoundStatus(); });
+  const blocked = S.sound?.stale || S.sound?.error || S.sound?.baked;
+  const job = S.sound_preview, matches = !blocked && job?.picture_sha === loaded && job?.sheet_identity === S.sound?.identity
+    && (job?.binding || "") === (S.sound?.listening?.mix || "");
+  if (!blocked && soundWanted && !matches && !askingPreview && S.sound?.identity && loaded === S.picture?.file_sha256) askForPreview().then(() => { if (!askingPreview) paintSoundStatus(); });
   const ready = matches && job.state === "done";
   const nextOn = soundWanted && ready;
-  if (soundOn !== nextOn) {
+  if (soundOn !== nextOn || (nextOn && video.getAttribute("src") !== job.url)) {
     soundOn = nextOn;
-    listeningSource(soundOn ? job.url : `/media/picture/${loaded.slice(0, 16)}.mp4`);
+    listeningSource(soundOn ? job.url : pictureUrl(loaded));
   }
   const btn = $("#sound-btn"), status = $("#sound-status");
-  btn.disabled = !S.sound?.identity || loaded !== S.picture?.file_sha256;
+  btn.disabled = !!blocked || !S.sound?.identity || loaded !== S.picture?.file_sha256;
   btn.setAttribute("aria-pressed", String(soundOn));
   btn.textContent = soundOn ? "Sound: with cues" : soundWanted && matches && job.state === "running" ? "Sound: building" : "Sound: voice only";
   status.classList.toggle("bad", !!matches && job.state === "failed");
   status.textContent = matches && job.state === "failed" ? `Listening preview failed: ${job.error}. Press Sound to retry.` : soundWanted && matches && job.state === "running" ? "Building listening preview…" : soundOn ? "Listening preview" : "";
+  if (blocked) {
+    status.classList.toggle("bad", !!(S.sound.stale || S.sound.error));
+    status.textContent = S.sound.error || (S.sound.stale ? "Refresh the sound sheet." : "Sound is included in the video.");
+  }
   if (matches && job.state === "failed") soundWanted = false;
 }
 
@@ -597,12 +652,21 @@ function paintSound() {
   if (!sound.present) list.append(make("p", "mute", "Sound cues arrive after the picture is approved."));
   else if (sound.error) list.append(make("p", "tag bad", `Sound sheet: ${sound.error}`));
   else if (!cues.length) list.append(make("p", "mute", "This sheet has no sound cues."));
+  for (const gap of sound.silences || []) {
+    const row = make("div", "sound-row"), go = make("button", "sound-go quiet-event");
+    go.title = "Jump to this quiet moment. Play includes a quarter second of lead-in.";
+    go.append(make("span", "mono", `${clock(gap.t * fps)} \u00b7 Quiet for ${gap.protect}`), make("span", "", gap.why));
+    go.onclick = () => selectCue(gap);
+    row.append(go);
+    list.append(row);
+  }
   for (const cue of cues) {
     const row = make("div", "sound-row"), go = make("button", "sound-go");
     const db = cue.gain_db == null ? "−∞" : Number(cue.gain_db).toFixed(1);
     go.append(make("span", "mono", `${clock(cue.t * fps)} · ${cue.name} · ${db} dB`), make("span", "", cue.event || cue.event_id || ""));
     if (cue.stale) go.append(make("span", "tag", " · stale"));
-    go.onclick = () => { video.pause(); seek(Math.round(cue.t * fps)); };
+    go.title = "Jump to cue. Play includes a quarter second of lead-in.";
+    go.onclick = () => selectCue(cue);
     const note = make("button", "small", "Note");
     note.disabled = !sound.identity || S.picture?.file_sha256 !== loaded;
     note.onclick = () => {
@@ -628,8 +692,9 @@ function paintCues() {
     btn.style.left = `${share * 100}%`; btn.style.width = `${(next - share) * 100}%`;
     btn.classList.toggle("tick", space < cue.name.length * 7 + 12);
     btn.title = `${cue.name} · ${cue.t}s${cue.stale ? " · stale" : ""}`;
+    btn.title += ". Play includes a quarter second of lead-in.";
     btn.setAttribute("aria-label", btn.title);
-    btn.onclick = () => { video.pause(); seek(Math.round(cue.t * fps)); };
+    btn.onclick = () => selectCue(cue);
     if (allNotes().some((n) => n.scope === "sound" && !n.closed && n.cue_index === cue.index && n.sheet_identity === S.sound.identity)) btn.append(make("i"));
     lane.append(btn);
   });
@@ -741,7 +806,7 @@ function paintBeats() {
 }
 const seekBeat = (b) => { video.pause(); seek(b.start_frame); };
 async function startNative(b) {
-  const r = await post("/api/native", { beat_id: b.id });
+  const r = await post("api/native", { beat_id: b.id });
   if (r) { S.native = { ...S.native, [b.id]: r }; paintBeats(); schedulePoll(1000); }
 }
 
@@ -765,12 +830,12 @@ function paintNotes(flash) {
     if (!n.closed && !n.pending) { const d = make("button", "plain", "Drop"); d.title = "Take this note back. It stays in the record, and no round owes it."; let armed = null; d.onclick = () => { if (!armed) { d.textContent = "Drop it?"; armed = setTimeout(() => { armed = null; d.textContent = "Drop"; }, 4000); return; } clearTimeout(armed); dropNote(n.id); }; when.append(d); }
     if (n.refused) {
       const drop = make("button", "plain", "Discard");
-      drop.onclick = () => { outbox = outbox.filter((o) => o.local !== n.local); mem.set("outbox", outbox); paintNotes(); paintApproval(); };
+      drop.onclick = () => { outbox = outbox.filter((o) => o.local !== n.local); mem.del("pending:" + n.local); paintNotes(); paintApproval(); };
       when.append(make("span", "tag bad", n.refused), drop);
     }
     row.append(when, make("div", "text", n.text));
     if (n.not_done) row.append(make("div", "why", n.not_done));
-    if (n.still_ready && !n.pending) { const img = make("img"); img.alt = ""; img.loading = "lazy"; img.src = `/media/still/${encodeURIComponent(n.id)}`; img.onerror = () => img.remove(); row.append(img); }
+    if (n.still_ready && !n.pending) { const img = make("img"); img.alt = ""; img.loading = "lazy"; img.src = `media/still/${encodeURIComponent(n.id)}`; img.onerror = () => img.remove(); row.append(img); }
     list.append(row);
     if (n.id === flash) { row.scrollIntoView({ block: "nearest" }); setTimeout(() => row.classList.remove("flash"), 500); }
   }
@@ -786,7 +851,7 @@ function paintNotes(flash) {
   paintCues();
 }
 
-async function dropNote(id) { if (await post("/api/drop_note", { id })) await poll(); }
+async function dropNote(id) { if (await post("api/drop_note", { id })) await poll(); }
 
 function paintChecks() {
   const list = $("#finding-list"), live = (S.findings || []).filter((f) => !f.waived);
@@ -820,7 +885,7 @@ function askWaive(row, f, btn) {
     e.preventDefault();
     const why = input.value.trim(); if (!why) return input.focus();
     go.disabled = true;
-    if (await post("/api/waive", { finding_id: f.id, why })) { input.blur(); poll(); } else go.disabled = false;
+    if (await post("api/waive", { finding_id: f.id, why })) { input.blur(); poll(); } else go.disabled = false;
   };
   ask.append(input, go, no); row.append(ask); input.focus();
 }
@@ -842,7 +907,7 @@ function paintRounds() {
       b.onclick = async () => {
         if (!armed) { b.textContent = "Restore it?"; armed = setTimeout(() => { armed = null; b.textContent = "Go back"; }, 4000); return; }
         clearTimeout(armed); b.disabled = true; b.textContent = "Restoring";
-        const ok = await post("/api/go_back", { n: r.n });
+        const ok = await post("api/go_back", { n: r.n });
         await poll();
         if (!ok) { b.disabled = false; b.textContent = "Go back"; armed = null; }
       };
@@ -867,7 +932,7 @@ const elapsed = (from) => { const s = Math.max(0, Math.round((Date.now() - new D
 function paintApproval() {
   const a = S.approval || {}, state = a.state, rec = a.record, btn = $("#approve"), why = $("#why"), box = $("#approval"), block = blockers();
   const approved = state === "approved", old = allNotes().filter((n) => n.scope !== "sound" && isOpen(n) && isOld(n)).length;
-  btn.disabled = !!block.length || running() || approved || state === "failed";
+  btn.disabled = !!block.length || running() || approved || ["failed", "error", "blocked", "reconcile"].includes(state);
   btn.textContent = running() ? "Checking" : approved ? "Approved" : "Approve";
   why.textContent = actionError || (block.length ? `Can't approve: ${block.join(", ")}` : state === "failed" ? "Can't approve: the fresh render differs" : running() ? `Check running ${elapsed(a.started)}` : old && !approved ? `${plural(old, "note")} on an older picture not applied` : "");
   why.style.color = actionError ? "var(--bad)" : "";
@@ -891,13 +956,13 @@ function paintApproval() {
     const r = make("div", "region"), b = make("button", "small mono", `${clock(g.worst_frame)}${g.beat ? " · " + g.beat : ""} · block ${Number(g.block).toFixed(1)}`);
     b.title = `Frames ${g.first} to ${g.last}. Worst at ${g.worst_frame}.`; b.onclick = () => showRegion(g);
     r.append(b);
-    if (g.image) { const img = make("img"); img.alt = `Approved, fresh and their difference at frame ${g.worst_frame}`; img.src = `/media/region/${i}`; img.loading = "lazy"; r.append(img); }
+    if (g.image) { const img = make("img"); img.alt = `Approved, fresh and their difference at frame ${g.worst_frame}`; img.src = `media/region/${i}`; img.loading = "lazy"; r.append(img); }
     box.append(r);
   });
   if (state === "reconcile") {
     const ask = make("form", "ask"), input = make("input"), go = make("button", "small", "The picture stands");
     input.placeholder = "Why is this fine?"; input.setAttribute("aria-label", "Why the picture stands");
-    ask.onsubmit = async (e) => { e.preventDefault(); const text = input.value.trim(); if (!text) return input.focus(); if (await post("/api/reconcile", { picture_sha: loaded, why: text })) { input.blur(); poll(); } };
+    ask.onsubmit = async (e) => { e.preventDefault(); const text = input.value.trim(); if (!text) return input.focus(); if (await post("api/reconcile", { picture_sha: loaded, why: text })) { input.blur(); poll(); } };
     ask.append(input, go); box.append(ask);
   }
 }
@@ -909,8 +974,9 @@ function showRegion(g) {
   box.replaceChildren(i);
   setTimeout(() => box.replaceChildren(), 6000);
 }
-$("#approve").onclick = async () => {
-  if (await post("/api/approve", { picture_sha: loaded })) await poll();
+$("#approve").onclick = async (event) => {
+  if (event?.detail > 1) return;  // the second half of a double-click is never a new decision
+  if (await post("api/approve", { picture_sha: loaded })) await poll();
 };
 
 // ---- Before and after, in step. The after side is the clock; the before side follows it.
@@ -999,7 +1065,16 @@ $("#native").addEventListener("close", () => { nat.pause(); nat.removeAttribute(
 // ---- Server.
 async function post(url, body) {
   try {
-    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    // Bind a click to what is on screen. An old picture approval must never
+    // turn into "Final without sound" if another tab clicked a moment earlier.
+    const headers = {
+      "Content-Type": "application/json",
+      "X-Review-Picture": loaded || "",
+      "X-Review-Sound": S.sound?.identity || "",
+      "X-Review-Mix": S.sound?.listening?.mix || "",
+      "X-Review-Decision": (S.approval?.state || "none") + "/" + (S.approval?.next || ""),
+    };
+    const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
     const out = await r.json();
     if (!r.ok) throw Error(out.error || `Refused (${r.status})`);
     actionError = ""; return out;
@@ -1011,6 +1086,7 @@ async function post(url, body) {
 }
 function loadPicture(frame) {
   if (loaded) setSaved(`New picture ${S.picture.file_sha256.slice(0, 8)}`);
+  cueStart = null;
   loaded = S.picture.file_sha256;
   ++mediaSerial; switching = null; soundOn = false; soundWanted = mem.get("sound", false);
   if (composing && composing.scope !== "sound") { composing.picture = loaded; saveDraft(); }
@@ -1023,7 +1099,8 @@ function apply(next, first) {
   S = next;
   const sha = S.picture?.file_sha256, waiting = sha && loaded && sha !== loaded && !(video.paused && !composing);
   if (!waiting) { fps = S.fps || 30; total = S.frames || 1; beats = S.beats || []; }  // while the old picture stays on screen, the readout and timeline stay its own
-  if (first) ns = `beat-review:${S.project}:`;
+  if (first && S.review_workspace) document.title = "Beat review · " + S.project;
+  if (first) ns = (S.review_workspace ? S.review_workspace + ":" : "") + `beat-review:${S.project}:`;
   $("#nopic").hidden = !!S.picture; video.hidden = !S.picture;
   const views = {
     head: () => paintHeader(), tl: () => paintTimeline(), beats: () => paintBeats(), notes: () => paintNotes(),
@@ -1050,7 +1127,14 @@ function apply(next, first) {
 async function poll() {
   clearTimeout(pollTimer);
   try {
-    const r = await fetch("/api/state"), body = await r.json();
+    const r = await fetch("api/state"), body = await r.json();
+    if (r.status === 410) {
+      video.pause();
+      $("#approve").disabled = true;
+      document.body.inert = true;
+      setSaved(body.error, true);
+      return;
+    }
     if (!r.ok) throw Error(body.error || `State failed (${r.status})`);
     const first = !S;
     apply(body, first);
@@ -1067,10 +1151,7 @@ function schedulePoll(ms) { clearTimeout(pollTimer); pollTimer = setTimeout(poll
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 
 function start() {
-  outbox = mem.get("outbox", []);
-  // A note the server took before the reload is already in state, so only the rest is sent again.
-  outbox = outbox.filter((o) => !S.notes.some((n) => n.text === o.text && n.frame === o.frame && n.picture_sha === o.picture_sha));
-  mem.set("outbox", outbox);
+  outbox = pendingNotes();
   setTab(mem.get("tab", "beats"));
   const d = mem.get("draft", null);
   if (d?.text && S.picture) {

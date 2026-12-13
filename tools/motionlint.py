@@ -37,12 +37,10 @@ def full_face_allowed(html):
     return isinstance(plan, dict) and plan.get("allow_full_face") is True
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("html")
-    ap.add_argument("--pack")
-    a = ap.parse_args()
-    src = open(a.html, encoding="utf-8").read()
+def inspect_page(html, pack=None):
+    """Return all errors and advice separately. Failure to read the page raises."""
+    with open(html, encoding="utf-8") as page:
+        src = page.read()
     errors, warns = [], []
     # CSS-only checks look inside <style> blocks so JS comments like "// transition: wipe" don't trip them.
     css = "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", src, re.S))
@@ -79,14 +77,14 @@ def main():
             warns.append(f"ease monoculture: {top} on {n}/{len(eases)} tweens (>70%) - vary arrive/exit/settle eases")
     if re.search(r"will-change:\s*transform", src):
         warns.append("will-change:transform on scaled elements blurs text in capture")
-    for pat, msg in PACK_BANS.get(a.pack or "", []):
+    for pat, msg in PACK_BANS.get(pack or "", []):
         if re.search(pat, src, re.I):
             warns.append(f"pack ban: {msg}")
 
-    if a.pack == "editorial" and "face_full" in src and not full_face_allowed(a.html):
+    if pack == "editorial" and "face_full" in src and not full_face_allowed(html):
         errors.append("face_full: a full-screen face is off unless a template or Chase turns it on (plan.json allow_full_face true), Chase stays in the bottom half (STYLE.md house rule 1)")
 
-    if a.pack in SFX_RULES:
+    if pack in SFX_RULES:
         cues = []
         for tag in re.findall(r"<audio[^>]*>", src):
             m_src, m_t = re.search(r'src="([^"]+)"', tag), re.search(r'data-start="([0-9.]+)"', tag)
@@ -94,7 +92,7 @@ def main():
                 cues.append((float(m_t.group(1)), m_src.group(1).split("/")[-1]))
         cues.sort()
         if cues:
-            share = SFX_RULES[a.pack]
+            share = SFX_RULES[pack]
             files = Counter(f for _, f in cues)
             for (t0, f0), (t1, f1) in zip(cues, cues[1:]):
                 if f0 == f1:
@@ -103,11 +101,20 @@ def main():
             if len(cues) >= 8 and n / len(cues) > share:
                 warns.append(f"sound: {top} on {n}/{len(cues)} cues (>{share:.0%}) - vary the palette")
 
+    return errors, warns, len(tweens), dict(Counter(eases).most_common(6))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("html")
+    ap.add_argument("--pack")
+    a = ap.parse_args()
+    errors, warns, count, eases = inspect_page(a.html, a.pack)
     for e in errors:
         print("ERROR", e)
     for w in warns:
         print("WARN ", w)
-    print(f"motionlint: {len(errors)} error(s), {len(warns)} warning(s); {len(tweens)} tweens, eases={dict(Counter(eases).most_common(6))}")
+    print(f"motionlint: {len(errors)} error(s), {len(warns)} warning(s); {count} tweens, eases={eases}")
     sys.exit(2 if errors else (1 if warns else 0))
 
 

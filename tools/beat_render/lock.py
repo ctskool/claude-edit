@@ -5,7 +5,7 @@ Beats come from plan.json and the duration from metadata.json. fps comes from th
 import json, math, os
 from pathlib import Path
 
-from common import frame_of, source_frame_time, sha
+from common import frame_of, source_frame_time, sha, total_frames
 
 SCHEMA = 1
 
@@ -25,7 +25,7 @@ def derive(plan, duration, fps):
             raise ValueError(f"{a['id']} ends at {a['end']} but {b['id']} starts at {b['start']}")
     if rows[-1]["end"] != duration:
         raise ValueError(f"last beat ends at {rows[-1]['end']}, duration is {duration}")
-    total = math.ceil(fps * duration)
+    total = total_frames(duration, fps)
     starts = [frame_of(source_frame_time(b["start"]), fps) for b in rows] + [total]
     beats = []
     for b, start, end in zip(rows, starts, starts[1:]):

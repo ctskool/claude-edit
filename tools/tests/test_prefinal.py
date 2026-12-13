@@ -41,7 +41,8 @@ class Candidate(Base):
         self.sha = store.read_json(self.root / "approvals" / "active.json")["file_sha256"]
 
     def ident(self):
-        return {"picture_sha256": self.sha, "composition_rev": self.m["composition_rev"], "lock_revision": self.lock["revision"], "spec": prefinal.SPEC,
+        return {"mix": prefinal.listening.mix_id(self.project, self.sha, sound.sound_identity(self.project)),
+                "picture_sha256": self.sha, "composition_rev": self.m["composition_rev"], "lock_revision": self.lock["revision"], "spec": prefinal.SPEC,
                 "sound": sound.sound_identity(self.project), "home_files": prefinal.home_rows(self.home)}
 
     def make(self, ident=None):
@@ -133,6 +134,24 @@ class Promote(Candidate):
         video, out, _ = self.promote()
         self.assertIsNone(video)
         self.assertIn("sound sheet", out)
+
+    def test_changed_master_cannot_promote_a_candidate_from_the_prior_mix(self):
+        import listening
+        self.make()
+        with patch.object(listening.finish, "__file__", str(self.project / "sound.json")):
+            video, out, _ = self.promote()
+        self.assertIsNone(video)
+        self.assertIn("mix", out)
+        self.assertFalse(list(self.out.rglob("*.mp4")))
+
+    def test_unbound_mix_cannot_promote_even_with_matching_cues(self):
+        ident = self.ident()
+        ident.pop("mix", None)
+        self.make(ident)
+        video, out, _ = self.promote()
+        self.assertIsNone(video)
+        self.assertIn("mix", out)
+        self.assertFalse(list(self.out.rglob("*.mp4")))
 
     def test_stale_waivers(self):
         self.make()
@@ -259,7 +278,7 @@ class AutofinalHook(Candidate):
         with patch.object(autofinal.look_player, "marker", return_value=None), patch.object(autofinal, "step", side_effect=RuntimeError("today's build ran")) as step:
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 try:
-                    autofinal.run(self.project, self.sha, "1080p30")
+                    autofinal._build(self.project, self.sha, "1080p30", authorized_inputs=None)
                 except RuntimeError:
                     pass
         return step, out.getvalue()
@@ -272,13 +291,11 @@ class AutofinalHook(Candidate):
         self.assertIn("final.py", " ".join(str(c) for c in step.call_args.args[0]))
         self.assertEqual(autofinal.status(self.project, self.sha)["stage"], "error")  # the stubbed build "failed": that is today's path running
 
-    def test_default_is_on_on_windows_and_0_turns_it_off(self):
-        """On by default on Windows since 2026-11-29 [Chase: "Yes, turn both on"]; elsewhere off unless CLAUDE_EDIT_PREFINAL=1."""
-        self.assertEqual(prefinal.ENABLED, sys.platform == "win32")
+    def test_default_is_on_and_0_turns_it_off(self):
+        """On by default since 2026-11-29 [Chase: "Yes, turn both on"]."""
+        self.assertTrue(prefinal.ENABLED)
         with patch.dict(os.environ):
             os.environ.pop(prefinal.ENV, None)
-            self.assertEqual(prefinal.enabled(), sys.platform == "win32")
-            os.environ[prefinal.ENV] = "1"
             self.assertTrue(prefinal.enabled())
             os.environ[prefinal.ENV] = "0"
             self.assertFalse(prefinal.enabled())

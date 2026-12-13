@@ -34,6 +34,17 @@
   <a href="INSTALL.md">Install</a>
 </p>
 
+## Claude Edit V3
+
+Start with [the installer](INSTALL.md) or update an existing installation by rerunning it. Keep your project folder and finish older edits in their original checkout when possible. Use `/claude-edit` in Claude Code. For Codex, open this checkout and use the [local V3 skill](.agents/skills/claude-edit-v3/SKILL.md).
+
+- **Resume an edit.** Run `python -B tools/project.py status <id> --json` from the checkout to see the current cut, outstanding notes and next decision.
+- **Review exactly what changed.** Ask for [timeline highlights](docs/v3/highlights.md) and use **Play changes** to watch the revised sections in order. Highlights belong to one exact movie.
+- **Build longer videos.** Start with the storyboard and a short pilot, then review the full episode. The [long-form guide](docs/v3/long.md) covers chapter handoffs, partial renders and the approved master.
+- **Check sound separately.** [Stage and mix cues locally](docs/v3/sound.md) against the approved picture. A sound revision keeps the existing picture.
+- **Compare alternatives.** [Build an offline A/B player](tools/compare/README.md) from matched clips, then switch shots on the same frame.
+- **Reconnect safely.** [Find a running review](docs/v3/review-servers.md) when you have more than one project open.
+
 ## At a glance
 
 | | |
@@ -50,8 +61,8 @@ The banner above is one real take: the same five seconds, edited five ways. The 
 
 | Look | What it is | How it's built |
 |---|---|---|
-| **Ivory** | The default. Warm paper cards, serif numbers, real screenshots rebuilt sharp | Kit look |
-| **Charcoal** | The same layout in near-black with one orange accent | Kit look |
+| **Ivory** | Warm paper cards, serif numbers, real screenshots rebuilt sharp | Kit look |
+| **Charcoal** | The default. Near-black with one orange accent | Kit look |
 | **Neo-brutalist** | Cream dot grid, outlined white cards with hard shadows, yellow highlights | Kit look |
 | **Collage** | Torn paper, newsprint, halftone cut-outs | Kit look, with its own images and motion |
 | **Blueprint** | The whole short as one engineering drawing a camera travels across | Written by hand per video |
@@ -88,7 +99,7 @@ Left is the raw take. Right is the edit Claude made from it, on the same seconds
 4. **Its own defects round.** A fresh reviewer that never saw the plan looks at the rendered frames for broken frames, clipped text and anything that hides your face, and a script checks for one-frame jumps. Claude fixes what they find before you see it.
 5. **Your notes, at exact seconds.** The review player opens in your browser. Pause where you want a change, press **N**, type. Each note is saved with the exact frame and the picture it was left on.
 6. **The note round.** Say "go" in the chat. Claude maps each note to the one piece of source that drew that frame, changes only that, and re-renders only the beats it touched. Then you look again. Repeat as often as you like.
-7. **Approval.** You approve in the player. Your click is the approval: the picture you watched is the one that gets finished, and the final starts by itself.
+7. **Approval.** Approve the exact picture in the player. The editor checks which cut you watched before finishing it.
 8. **Sound.** Claude places sound effects by what each moment does, levelled against your voice. You listen in the player and leave sound notes the same way.
 9. **The final.** Built fresh from a frozen copy of the approved edit at 1080p30 (4K30 when you ask for it and your camera file is 4K), mastered, checked again, and handed to you as an MP4.
 
@@ -96,7 +107,7 @@ Claude also turns your notes into candidate rules for next time. Nothing becomes
 
 One agent plans and builds the whole edit, and one fresh reviewer checks the frames. On the author's test video that took 40 minutes from the raw take. You can also hand over a reference video and say whether you want its whole look or specific things.
 
-Some stages are newer than others; [status.md](.claude/skills/claude-edit/status.md) says which have run on real videos.
+See [current support](.claude/skills/claude-edit/status.md) for platform and version notes.
 
 ## The review player
 
@@ -135,7 +146,7 @@ The `charcoal` template edits a widescreen YouTube video: your screen recording 
 5. **Notes by segment** in the player. Rendering is by slice, so a note on one graphic re-renders that slice, not the video.
 6. **The 4K final**, with chapters and captions for the upload.
 
-It is built by hand from one page, [`templates/charcoal/CARD.md`](templates/charcoal/CARD.md). Four of the author's videos have gone through it.
+The [Charcoal card](templates/charcoal/CARD.md) covers scene direction. The [V3 guide](docs/v3/long.md) explains the production steps and approval checks.
 
 ## What it reuses
 
@@ -254,11 +265,11 @@ flowchart LR
 | [`.claude/skills/claude-edit/`](.claude/skills/claude-edit/SKILL.md) | The skill: every stage, its checks and its stop points |
 | [`templates/`](templates) | The house rules, the story rules for cutting, the ivory template with its build kit, looks, sound palette and component library, and the charcoal long-form template |
 | [`tools/`](tools) | The cutter, transcription, the cut review page, beat renderer, checks, review player, sound mixer and delivery |
-| [`tools/workflows/next/`](tools/workflows/next) | The sound workflow the skill runs |
+| [`tools/workflows/next/`](tools/workflows/next) | Optional Claude Code workflow adapter for the local sound tools |
 | [`examples/ivory-edit/`](examples/ivory-edit) | The text files of the approved edit above: how a plan becomes an edit |
 | [`styles/editorial/`](styles/editorial) | The measured look behind ivory |
 | [`references/`](references) | How to measure a reel you like, so its ideas (not its look) can reach your edit |
-| [`docs/`](docs) | The gallery page and its catalogue |
+| [`docs/`](docs) | The gallery and [V3 workflow guides](docs/v3/long.md) |
 | [`scripts/`](scripts) | Builders for the gallery, banner and player capture. Not needed to edit |
 
 ## What works where
@@ -266,17 +277,17 @@ flowchart LR
 | | Status |
 |---|---|
 | Windows 11 | Tested. One raw take has gone the whole way, to an approved, sounded final |
-| Mac | **Partly tested** on an Apple Silicon MacBook Air: install, doctor, all tests, transcription on the CPU, the cut and source prep. A whole edit with the review player hasn't run on a Mac yet. Install `ffmpeg-full` from Homebrew, not `ffmpeg`. [Open an issue](https://github.com/ctskool/claude-edit/issues) and say how it goes |
+| Mac | Earlier versions had Apple Silicon checks for install, CPU transcription, the cut and source prep. V3 has not had a full macOS run. Install Homebrew `ffmpeg-full` for drawtext. |
 | Linux | Untested |
-| Widescreen (16:9 long-form) | Ships as the `charcoal` template, built by hand from [`templates/charcoal/CARD.md`](templates/charcoal/CARD.md). Four of the author's videos went through it on Windows with an NVIDIA card. Without one it renders in software (`render_slices_x264.py`, picked automatically), which is slower and has not been timed on another machine |
+| Widescreen (16:9 long-form) | [Charcoal](templates/charcoal/CARD.md) supports parallel chapters, a pilot and a full-length review. The software fallback uses `render_slices_x264.py` when NVENC is unavailable. |
 | No NVIDIA card | Shorts: everything runs (transcription on the CPU with a smaller model, renders in the browser, encodes with libx264); only the popout bottom needs NVIDIA. Long-form: the software renderer. Expect renders several times slower than the author's times |
 | Mac speed | On an Apple Silicon Mac the installer adds `mlx-whisper`, so transcription runs on the Mac's own GPU instead of the CPU; the cutter decodes your camera file on Apple's hardware decoder and the cut review page's preview uses Apple's hardware encoder. Each falls back to the CPU route by itself if it fails. **Written on Windows and not yet run on a Mac.** Finals and long-form still encode in software on a Mac |
 | Final size | Shorts: 1080p30 by default, since no platform plays a short above 1080p. Ask for 4K30 when you want a master to keep and your camera recording is 4K; a 4K final of a one-minute short took 3 to 16 minutes on the author's RTX 5090. Long-form finals are 4K |
 | Looks | `charcoal`, `neo-brutalist` and `collage` are kit looks: several delivered shorts each, and a finished edit can be remade in another. `blueprint` and `sky` are written by hand per video (one short each so far) and re-render whole after a note |
 | A first run by someone else | Not done yet. Expect rough edges, and run `python tools/doctor.py --fix-hints` first |
 
-The status of every stage is in [status.md](.claude/skills/claude-edit/status.md).
+For development, see the [disposable review fixtures and render tests](tools/tests/fixtures/README.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The notices for the bundled fonts and GSAP are in [`licenses/`](licenses). Claude and Claude Code are Anthropic's, and this project isn't affiliated with or endorsed by Anthropic.
+MIT, see [LICENSE](LICENSE). The notices for the bundled fonts and GSAP are in [`licenses/`](licenses). The palette includes 25 new effects rendered with [Earshot 1.0](https://github.com/Leonxlnx/earshot) ([MIT notice](licenses/Earshot-MIT.txt)). Two optional pencil recordings are downloaded separately. Claude and Claude Code are Anthropic's, and this project isn't affiliated with or endorsed by Anthropic.

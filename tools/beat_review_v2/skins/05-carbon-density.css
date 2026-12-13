@@ -1,4 +1,4 @@
-@import url("/skins/05-carbon.css");
+@import url("05-carbon.css");
 
 /* DENSITY — sparse / medium / dense screens encode the EXISTING layout data.
    High-contrast cell labels sit in a solid central band; no invented audio data.

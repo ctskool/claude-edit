@@ -2,6 +2,12 @@
 
 The editor is a whole folder (tools, templates, fonts, Node packages), not one skill file. The installer puts that folder in one place and adds the `/claude-edit` skill to your Claude Code, so it works from **any folder** you open Claude Code in.
 
+## Updating to V3
+
+Finish an active edit on its original version if possible. Keep a backup of your projects and any changes to the editor itself. Rerun the installer for your platform to update the checkout, its Python environment and the global Claude Code skill. A manual installation also needs `python -m pip install -r requirements.txt` in the editor environment for SciPy, plus `npm ci` in the checkout. Keep HyperFrames at 0.9.13.
+
+Open the checkout for the optional [Codex skill](.agents/skills/claude-edit-v3/SKILL.md). The one-line installers install the Claude Code skill globally. You can use the editor without a separate Codex installation. Run `python tools/doctor.py --fix-hints` in the checkout after updating.
+
 ## Quick install
 
 Install the system software in step 1 first. Then:

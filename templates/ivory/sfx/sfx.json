@@ -676,6 +676,330 @@
       "tier": "default",
       "source": "Pixabay, Pencil Foley Write 5, stroke at 0.62 s. Pixabay Content License: use in videos, no credit; never redistribute the file. See work/sfx-sources/pixabay-pencil/SOURCE.md",
       "picked": "Chase, pencil audition 2026-11-02 (#7)"
+    },
+    "es-whoosh-fast-r1": {
+      "file": "es-whoosh-fast-r1.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.305,
+      "use": "a layout switch, or something moving across the frame",
+      "tier": "default",
+      "earshot": "whoosh/fast",
+      "earshot_seed": 0,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-whoosh-fast-r2": {
+      "file": "es-whoosh-fast-r2.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.239,
+      "use": "a layout switch, or something moving across the frame",
+      "tier": "default",
+      "earshot": "whoosh/fast",
+      "earshot_seed": 1,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-whoosh-stick-r1": {
+      "file": "es-whoosh-stick-r1.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.381,
+      "use": "a layout switch, or something moving across the frame",
+      "tier": "default",
+      "earshot": "whoosh/stick",
+      "earshot_seed": 101,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-whoosh-stick-r2": {
+      "file": "es-whoosh-stick-r2.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.316,
+      "use": "a layout switch, or something moving across the frame",
+      "tier": "default",
+      "earshot": "whoosh/stick",
+      "earshot_seed": 1,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-swipe-hand-r1": {
+      "file": "es-swipe-hand-r1.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.478,
+      "use": "a layout switch, or something moving across the frame",
+      "tier": "default",
+      "earshot": "swipe/hand",
+      "earshot_seed": 0,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-swipe-hand-r2": {
+      "file": "es-swipe-hand-r2.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.478,
+      "use": "a layout switch, or something moving across the frame",
+      "tier": "default",
+      "earshot": "swipe/hand",
+      "earshot_seed": 1,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-swish-fast-r2": {
+      "file": "es-swish-fast-r2.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.481,
+      "use": "a layout switch, or something moving across the frame",
+      "tier": "default",
+      "earshot": "swish/fast",
+      "earshot_seed": 1,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-whoosh-send-r1": {
+      "file": "es-whoosh-send-r1.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.33,
+      "use": "a layout switch, or something moving across the frame",
+      "tier": "default",
+      "earshot": "send/swoosh",
+      "earshot_seed": 0,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-whoosh-send-r2": {
+      "file": "es-whoosh-send-r2.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.339,
+      "use": "a layout switch, or something moving across the frame",
+      "tier": "default",
+      "earshot": "send/swoosh",
+      "earshot_seed": 1,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-pop-mouth-r2": {
+      "file": "es-pop-mouth-r2.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.638,
+      "use": "a soft object landing",
+      "tier": "default",
+      "earshot": "pop/mouth",
+      "earshot_seed": 1,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-click-cursor-r2": {
+      "file": "es-click-cursor-r2.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.129,
+      "use": "a visible cursor press",
+      "tier": "default",
+      "earshot": "click/cursor",
+      "earshot_seed": 1,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-click-cursor-r1": {
+      "file": "es-click-cursor-r1.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.131,
+      "use": "a visible cursor press",
+      "tier": "default",
+      "earshot": "click/cursor",
+      "earshot_seed": 0,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-key-tick-r1": {
+      "file": "es-key-tick-r1.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.07,
+      "use": "a single key press, a single word or a send",
+      "tier": "default",
+      "earshot": "tick/key",
+      "earshot_seed": 0,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-key-tick-r2": {
+      "file": "es-key-tick-r2.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.054,
+      "use": "a single key press, a single word or a send",
+      "tier": "default",
+      "earshot": "tick/key",
+      "earshot_seed": 1,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-key-down-r1": {
+      "file": "es-key-down-r1.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.238,
+      "use": "a single key press, a single word or a send",
+      "tier": "default",
+      "earshot": "toggle/key_down",
+      "earshot_seed": 0,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-key-down-r2": {
+      "file": "es-key-down-r2.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.238,
+      "use": "a single key press, a single word or a send",
+      "tier": "default",
+      "earshot": "toggle/key_down",
+      "earshot_seed": 1,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-key-mech-r1": {
+      "file": "es-key-mech-r1.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.315,
+      "use": "a single key press, a single word or a send",
+      "tier": "default",
+      "earshot": "keyboard/mechanical",
+      "earshot_seed": 0,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "typing-es-laptop": {
+      "file": "typing-es-laptop.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 1.021,
+      "use": "typed text",
+      "tier": "default",
+      "earshot": "keyboard/laptop",
+      "earshot_seed": 0,
+      "earshot_kwargs": {
+        "events": 6
+      },
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "typing-es-mech": {
+      "file": "typing-es-mech.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 2.054,
+      "use": "typed text",
+      "tier": "default",
+      "earshot": "type/mechanical",
+      "earshot_seed": 0,
+      "earshot_kwargs": {
+        "events": 6
+      },
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-page-next": {
+      "file": "es-page-next.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.541,
+      "use": "a page or sheet of paper moving, only when real paper moves on screen",
+      "tier": "default",
+      "earshot": "next/page",
+      "earshot_seed": 0,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-paper-slide-r1": {
+      "file": "es-paper-slide-r1.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.316,
+      "use": "a page or sheet of paper moving, only when real paper moves on screen",
+      "tier": "default",
+      "earshot": "slide/paper",
+      "earshot_seed": 0,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-bell-desk": {
+      "file": "es-bell-desk.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 2.421,
+      "use": "completion or verdict",
+      "tier": "default",
+      "earshot": "bell/desk",
+      "earshot_seed": 0,
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed",
+      "audition": "earshot-v1"
+    },
+    "es-count-key-12": {
+      "file": "es-count-key-12.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.97,
+      "use": "a number counting up, a bar or chart growing (the run eases out, so its last tick lands on the final value)",
+      "tier": "default",
+      "earshot": "tick/key",
+      "earshot_seed": 0,
+      "earshot_kwargs": {
+        "run": [
+          12,
+          0.9
+        ]
+      },
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed, count-up run laid out from single takes by earshot_render_v1.run()",
+      "audition": "earshot-gaps"
+    },
+    "es-count-switch-12": {
+      "file": "es-count-switch-12.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.877,
+      "use": "a number counting up, a bar or chart growing (the run eases out, so its last tick lands on the final value)",
+      "tier": "default",
+      "earshot": "tick/switch",
+      "earshot_seed": 0,
+      "earshot_kwargs": {
+        "run": [
+          12,
+          0.8
+        ]
+      },
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed, count-up run laid out from single takes by earshot_render_v1.run()",
+      "audition": "earshot-gaps"
+    },
+    "es-count-key-8": {
+      "file": "es-count-key-8.wav",
+      "source_dir": "templates/ivory/sfx/earshot",
+      "from": 0,
+      "to": 0.57,
+      "use": "a number counting up, a bar or chart growing (the run eases out, so its last tick lands on the final value)",
+      "tier": "default",
+      "earshot": "tick/key",
+      "earshot_seed": 0,
+      "earshot_kwargs": {
+        "run": [
+          8,
+          0.5
+        ]
+      },
+      "source": "earshot 1.0.0 (MIT), learned from public-domain recordings, its own seed, count-up run laid out from single takes by earshot_render_v1.run()",
+      "audition": "earshot-gaps"
     }
   }
 }

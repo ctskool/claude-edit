@@ -1,7 +1,7 @@
 // Builds the HyperFrames project for the whole video from tools/sections/*.mjs:
 // one file per scene in compositions/, and index.html (stage, ASCII ground, face window, voice, scene hosts).
 // Usage (from the project folder):  node tools/build.mjs            every section; also writes tools/sections.json
-//                                   node tools/build.mjs --sections=02,03   only those (for working on a part)
+//                                   node tools/build.mjs --sections=02,03   only those, with tools/selection.json for checks
 //                                   node tools/build.mjs --range=128.717,184.833   one chapter of the video
 //                                   node tools/build.mjs --partial     a pilot: the sections written so far, from 0
 // A section file may `export const title = "Rule 2: make it prove its work"`. The full build writes
@@ -10,9 +10,14 @@
 // A render keeps every frame of the face clip it covers on disk, and HyperFrames caps that at 2 GB, so the video is
 // never rendered as one page. --range must start and end on scene boundaries.
 import fs from "node:fs";
+import crypto from "node:crypto";
 import { scenes, faces, cues, END, r3, mapT, CFG, clips, footage } from "./kit.mjs";
 
-const want = (process.argv.find((a) => a.startsWith("--sections=")) || "").split("=")[1];
+const scopes = process.argv.filter((a) => a === "--sections" || a.startsWith("--sections="));
+const want = scopes[0]?.slice("--sections=".length);
+if (scopes.length && (scopes.length !== 1 || !want || want.split(",").some((s) => !s.trim()))) {
+  throw new Error("use one --sections=NN[,NN] with the chapters to build");
+}
 const range = (process.argv.find((a) => a.startsWith("--range=")) || "").split("=")[1];
 // --reel=id,id,...  those scenes back to back in one page, each on whole frames, WITHOUT the face window and the voice:
 // one HyperFrames call renders every designed slice, and render_slices.py cuts the result into slices and lays the
@@ -25,6 +30,7 @@ const reel = (process.argv.find((a) => a.startsWith("--reel=")) || "").split("="
 // HyperFrames call for all of them instead of one each.
 const moveReel = (process.argv.find((a) => a.startsWith("--move-reel=")) || "").split("=")[1];
 const list = reel || moveReel;   // the scenes of a reel of either kind
+if (want && (range || list || process.argv.includes("--partial"))) throw new Error("build --sections separately from a pilot, range or reel");
 const noVoice = !!list || process.argv.includes("--no-voice");   // slice renders never use the page's audio
 // --range takes the times the sections were written with (as in tools/sections.json) and maps them to today's cut.
 const [A0, B0] = range ? range.split(",").map(Number).map(mapT) : [0, END];
@@ -34,13 +40,37 @@ const FPS = CFG.fps || 30;
 const TOTAL = Math.round(END * FPS), snapF = (x) => Math.min(Math.ceil(x * FPS - 1e-4), TOTAL);
 const A = snapF(A0) / FPS, B = snapF(B0) / FPS;
 const dir = new URL("./sections/", import.meta.url);
-const files = fs.readdirSync(dir).filter((f) => f.endsWith(".mjs")).sort().filter((f) => !want || want.split(",").some((w) => f.startsWith(w)));
+let files = fs.readdirSync(dir).filter((f) => f.endsWith(".mjs")).sort();
+const selection = new URL("./selection.json", import.meta.url);
+if (want) {
+  // Invalidate a previous selection before attempting this build. Never overwrite the full slice map.
+  fs.writeFileSync(selection, "{}");
+  const chosen = new Set();
+  for (const token of want.split(",")) {
+    // A missing chapter 1 must never be satisfied by a finished chapter 10.
+    const matches = files.filter((f) => /^\d+$/.test(token) ? f.split("-")[0] === token : f.startsWith(token));
+    if (!matches.length) throw new Error("no section matching " + token);
+    if (matches.length !== 1 || chosen.has(matches[0])) throw new Error("ambiguous or repeated section " + token);
+    chosen.add(matches[0]);
+  }
+  files = files.filter((f) => chosen.has(f));
+}
 for (const f of fs.readdirSync("compositions")) if (f.endsWith(".html")) fs.unlinkSync(`compositions/${f}`);
 const sections = [];
 for (const f of files) {
   const n0 = scenes.length;
   const mod = await import(new URL(f, dir));
   const mine = scenes.slice(n0), stem = f.replace(/\.mjs$/, "");
+  if (want) {
+    if (!mine.length) throw new Error("no scenes in " + f);
+    mine.sort((a, b) => a.start - b.start);
+    for (let i = 0; i < mine.length; i++) {
+      if (snapF(mine[i].end) <= snapF(mine[i].start) || mine[i].start < 0 || mine[i].end > END + 0.002)
+        throw new Error("scene outside the timeline or too short: " + mine[i].id);
+      if (i && (mine[i].start > mine[i - 1].end + 0.002 || snapF(mine[i].start) !== snapF(mine[i - 1].end)))
+        throw new Error("gap inside " + f + " before " + mine[i].id);
+    }
+  }
   if (mine.length) sections.push({ file: stem, title: mod.title || stem, start: Math.min(...mine.map((s) => s.start0)), end: Math.max(...mine.map((s) => s.end0)) });
 }
 
@@ -123,19 +153,19 @@ for (const f of faces.slice(1)) {
 const first = faces[0].place === "off" ? "right" : faces[0].place;
 if (!range && !want && !list) {
   // The whole video must be covered with no gaps before chapters are cut from it.
-  if (Math.abs(scenes[0].start) > 0.002) throw new Error(`the first scene starts at ${scenes[0].start}, not 0`);
-  for (let i = 1; i < scenes.length; i++) if (scenes[i].start > scenes[i - 1].end + 0.002) throw new Error(`gap between ${scenes[i - 1].id} (ends ${scenes[i - 1].end}) and ${scenes[i].id} (starts ${scenes[i].start})`);
+  if (Math.abs(scenes[0].start) > 0.002 || snapF(scenes[0].start) !== 0) throw new Error(`the first scene starts at ${scenes[0].start}, not 0`);
+  for (let i = 1; i < scenes.length; i++) if (scenes[i].start > scenes[i - 1].end + 0.002 || snapF(scenes[i].start) !== snapF(scenes[i - 1].end)) throw new Error(`gap between ${scenes[i - 1].id} (ends ${scenes[i - 1].end}) and ${scenes[i].id} (starts ${scenes[i].start})`);
   // --partial: a pilot, where only the first sections exist yet. Everything else is still checked.
-  if (!process.argv.includes("--partial") && Math.abs(scenes[scenes.length - 1].end - END) > 0.002) throw new Error(`the last scene ends at ${scenes[scenes.length - 1].end}, the cut is ${END} (pass --partial for a pilot of the first sections)`);
+  if (!process.argv.includes("--partial") && (Math.abs(scenes[scenes.length - 1].end - END) > 0.002 || snapF(scenes[scenes.length - 1].end) !== TOTAL)) throw new Error(`the last scene ends at ${scenes[scenes.length - 1].end}, the cut is ${END} (pass --partial for a pilot of the first sections)`);
   sections.sort((a, b) => a.start - b.start);
   fs.writeFileSync(new URL("./sections.json", import.meta.url), JSON.stringify({ sections }, null, 1));
 }
-fs.writeFileSync(new URL("./clips.json", import.meta.url), JSON.stringify(clips, null, 1)); // tools/make_clips.py cuts these
-if (!range && !want && !list) {
+if (!want) fs.writeFileSync(new URL("./clips.json", import.meta.url), JSON.stringify(clips, null, 1)); // tools/make_clips.py cuts these
+let selected;
+if (!range && !list) {
   // tools/slices.json: one render slice per scene. `key` changes only when that scene's picture changes: its own page,
   // where the face window is during it, its length, the media revision (video.json media_rev: bump it after a re-cut),
   // or this file. A timing change earlier in the video leaves a later slice's key alone, so its render is re-used.
-  const crypto = await import("node:crypto");
   // STAGE_REV: bump when this file changes what every frame looks like (the face window, the ground, the stage). The
   // places a slice uses are in its key by value, so adding or moving a place only re-renders the slices that use it.
   const STAGE_REV = 1;
@@ -166,17 +196,18 @@ if (!range && !want && !list) {
     const pg = ff ? null : { place, win, moves: during.length > 0 || !!arriving, pkey };
     return { id: s.id, start: s.start0, end: s.end0, frame0: snapF(s.start), frames, key, ...(ff ? { ff } : { pg }) };
   });
-  fs.writeFileSync(new URL("./slices.json", import.meta.url), JSON.stringify(slices, null, 1));
+  if (want) selected = { fps: FPS, sections, slices, clips };
+  else fs.writeFileSync(new URL("./slices.json", import.meta.url), JSON.stringify(slices, null, 1));
 }
 if (!range && !want && !list) fs.writeFileSync("faces.json", JSON.stringify(faces.map((f) => ({ t: f.t, place: f.place })), null, 1)); // for the review player's layout lane
 
-fs.writeFileSync("index.html", `<!doctype html>
+fs.writeFileSync("index.html", `<!doctype html>${selected ? "\n<!-- Charcoal chapter selection -->" : ""}
 <!-- Generated by tools/build.mjs. Edit tools/sections/*.mjs or tools/kit.mjs and re-run it. -->
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080" />
-    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <script src="assets/vendor/gsap.min.js"></script>
     <style>
       @font-face { font-family: "Geist Mono"; font-weight: 500; src: url("assets/fonts/geist-mono-latin-500-normal.woff2") format("woff2"); }
       * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -229,6 +260,19 @@ ${list ? `      const main = gsap.timeline({ paused: true });
   </body>
 </html>
 `);
+if (selected) {
+  // Bind only small inputs and the page to this isolated preview. No footage scan or full build.
+  const inputs = ["index.html", "assets/words.json", "tools/video.json", "tools/retime.json",
+    "tools/build.mjs", "tools/kit.mjs", "tools/local.mjs", "tools/big0.json", "tools/cut0.json", "tools/holds.json",
+    ...files.map((f) => "tools/sections/" + f), ...all.map((s) => "compositions/" + s.id + ".html")];
+  selected.hashes = Object.fromEntries(inputs.map((p) => [p, fs.existsSync(p) ?
+    crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex") : null]));
+  // Bind the exact preview map, including its clip recipes, to this page. The page hash above
+  // is for the HTML up to this footer. Full builds are byte-for-byte unchanged.
+  const json = JSON.stringify(selected, null, 1);
+  fs.writeFileSync(selection, json);
+  fs.appendFileSync("index.html", "<!-- chapter map " + crypto.createHash("sha256").update(json).digest("hex") + " -->\n");
+}
 console.log(`${shown.length} scenes from ${files.join(", ")}${range ? ` | chapter ${r3(A)}-${r3(B)} (${LEN} s, ${Math.round((B - A) * FPS)} frames)` : ""}`);
 console.log(shown.map((s) => `${s.id} ${r3(s.start)}-${r3(s.end)}`).join(" | "));
 if (process.argv.includes("--cues")) console.log(cues.map(([p, t]) => `${r3(t)} ${p}`).join("\n"));

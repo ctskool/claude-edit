@@ -4,13 +4,14 @@
   python tools/deliver.py <project> <base> --mode final --stitched <stitched.mp4> [--source-swap path ...]
 
 Pictures carry a render manifest; adopting an old render is an explicit human assertion.
-HyperFrames audio is always replaced before the unchanged finish.py mastering step.
+HyperFrames audio is always replaced. A checked listening track can supply the same master.
 A project with a beat map is a reviewed project. Its final takes only a stitched picture from tools/beat_review/final.py, which needs the approval record.
 From there on the project is the frozen bundle that picture came from, sound included. The output check runs on the delivered file.
 """
-import argparse, json, os, shutil, subprocess, sys, threading, time, uuid
+import argparse, json, os, re, shutil, subprocess, sys, tempfile, threading, time, uuid
 from fractions import Fraction
 from pathlib import Path
+import cut_binding
 import sound_mix as sound
 from doctor import npm_command
 
@@ -149,28 +150,98 @@ def reuse_picture(project, picture, revision, fps=None, resolution=None):
     raise ValueError("--picture has no matching render manifest for its SHA-256 and current picture_rev; render the current picture, or use --adopt-picture for an old render you have verified")
 
 
+def _delivery_names(base):
+    # Publish the manifest last. The player and handoff code can then rely on it.
+    return (f"{base}-sheet.jpg", f"{base}-gates.json", f"preview/{base}_preview.mp4",
+            f"{base}.mp4", f"{base}-delivery.json")
+
+
+def _check_destinations(out, base):
+    if out.resolve() != out.absolute() or (out / "preview").resolve() != out.absolute() / "preview":
+        raise ValueError("refusing a redirected delivery folder")
+    for rel in _delivery_names(base):
+        path = out / rel
+        if path.exists() or path.is_symlink():
+            raise ValueError(f"refusing to overwrite {path}; choose a new base")
+
+
+def _publish(staging, out, base, report, *, confirm=None):
+    """Expose checked bytes only. A concurrent winner or an earlier final is never replaced."""
+    _check_destinations(out, base)
+    _, gates, preview, video, manifest = names = _delivery_names(base)
+    if sound.file_hash(staging / video) != report["output_sha256"]:
+        raise ValueError("delivery changed after its media checks")
+    prior_video = report.get("output", str(staging / video))
+    report.update(output=str(out / video), preview=str(out / preview))
+    report["checks"]["gates"]["report"] = str(out / gates)
+    gate = json.loads((staging / gates).read_text(encoding="utf8"))
+    if gate.get("video") == prior_video:
+        write_json(staging / gates, {**gate, "video": str(out / video)})
+    write_json(staging / manifest, report)
+    (out / "preview").mkdir(exist_ok=True)
+    linked = []
+    try:
+        for rel in names:
+            src, dst = staging / rel, out / rel
+            os.link(src, dst)
+            linked.append((src, dst))
+        if confirm:
+            confirm()
+    except BaseException:
+        for src, dst in reversed(linked):
+            if dst.exists() and not dst.is_symlink() and src.samefile(dst):
+                dst.unlink()
+        raise
+
+
 def deliver(a):
+    if (not a.base or Path(a.base).name != a.base or a.base in (".", "..")
+            or any(c in a.base for c in (":", "\\", "/"))):
+        raise ValueError("base must be a filename without directories")
+    project = Path(a.project).resolve()
+    v3 = project.parent.name == "v2" and cut_binding.v3(project.parents[1] / "raw")
+    if v3 and project.parents[1].parent != ROOT / "work":
+        raise ValueError("deliver from the working project in this checkout")
+    if a.mode == "final" and not getattr(a, "stitched", None) and (
+            v3 or (project / "beats.lock.json").is_file() or (project / "ownership.json").is_file()):
+        raise ValueError("a reviewed project's final needs --stitched, from tools/beat_review/final.py build, which needs the approval record")
+    if getattr(a, "candidate", False):
+        # Preflight never publishes to out/ or receives an approval.
+        staged = Path(getattr(a, "out", None) or ".").absolute()
+        if not (getattr(a, "stitched", None) and a.mode == "final" and staged.name == "out"
+                and len(staged.parents) > 3 and staged.parents[1] == project.parents[1] / "prefinal"
+                and staged.parents[3] == ROOT / "work" and re.fullmatch("[0-9a-f]{16}-[0-9a-f]{8}", staged.parent.name)
+                and a.base == f"{project.parents[1].name}_{project.name}_final-candidate-{staged.parent.name}"):
+            raise ValueError("--candidate is prefinal.py's: a stitched final into work/<id>/prefinal/<candidate>/out, never out/")
+        _check_destinations(staged, a.base)
+        return _deliver(a, staged)
+    if not v3 and not getattr(a, "stitched", None):
+        return _deliver(a, ROOT / "out")  # legacy, non-player exports
+    out = ROOT / "out"
+    _check_destinations(out, a.base)
+    out.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out, prefix=".delivery-") as staging:
+        return _deliver(a, Path(staging), publish=out)
+
+
+def _deliver(a, out, publish=None):
     project = Path(a.project).resolve()
     source_project = project
     stitched, swaps = getattr(a, "stitched", None), [s for group in a.source_swap for s in group]
     accepted = None
     if stitched and (a.picture or a.adopt_picture or a.fps or a.resolution):
         raise ValueError("--stitched takes the picture as it was validated: no --picture, --adopt-picture, --fps or --resolution")
-    if a.mode == "final" and (project / "beats.lock.json").is_file() and not stitched:
-        raise ValueError("a reviewed project's final needs --stitched, from tools/beat_review/final.py build, which needs the approval record")
     if swaps and not stitched:
         raise ValueError("listing a swap does not authorize it: a swap is a derivative revision, from tools/beat_review/final.py")
     candidate = bool(getattr(a, "candidate", False))
-    if candidate:
-        # prefinal.py's candidate final, made while he still reviews: every step and check as below, with no approval record yet, into its
-        # own folder and never out/. Only prefinal.promote moves it to out/, after approval_of passes at his click.
-        staged = Path(getattr(a, "out", None) or ".").resolve()
-        if not (stitched and a.mode == "final" and getattr(a, "out", None) and len(staged.parents) > 3 and staged.parents[1].name == "prefinal" and staged.parents[3] == ROOT / "work"):
-            raise ValueError("--candidate is prefinal.py's: a stitched final into work/<id>/prefinal/<candidate>/out, never out/")
+    expected = getattr(a, "expected", None)
+    if expected is not None and (not stitched or a.mode != "final" or candidate or not re.fullmatch("[0-9a-f]{64}", expected)):
+        raise ValueError("expected an authorized input digest for the reviewed final")
     if stitched:
         sys.path.insert(0, str(TOOLS / "beat_review"))
         import final as final_path
-        accepted = final_path.accept(project, stitched, a.mode == "final", swaps, candidate=candidate) if candidate else final_path.accept(project, stitched, a.mode == "final", swaps)
+        bind = {"candidate": True} if candidate else ({"expected": expected} if expected is not None else {})
+        accepted = final_path.accept(project, stitched, a.mode == "final", swaps, **bind)
         project = accepted["project"]
     selected_revision = None
     if (project / "selection.json").is_file():
@@ -183,19 +254,18 @@ def deliver(a):
     def selection_unchanged():
         if selected_revision and current_selection(project)["selection_rev"] != selected_revision:
             raise ValueError("selection changed during delivery; rebuild the acknowledged selection")
-    if Path(a.base).name != a.base or a.base in (".", ".."):
-        raise ValueError("base must be a filename without directories")
-    out = staged if candidate else ROOT / "out"
     out.mkdir(exist_ok=True)
     renders = project / "renders"
+    if renders.resolve() != renders:
+        raise ValueError("refusing a redirected render folder")
     renders.mkdir(exist_ok=True)
     preview = out / "preview" / (a.base + "_preview.mp4")
     preview.parent.mkdir(exist_ok=True)
     video, manifest = out / (a.base + ".mp4"), out / (a.base + "-delivery.json")
     sheet_image, gates_path = out / (a.base + "-sheet.jpg"), out / (a.base + "-gates.json")
     mix_path, mux_path = renders / (a.base + ".mix.wav"), renders / (a.base + ".mux.mov")
-    for path in (video, manifest, preview, sheet_image, gates_path, mix_path, mux_path):
-        if path.exists():
+    for path in (video, manifest, preview, sheet_image, gates_path, mix_path, mux_path, renders / (a.base + ".proxy-1080.mp4")):
+        if path.exists() or path.is_symlink():
             raise ValueError(f"refusing to overwrite {path}; choose a new base")
     revision = sound.picture_rev(project)
     checks = {}
@@ -255,7 +325,14 @@ def deliver(a):
     run(["ffmpeg", "-v", "error", "-y", "-i", picture, "-i", mix_path, "-map", "0:v:0", "-map", "1:a:0",
          "-c:v", "copy", "-c:a", "pcm_s24le", "-t", str(duration), mux_path])
     # MOV carries the PCM mix to finish.py without an extra lossy audio encode.
-    run([sys.executable, TOOLS / "finish.py", mux_path, video, "--sheet", sheet_image])
+    replay = None
+    if accepted and not candidate and a.mode == "final" and DEDUP:
+        import listening
+        replay = listening.reuse(source_project, accepted, sound_identity, mix_path, mux_path, video)
+    if replay:
+        listening.finish.sheet(video, sheet_image)
+    else:
+        run([sys.executable, TOOLS / "finish.py", mux_path, video, "--sheet", sheet_image])
     phone_copy = PhoneCopy(video, preview, bound["width"])  # made while the checks below run; kept only if they all pass
     try:
         gated = video
@@ -280,6 +357,8 @@ def deliver(a):
                   "output": str(video), "output_sha256": sound.file_hash(video), "duration": duration,
                   "width": bound["width"], "height": bound["height"], "fps": bound["fps"],
                   "source_swaps": swaps, "checks": checks}
+        if replay:
+            report["listening_master"] = replay
         if accepted:
             approval = accepted.get("approval") or {}
             derivative = accepted["derivative"]
@@ -319,6 +398,14 @@ def deliver(a):
         raise
     finally:
         write_json(manifest, report)
+    if publish is not None:
+        confirm = None
+        if accepted:
+            def confirm():
+                final_path.recheck_delivery(source_project, accepted)
+            confirm()
+        _publish(out, publish, a.base, report, confirm=confirm)
+        video, manifest = publish / video.name, publish / manifest.name
     print(f"{report['status']} delivered {video}; manifest {manifest}")
     return 0
 
@@ -331,6 +418,7 @@ if __name__ == "__main__":
     ap.add_argument("--picture")
     ap.add_argument("--adopt-picture", action="store_true")
     ap.add_argument("--stitched", help="a stitched.mp4 from tools/beat_review/final.py build")
+    ap.add_argument("--expected", help=argparse.SUPPRESS)
     ap.add_argument("--fps", type=float)
     ap.add_argument("--resolution", choices=["portrait", "portrait-4k", "landscape", "landscape-4k", "square", "square-4k"])
     ap.add_argument("--source-swap", action="append", nargs="+", default=[])

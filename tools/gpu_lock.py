@@ -17,7 +17,22 @@ holder can see it and stop. With no yielding holder nothing here changes.
 import argparse, contextlib, json, os, subprocess, sys, time
 from pathlib import Path
 
-LOCK = Path(__file__).resolve().parents[1] / "work" / ".gpu-lock"
+
+def _queue_root():
+    """Share the original editor's GPU queue only on a paired installation."""
+    root = Path(__file__).resolve().parents[1]
+    try:
+        (root / ".claude-edit-pair.json").lstat()
+    except FileNotFoundError:
+        return root  # This helper also ships on its own.
+    if __package__:
+        from .editor_route import legacy_root
+    else:
+        from editor_route import legacy_root
+    return legacy_root(root) or root
+
+
+LOCK = _queue_root() / "work" / ".gpu-lock"
 WAITERS = LOCK.with_name(".gpu-lock-waiters")  # only while a yielding holder has the lock
 ENV = "CLAUDE_EDIT_GPU_LOCK"  # set for everything that runs under the lock, so a renderer started by `run` does not wait for its own parent
 

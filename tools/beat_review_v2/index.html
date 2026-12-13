@@ -53,6 +53,17 @@ h1 { font: 400 21px/1.1 var(--mono); letter-spacing: -.02em; margin: 0 }
 #theme { background: transparent; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; padding: 3px; color: var(--mute) }
 .approve { display: flex; align-items: center; gap: 8px; min-width: 0 }
 #why { font-size: 12.5px; color: var(--mute); text-align: right }
+/* What his last decision click did and what happens next, from the server's state: it stays until the state moves on, a reload included. */
+#decision { font: 500 12.5px/1.35 var(--mono); color: var(--ink); border: 1px solid currentColor; padding: 3px 8px; max-width: min(62ch, 52vw); overflow-wrap: anywhere }
+#decision.you { color: var(--accent) }
+#decision.bad { color: var(--bad) }
+#decision.work::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 7px; vertical-align: 1px; background: currentColor; animation: blink 1.2s ease-in-out infinite }
+#decision.flash { animation: landed 1.2s ease-out 1 }
+@keyframes blink { 50% { opacity: .2 } }
+@keyframes landed { from { background: var(--ink); color: var(--bg) } }
+button.primary.busy, button.primary.busy:disabled { background: var(--accent); border-color: var(--accent); color: var(--on); font-weight: 600; opacity: .7; cursor: progress }
+button.primary.quiet:not(:disabled) { background: transparent; color: var(--ink); border-color: var(--mute); font-weight: 500 }
+@media (prefers-reduced-motion: reduce) { #decision.work::after, #decision.flash { animation: none } }
 .meter { height: 3px; background: var(--line); overflow: hidden; border-radius: 2px }
 .meter i { display: block; height: 100%; background: var(--accent); width: 0 }
 .meter.wait i { width: 30%; animation: slide 1.6s ease-in-out infinite alternate }
@@ -108,6 +119,10 @@ h2 span { font: 12px var(--mono); color: var(--mute) }
 .finding { padding: 7px 0; border-bottom: 1px solid var(--line) }
 .finding .head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap }
 .finding .msg { overflow-wrap: anywhere }
+#source-items { margin-top: 10px }
+#source-items summary { color: var(--ink); cursor: pointer; padding: 5px 0 }
+#source-items .finding { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: start; gap: 9px }
+#source-items .mono { font-size: 12px }
 .finding .frames { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; align-items: center }
 .ask { display: flex; gap: 6px; margin-top: 6px }
 .ask input { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px }
@@ -215,7 +230,8 @@ dialog::backdrop { background: #0009 }
   .end, .approve { display: contents }
   #approve { order: 1; margin-left: auto }
   .pic { order: 2; flex-basis: 100% }
-  #why, #saved { order: 3; text-align: left }
+  #why, #saved, #decision { order: 3; text-align: left }
+  #decision { max-width: 100% }
   #theme { display: none }
   .stage { position: sticky; top: 0; height: 40dvh; z-index: 3; background: var(--bg); padding: 6px 16px }
   .dock { position: sticky; top: 40dvh; padding: 2px 16px 8px; z-index: 3 }
@@ -272,10 +288,29 @@ button.primary { background: var(--ink); border-color: var(--ink); color: var(--
 #composer textarea { border-color: var(--ink) }
 #sound-btn[aria-pressed="true"] { border-color: var(--ink); color: var(--ink) }
 .note.flash { background: var(--line) }
+/* Optional highlights for the current picture. */
+.revision-tools{margin-top:5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font:12px var(--mono)}
+.revision-tools button,.revision-tools select{font:500 12px var(--body);min-height:28px;padding:3px 9px;color:var(--ink);background:var(--panel);border:1px solid var(--line)}
+.revision-tools button:hover,.revision-tools button[aria-pressed=true],.revision-tools button:focus-visible{border-color:var(--accent);color:var(--accent)}
+.revision-tools select{flex:1 1 216px;min-width:128px;max-width:min(100%,420px);text-overflow:ellipsis;cursor:pointer}
+.revision-tools .rev-head{color:var(--accent);letter-spacing:.035em;font-size:11px;font-weight:600;margin:0 4px 0 0}
+.rev-track{height:14px;position:relative;margin:4px 0 -3px;background:linear-gradient(transparent 6px,var(--line) 6px 8px,transparent 8px)}
+.rev-track button{min-height:0;min-width:3px;position:absolute;top:0;height:14px;padding:0;border:0;background:none;box-shadow:none}
+.rev-track button:before{content:'';position:absolute;inset:3px .4px;background:var(--accent);box-shadow:0 0 0 .45px var(--bg)}
+.rev-track button:hover:before,.rev-track button:focus-visible:before,.rev-track button.active:before{inset:0 .45px;background:var(--ink)}
+.rev-track button:hover,.rev-track button:focus-visible{z-index:3}
+.rev-track button:hover:after,.rev-track button:focus-visible:after{content:attr(aria-label);position:absolute;bottom:17px;left:50%;transform:translateX(-50%);padding:5px 8px;color:var(--bg);background:var(--ink);white-space:nowrap;font:12px var(--body);pointer-events:none}
+.rev-track button:first-child:after{left:0;transform:none}.beat[data-layout].rev-beat{border-left-color:var(--accent)}
+.rev-jumps{display:flex;flex-wrap:wrap;gap:4px 7px;grid-column:1/-1;padding:0 5px 6px 8px}
+.rev-jumps button{font:500 11.5px var(--body);color:var(--accent);background:none;text-align:left;padding:2px 4px;border:1px solid var(--line)}
+.rev-jumps button:hover{border-color:var(--accent)}
+@media(max-width:720px){.revision-tools{gap:3px}.revision-tools select{max-width:100%;flex-basis:160px}.revision-tools button{padding:2px 6px}.rev-track button:after{display:none}}
+.rev-jumps button { overflow-wrap: anywhere; max-width: 100% }
+.rev-track button:hover:after, .rev-track button:focus-visible:after { max-width: min(40vw,380px); overflow: hidden; text-overflow: ellipsis }
 </style>
-<script src="/spectacle.js"></script>
+<script src="spectacle.js"></script>
 <script>/* ?skin=<name> loads skins/<name>.css on top of the v2 skin. With no ?skin the plain v2 skin shows: 29/30's look, Chase's pick (2026-11-02). */
-{ const s = new URLSearchParams(location.search).get("skin"); if (s && s !== "none" && /^[a-z0-9-]+$/.test(s)) document.write(`<link rel="stylesheet" href="/skins/${s}.css">`); }</script>
+{ const s = new URLSearchParams(location.search).get("skin"); if (s && s !== "none" && /^[a-z0-9-]+$/.test(s)) document.write(`<link rel="stylesheet" href="skins/${s}.css">`); }</script>
 </head>
 <body>
 <div class="app">
@@ -285,7 +320,7 @@ button.primary { background: var(--ink); border-color: var(--ink); color: var(--
     <div class="end">
       <span id="saved" role="status" aria-live="polite"></span>
       <select id="theme" aria-label="Appearance"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
-      <div class="approve"><span id="why"></span><button id="approve" class="primary" disabled>Approve</button></div>
+      <div class="approve"><span id="why"></span><span id="decision" role="status" aria-live="polite" hidden></span><button id="approve" class="primary" disabled>Approve</button></div>
     </div>
   </header>
 
@@ -305,7 +340,7 @@ button.primary { background: var(--ink); border-color: var(--ink); color: var(--
       <span id="readout">0:00.00</span>
       <button id="note-btn">Note</button>
       <button id="whole-btn" title="A note on the whole video">Whole video</button>
-      <button id="sound-btn" aria-pressed="false" title="S: toggle a listening preview with cues">Sound: voice only</button>
+      <button id="sound-btn" disabled aria-pressed="false" title="S: toggle a listening preview with cues">Sound: voice only</button>
       <span id="sound-status" role="status" aria-live="polite"></span>
       <span id="go-hint" hidden></span>
     </div>
@@ -352,6 +387,10 @@ button.primary { background: var(--ink); border-color: var(--ink); color: var(--
         <div id="approval"></div>
         <div id="finding-list"></div>
         <div id="unverified" class="quiet"></div>
+        <details id="source-items" hidden>
+          <summary>Inspect unverified frames</summary>
+          <div id="source-list"></div>
+        </details>
       </section>
       <section id="rounds" class="panel">
         <h2>Rounds</h2>
@@ -359,7 +398,7 @@ button.primary { background: var(--ink); border-color: var(--ink); color: var(--
       </section>
       <section id="sound" class="panel">
         <h2>Sound</h2>
-        <p class="mute">Listening preview. Picture approval stays on the original picture.</p>
+        <p class="mute" id="sound-intro">Listening preview. Picture approval stays on the original picture.</p>
         <div id="sound-list"></div>
       </section>
     </div>
@@ -394,7 +433,7 @@ const video = $("#v");
 let ns = "beat-review:";
 const mem = {
   get(k, d) { try { const v = localStorage.getItem(ns + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(ns + k, JSON.stringify(v)); } catch {} },
+  set(k, v) { try { localStorage.setItem(ns + k, JSON.stringify(v)); return true; } catch { return false; } },
   del(k) { try { localStorage.removeItem(ns + k); } catch {} },
 };
 
@@ -415,6 +454,7 @@ function beatAt(frame) {
 function setShown(frame) {
   shown.frame = frame;
   paintPosition();
+  revision?.update(frame);
   if (video.paused && want == null) queuePosition();
 }
 function queuePosition() { clearTimeout(posTimer); posTimer = setTimeout(savePosition, 80); }
@@ -435,7 +475,9 @@ function settle() {
 }
 
 // Seeks to the middle of a frame, so a rounding error can never land on its neighbour. Rapid steps coalesce.
+let cueStart = null;
 function seek(frame) {
+  cueStart = null;
   want = clamp(frame);
   if (video.readyState >= 1 && !video.seeking) applySeek();
 }
@@ -444,14 +486,37 @@ video.addEventListener("seeked", () => {
   if (want != null && want !== applied) return applySeek();
   want = null; applied = null; settle(); queuePosition();
 });
-function step(d) { if (switching) switching.resume = false; video.pause(); seek((want ?? shown.frame) + d); }
+function pauseAt(frame) {
+  if (switching) switching.resume = false;
+  video.pause();
+  seek(frame);
+}
+function step(d) { pauseAt((want ?? shown.frame) + d); }
 function jumpBeat(d) {
   if (switching) switching.resume = false;
   const b = beatAt(want ?? shown.frame); if (!b) return;
   const i = beats.indexOf(b), t = beats[Math.max(0, Math.min(beats.length - 1, i + d))];
-  video.pause(); seek(t.start_frame);
+  pauseAt(t.start_frame);
 }
-function toggle() { if (!S?.picture) return; if (composing) return $("#text").focus(); if (switching) { switching.resume = !switching.resume; return; } if (video.paused) video.play().catch(() => {}); else video.pause(); }
+// Notes still use the exact event frame. Only the first Play after selecting
+// a cue backs up to let the attack and the preceding syllable through.
+function selectCue(cue) {
+  if (switching) switching.resume = false;
+  video.pause();
+  seek(Math.round(cue.t * fps));
+  const attack = Number.isFinite(cue.at) ? Math.min(cue.at, cue.t) : cue.t;
+  cueStart = { time: Math.max(0, attack - 0.25), picture: loaded, sheet: S.sound?.identity };
+}
+function resumeVideo() {
+  const selected = cueStart;
+  cueStart = null;
+  if (selected && selected.picture === loaded && selected.sheet === S.sound?.identity) {
+    want = applied = null;
+    video.currentTime = selected.time;
+  }
+  video.play().catch(() => {});
+}
+function toggle() { if (!S?.picture) return; if (composing) return $("#text").focus(); if (switching) { switching.resume = !switching.resume; return; } if (video.paused) resumeVideo(); else video.pause(); }
 function playBeat(b) { seek(b.start_frame); video.play().catch(() => {}); }
 function savePosition() { if (loaded) mem.set("pos:" + loaded, shown.frame); }
 
@@ -517,15 +582,36 @@ $("#text").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitNote(); }
 });
 $("#composer").addEventListener("submit", (e) => { e.preventDefault(); submitNote(); });
+// One key per unsent note. Another tab acknowledging its own note must not
+// erase this one. A retry uses the original client ID even after a reload.
+function pendingNotes() {
+  const pending = new Map();
+  const legacy = mem.get("outbox", []);
+  let migrated = true;
+  for (const item of legacy) {
+    if (S.notes.some(n => !n.request_id && n.text === item.text && n.frame === item.frame &&
+        n.picture_sha === item.picture_sha && n.scope === item.scope)) continue;
+    pending.set(item.local, item);
+    if (!mem.set("pending:" + item.local, item)) migrated = false;
+  }
+  if (legacy.length && migrated) mem.del("outbox");
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith(ns + "pending:")) {
+      const item = mem.get(key.slice(ns.length));
+      if (item?.local) pending.set(item.local, item);
+    }
+  } catch {}
+  return [...pending.values()];
+}
 function submitNote() {
   const text = $("#text").value.trim();
   if (!text) return closeComposer();
   const { scope, picture } = composing;
-  const item = { local: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, text, scope, frame: scope === "video" ? null : shown.frame, picture_sha: picture };
+  const item = { local: crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, text, scope, frame: scope === "video" ? null : shown.frame, picture_sha: picture };
   if (scope === "sound") Object.assign(item, { cue_index: composing.cue.index, cue_time: composing.cue.t, cue_name: composing.cue.name, sheet_identity: composing.sheet_identity });
-  outbox.push(item); mem.set("outbox", outbox);
+  outbox.push(item); mem.set("pending:" + item.local, item);
   closeComposer();
-  paintNotes(item.local);
+  paintNotes(item.local); paintApproval();
   flush();
 }
 async function flush() {
@@ -535,11 +621,12 @@ async function flush() {
     const item = outbox.find((n) => !n.refused); if (!item) break;
     try {
       const { local, refused, ...note } = item;
-      const r = await fetch("/api/notes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(note) });
+      note.request_id = local;
+      const r = await fetch("api/notes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(note) });
       const body = await r.json();
-      if (r.status >= 400 && r.status < 500) { item.refused = body.error || `Refused (${r.status})`; mem.set("outbox", outbox); paintNotes(); continue; }
+      if (r.status >= 400 && r.status < 500) { item.refused = body.error || `Refused (${r.status})`; mem.set("pending:" + item.local, item); paintNotes(); continue; }
       if (!r.ok) throw Error(body.error);
-      outbox = outbox.filter((n) => n !== item); mem.set("outbox", outbox);
+      outbox = outbox.filter((n) => n !== item); mem.del("pending:" + item.local);
       S.notes = [...S.notes.filter((n) => n.id !== body.id), body];
       paintNotes(); paintApproval();
       setSaved("Saved");
@@ -575,12 +662,17 @@ $("#whole-btn").onclick = () => openComposer("video");
 $("#sound-btn").onclick = toggleSound;
 
 // Listening media never changes loaded, S.video, or any picture-bound action.
+function pictureUrl(sha) {
+  return new URL("media/picture/" + sha.slice(0, 16) + ".mp4", location.href).pathname;
+}
 function listeningSource(url) {
   if (video.getAttribute("src") === url) return;
   const time = want != null ? (want + .5) / fps : switching?.time ?? video.currentTime;
   const resume = switching?.resume ?? !video.paused, serial = ++mediaSerial;
   switching = { time, resume, serial };
-  video.pause(); want = applied = null;
+  // Set a paused switch's pending frame before Chrome presents frame zero.
+  // A keystroke during the load must step from the requested position.
+  video.pause(); want = resume ? null : clamp(Math.floor(time * fps + 1e-6)); applied = null;
   video.src = url;
   video.addEventListener("loadedmetadata", () => {
     if (serial !== mediaSerial) return;
@@ -589,62 +681,158 @@ function listeningSource(url) {
     video.addEventListener("seeked", () => {
       if (serial !== mediaSerial) return;
       const play = switching?.resume; switching = null;
-      if (play) video.play().catch(() => {});
+      if (play) resumeVideo();
     }, { once: true });
   }, { once: true });
 }
-async function toggleSound() {
-  if (!S?.sound?.identity || loaded !== S.picture?.file_sha256) return;
-  soundWanted = !soundWanted;
-  mem.set("sound", soundWanted);  // a reload or a new sheet keeps what he chose, so he never listens to voice only by accident
-  await askForPreview();
-  paintSoundStatus();
+// The browser must have loaded this exact mix before a click can name it.
+// No listening quota. Switching to the matched voice keeps a loaded mix available.
+let loadedMix = null, requestedPair = null;
+const failedMedia = new Set();
+function pairKey() {
+  return [loaded, S?.sound?.identity, S?.sound?.listening?.mix].join(":");
 }
-async function askForPreview() {
-  const job = S.sound_preview, matches = job?.picture_sha === loaded && job?.sheet_identity === S.sound?.identity;
-  if (!soundWanted || askingPreview || (matches && job.state !== "failed") || !S.sound?.identity || loaded !== S.picture?.file_sha256) return;
+function currentAudio(job, dry = false) {
+  const sound = S?.sound;
+  if (!job || sound?.stale || sound?.error || job.picture_sha !== loaded || job.sheet_identity !== sound?.identity) return null;
+  if ((job.binding || "") !== ((dry ? sound?.listening?.voice : sound?.listening?.mix) || "")) return null;
+  if (failedMedia.has(job.url)) return { ...job, state: "failed", error: "Browser could not play this file" };
+  return job;
+}
+video.addEventListener("loadeddata", () => {
+  const job = currentAudio(S?.sound_preview);
+  if (job?.url && video.getAttribute("src") === job.url) {
+    loadedMix = job.url;
+    paintSoundStatus();
+    paintApproval();
+  }
+});
+video.addEventListener("error", () => {
+  const src = video.getAttribute("src");
+  if (!src) return;
+  if (src === currentAudio(S?.sound_preview)?.url) {
+    loadedMix = null;
+    soundWanted = false;
+  } else if (src === currentAudio(S?.voice_preview, true)?.url) {
+    soundWanted = true;
+  } else return;
+  failedMedia.add(src);
+  paintSoundStatus();
+  paintApproval();
+});
+function mixWait() {
+  const a = S.approval, sound = S.sound;
+  if (a?.kind !== "kit" || !["sound_ok", "approve"].includes(a.next) || sound?.baked) return "";
+  if (!sound?.identity || sound.error || sound.stale)
+    return a.next === "sound_ok" ? "the current sound sheet needs attention" : "";
+  if (a.next === "sound_ok" && !sound.listening?.mix) return "refresh the sound preview to identify this mix";
+  if (outbox.some(n => n.scope === "sound" && n.picture_sha === loaded && n.sheet_identity === sound.identity))
+    return "a sound note has not been saved";
+  const job = currentAudio(S.sound_preview);
+  if (job?.state === "done" && loadedMix === job.url) return "";
+  if (job?.state === "failed" || !soundWanted) return "use Sound to load this mix";
+  return "loading this mix";
+}
+async function toggleSound() {
+  if (S?.sound?.baked || !S?.sound?.identity || loaded !== S.picture?.file_sha256 || $("#sound-btn").disabled) return;
+  const repair = soundOn && currentAudio(S.voice_preview, true)?.state === "failed";
+  if (!repair) soundWanted = !soundWanted;
+  if (soundWanted) failedMedia.clear();  // a failed server job no longer carries its old URL
+  mem.set("sound", soundWanted);
+  await askForPreview(repair);
+  paintSoundStatus();
+  paintApproval();
+}
+async function askForPreview(repair = false) {
+  const job = currentAudio(S.sound_preview);
+  if (S.sound?.baked || S.sound?.stale || S.sound?.error || askingPreview || (!repair && (!soundWanted || (job && job.state !== "failed"))) || !S.sound?.identity || loaded !== S.picture?.file_sha256) return;
+  const request = { picture_sha: loaded, sheet_identity: S.sound.identity, compare: true };
+  const pair = requestedPair = pairKey();
   askingPreview = true;
-  const next = await post("/api/sound-preview", { picture_sha: loaded, sheet_identity: S.sound.identity });
+  ++pollSerial;  // an earlier GET must not undo an explicit retry
+  const next = await post("api/sound-preview", request);
   askingPreview = false;
-  if (!next) soundWanted = false;
-  else S.sound_preview = next;
+  ++pollSerial;
+  if (pair === pairKey() && !S.sound?.stale && !S.sound?.error && loaded === S.picture?.file_sha256) {
+    if (!next) soundWanted = false;
+    else if (currentAudio(next)) S.sound_preview = next;
+  }
   schedulePoll(700);
 }
 function paintSoundStatus() {
   // A sound sheet he has not heard yet turns "with cues" on by itself [Chase, 2026-11-18: having to click from voice only after sound was added "is not a very good user experience"].
   // Turning it off by hand still sticks until the next new sheet.
-  if (S.sound?.identity && loaded === S.picture?.file_sha256 && mem.get("soundSheet", null) !== S.sound.identity) {
-    mem.set("soundSheet", S.sound.identity); soundWanted = true; mem.set("sound", true);
+  if (S.sound?.baked) {  // a look (sky, blueprint) mixes its cues into the picture: what plays is already "with cues", no preview to build
+    if (soundOn) { soundOn = false; listeningSource(pictureUrl(loaded)); }
+    const btn = $("#sound-btn"), status = $("#sound-status");
+    btn.disabled = true; btn.setAttribute("aria-pressed", "true"); status.classList.toggle("bad", !!S.sound.stale);
+    btn.textContent = S.sound.cues.length ? "Sound: cues in the video" : "Sound: voice only";
+    status.textContent = S.sound.stale ? "Cues changed since this picture was rendered" : "";
+    return;
   }
-  const job = S.sound_preview, matches = job?.picture_sha === loaded && job?.sheet_identity === S.sound?.identity;
-  if (soundWanted && !matches && !askingPreview && S.sound?.identity && loaded === S.picture?.file_sha256) askForPreview().then(() => { if (!askingPreview) paintSoundStatus(); });
-  const ready = matches && job.state === "done";
-  const nextOn = soundWanted && ready;
-  if (soundOn !== nextOn) {
-    soundOn = nextOn;
-    listeningSource(soundOn ? job.url : `/media/picture/${loaded.slice(0, 16)}.mp4`);
+  if (S.sound?.error || S.sound?.stale) {
+    loadedMix = requestedPair = null;
+    soundOn = false;
+    if (loaded && loaded === S.picture?.file_sha256) listeningSource(pictureUrl(loaded));
+    const btn = $("#sound-btn"), status = $("#sound-status");
+    btn.disabled = true; btn.setAttribute("aria-pressed", "false"); btn.textContent = "Sound unavailable";
+    status.classList.add("bad");
+    status.textContent = S.sound.error || "The picture or voice changed. Refresh the sound sheet.";
+    return;
   }
+  if (S.sound?.identity && loaded === S.picture?.file_sha256 && mem.get("soundSheet", null) !== pairKey()) {
+    mem.set("soundSheet", pairKey()); soundWanted = true; mem.set("sound", true);
+  }
+  const job = currentAudio(S.sound_preview), voice = currentAudio(S.voice_preview, true);
+  // Restore a saved voice comparison after a server restart, including a mix started in the older player.
+  const needPair = !job || (S.sound?.cues?.length && !voice && job.state !== "failed");
+  if (needPair && !askingPreview && S.sound?.identity && loaded === S.picture?.file_sha256 &&
+      requestedPair !== pairKey()) {
+    askForPreview(true).then(() => { if (!askingPreview) { paintSoundStatus(); paintApproval(); } });
+  }
+  const ready = job?.state === "done", dry = voice?.state === "done";
+  const failed = job?.state === "failed", silent = !S.sound?.cues?.length;
+  if (!ready) loadedMix = null;
+  if (failed && !askingPreview) soundWanted = false;
+  const waiting = !!S.sound?.identity && soundWanted && !ready;
+  soundOn = soundWanted && ready && !silent;
+  const source = soundOn || (ready && silent) ? job.url : dry ? voice.url : null;
+  if (loaded && loaded === S.picture?.file_sha256) listeningSource(source || pictureUrl(loaded));
   const btn = $("#sound-btn"), status = $("#sound-status");
-  btn.disabled = !S.sound?.identity || loaded !== S.picture?.file_sha256;
+  const compareFailed = soundOn && voice?.state === "failed";
+  btn.disabled = !S.sound?.identity || loaded !== S.picture?.file_sha256 || waiting || askingPreview ||
+    (soundOn && (loadedMix !== job.url || (!dry && !compareFailed))) || (ready && silent);
   btn.setAttribute("aria-pressed", String(soundOn));
-  btn.textContent = soundOn ? "Sound: with cues" : soundWanted && matches && job.state === "running" ? "Sound: building" : "Sound: voice only";
-  status.classList.toggle("bad", !!matches && job.state === "failed");
-  status.textContent = matches && job.state === "failed" ? `Listening preview failed: ${job.error}. Press Sound to retry.` : soundWanted && matches && job.state === "running" ? "Building listening preview…" : soundOn ? "Listening preview" : "";
-  if (matches && job.state === "failed") soundWanted = false;
+  btn.textContent = compareFailed ? "Retry voice" : waiting ? "Sound: building" : soundOn ? "Sound: with cues" : "Sound: voice only";
+  status.classList.toggle("bad", failed || voice?.state === "failed");
+  status.textContent = failed ? `Listening preview failed: ${job.error}. Press Sound to retry.`
+    : waiting ? "Preparing the final mix…" : compareFailed ? "Voice comparison unavailable"
+    : soundOn && !dry ? "Preparing voice comparison…" : soundOn ? "Final mix" : source ? "Voice at delivery level" : "";
 }
 
 function paintSound() {
   const list = $("#sound-list"); list.replaceChildren();
   const sound = S.sound || {}, cues = sound.cues || [];
+  $("#sound-intro").hidden = !!sound.baked;
   if (!sound.present) list.append(make("p", "mute", "Sound cues arrive after the picture is approved."));
   else if (sound.error) list.append(make("p", "tag bad", `Sound sheet: ${sound.error}`));
   else if (!cues.length) list.append(make("p", "mute", "This sheet has no sound cues."));
+  if (sound.baked && cues.length) list.append(make("p", "mute", "These cues are mixed into the video itself: press play to hear them."));
+  for (const gap of sound.silences || []) {
+    const row = make("div", "sound-row"), go = make("button", "sound-go quiet-event");
+    go.title = "Jump to this quiet moment. Play includes a quarter second of lead-in.";
+    go.append(make("span", "mono", `${clock(gap.t * fps)} \u00b7 Quiet for ${gap.protect}`), make("span", "", gap.why));
+    go.onclick = () => selectCue(gap);
+    row.append(go);
+    list.append(row);
+  }
   for (const cue of cues) {
     const row = make("div", "sound-row"), go = make("button", "sound-go");
-    const db = cue.gain_db == null ? "−∞" : Number(cue.gain_db).toFixed(1);
-    go.append(make("span", "mono", `${clock(cue.t * fps)} · ${cue.name} · ${db} dB`), make("span", "", cue.event || cue.event_id || ""));
+    const db = sound.baked ? cue.job : cue.gain_db == null ? "−∞ dB" : `${Number(cue.gain_db).toFixed(1)} dB`;
+    go.append(make("span", "mono", `${clock(cue.t * fps)} · ${cue.name} · ${db}`), make("span", "", cue.event || cue.event_id || ""));
     if (cue.stale) go.append(make("span", "tag", " · stale"));
-    go.onclick = () => { video.pause(); seek(Math.round(cue.t * fps)); };
+    go.title = "Jump to cue. Play includes a quarter second of lead-in.";
+    go.onclick = () => selectCue(cue);
     const note = make("button", "small", "Note");
     note.disabled = !sound.identity || S.picture?.file_sha256 !== loaded;
     note.onclick = () => {
@@ -670,8 +858,9 @@ function paintCues() {
     btn.style.left = `${share * 100}%`; btn.style.width = `${(next - share) * 100}%`;
     btn.classList.toggle("tick", space < cue.name.length * 7 + 12);
     btn.title = `${cue.name} · ${cue.t}s${cue.stale ? " · stale" : ""}`;
+    btn.title += ". Play includes a quarter second of lead-in.";
     btn.setAttribute("aria-label", btn.title);
-    btn.onclick = () => { video.pause(); seek(Math.round(cue.t * fps)); };
+    btn.onclick = () => selectCue(cue);
     if (allNotes().some((n) => n.scope === "sound" && !n.closed && n.cue_index === cue.index && n.sheet_identity === S.sound.identity)) btn.append(make("i"));
     lane.append(btn);
   });
@@ -679,7 +868,7 @@ function paintCues() {
   for (const n of allNotes().filter((n) => n.scope === "sound" && !n.closed && n.sheet_identity !== S.sound?.identity)) {
     const mark = make("button", "cue tick"); mark.style.left = `${Math.min(99, (n.cue_time ?? n.time) * fps / total * 100)}%`;
     mark.title = `Sound note · ${n.cue_name} · older sheet`; mark.setAttribute("aria-label", mark.title);
-    mark.onclick = () => { video.pause(); seek(n.frame); setTab("notes"); }; lane.append(mark);
+    mark.onclick = () => { pauseAt(n.frame); setTab("notes"); }; lane.append(mark);
   }
 }
 new ResizeObserver(() => { if (S) paintCues(); }).observe($("#cue-lane"));
@@ -774,6 +963,7 @@ function paintBeats() {
     if (job?.state === "failed") row.append(make("div", "job bad", job.error));
     list.append(row);
   }
+  revision?.labelRows();
   const ch = beats.filter((b) => b.changed), line = $("#changed-line");
   line.hidden = !ch.length; line.replaceChildren();
   if (ch.length) {
@@ -781,9 +971,9 @@ function paintBeats() {
     ch.forEach((b, i) => { const t = make("button", "plain", b.id); t.disabled = S.picture?.file_sha256 !== loaded; t.onclick = () => S.before ? openCompare(b) : seekBeat(b); line.append(...(i ? [" ", t] : [t])); });
   }
 }
-const seekBeat = (b) => { video.pause(); seek(b.start_frame); };
+const seekBeat = (b) => pauseAt(b.start_frame);
 async function startNative(b) {
-  const r = await post("/api/native", { beat_id: b.id });
+  const r = await post("api/native", { beat_id: b.id });
   if (r) { S.native = { ...S.native, [b.id]: r }; paintBeats(); schedulePoll(1000); }
 }
 
@@ -798,7 +988,7 @@ function paintNotes(flash) {
     const row = make("div", "note" + (n.id === flash ? " flash" : "")), when = make("div", "when");
     if (n.scope === "sound") when.append(make("span", "tag", `sound · ${n.cue_name || "cue"}`));
     if (n.scope === "video" || n.frame == null) when.append(make("span", "", "Whole video"));
-    else { const b = make("button", "plain mono", `${clock(n.frame)} · ${beatAt(n.frame)?.id ?? ""}`); b.title = `Jump to frame ${n.frame}`; b.onclick = () => { video.pause(); seek(n.frame); }; when.append(b); }
+    else { const b = make("button", "plain mono", `${clock(n.frame)} · ${beatAt(n.frame)?.id ?? ""}`); b.title = `Jump to frame ${n.frame}`; b.onclick = () => { pauseAt(n.frame); }; when.append(b); }
     if (n.undone && !n.closed) { const t = make("span", "tag", "undone by go back"); t.title = "A round did this, and you went back past it. Not applied to this picture."; when.append(t); }
     else if (isOld(n)) { const t = make("span", "tag", "older picture"); t.title = `Saved on picture ${n.picture_sha.slice(0, 8)}. Not applied to this one.`; when.append(t); }
     if (n.not_done) when.append(make("span", "tag bad", "not done"));
@@ -807,12 +997,12 @@ function paintNotes(flash) {
     if (!n.closed && !n.pending) { const d = make("button", "plain", "Drop"); d.title = "Take this note back. It stays in the record, and no round owes it."; let armed = null; d.onclick = () => { if (!armed) { d.textContent = "Drop it?"; armed = setTimeout(() => { armed = null; d.textContent = "Drop"; }, 4000); return; } clearTimeout(armed); dropNote(n.id); }; when.append(d); }
     if (n.refused) {
       const drop = make("button", "plain", "Discard");
-      drop.onclick = () => { outbox = outbox.filter((o) => o.local !== n.local); mem.set("outbox", outbox); paintNotes(); paintApproval(); };
+      drop.onclick = () => { outbox = outbox.filter((o) => o.local !== n.local); mem.del("pending:" + n.local); paintNotes(); paintApproval(); };
       when.append(make("span", "tag bad", n.refused), drop);
     }
     row.append(when, make("div", "text", n.text));
     if (n.not_done) row.append(make("div", "why", n.not_done));
-    if (n.still_ready && !n.pending) { const img = make("img"); img.alt = ""; img.loading = "lazy"; img.src = `/media/still/${encodeURIComponent(n.id)}`; img.onerror = () => img.remove(); row.append(img); }
+    if (n.still_ready && !n.pending) { const img = make("img"); img.alt = ""; img.loading = "lazy"; img.src = `media/still/${encodeURIComponent(n.id)}`; img.onerror = () => img.remove(); row.append(img); }
     list.append(row);
     if (n.id === flash) { row.scrollIntoView({ block: "nearest" }); setTimeout(() => row.classList.remove("flash"), 500); }
   }
@@ -828,7 +1018,7 @@ function paintNotes(flash) {
   paintCues();
 }
 
-async function dropNote(id) { if (await post("/api/drop_note", { id })) await poll(); }
+async function dropNote(id) { if (await post("api/drop_note", { id })) await poll(); }
 
 function paintChecks() {
   const list = $("#finding-list"), live = (S.findings || []).filter((f) => !f.waived);
@@ -842,7 +1032,7 @@ function paintChecks() {
     head.append(make("span", "tag " + (f.waived ? "q" : "bad"), f.waived ? "waived" : "FAIL"), make("span", "mono", f.check));
     row.append(head, make("div", "msg", f.message.replace(/^waived: /, "")));
     const frames = make("div", "frames");
-    for (const fr of f.frames || []) { const b = make("button", "small mono", clock(fr)); b.title = `Jump to frame ${fr}`; b.onclick = () => { video.pause(); seek(fr); }; frames.append(b); }
+    for (const fr of f.frames || []) { const b = make("button", "small mono", clock(fr)); b.title = `Jump to frame ${fr}`; b.onclick = () => pauseAt(fr); frames.append(b); }
     if (!f.waived && f.waivable) { const w = make("button", "small", "Waive"); w.onclick = () => askWaive(row, f, w); frames.append(w); }
     if (!f.waived && !f.waivable) frames.append(make("span", "mute", unwaivable));
     row.append(frames); list.append(row);
@@ -850,6 +1040,25 @@ function paintChecks() {
   if (!(S.findings || []).length) list.append(make("p", "mute", "No failed checks."));
   const u = Object.entries(S.unverified || {}).filter(([, n]) => n);
   $("#unverified").textContent = u.length ? `Unverified: ${u.map(([k, n]) => `${n} ${k}`).join(", ")}` : "";
+}
+function paintSourceItems() {
+  const list = $("#source-list"), box = $("#source-items"), picture = S.picture?.file_sha256;
+  const items = (S.unverified_items || []).filter(item => Number.isInteger(item.frame) && item.frame >= 0 && item.frame < total);
+  box.hidden = !items.length || picture !== loaded;
+  if (box.hidden || !changed("source-items", [picture, items])) return;
+  list.replaceChildren();
+  for (const item of items) {
+    const button = make("button", "small mono", clock(item.frame));
+    button.title = "Jump to frame " + item.frame;
+    button.setAttribute("aria-label", button.title + " for " + item.id);
+    button.onclick = () => {
+      if (picture !== loaded || picture !== S.picture?.file_sha256) return;
+      pauseAt(item.frame);
+    };
+    const row = make("div", "finding");
+    row.append(button, make("div", "msg", item.message));
+    list.append(row);
+  }
 }
 function askWaive(row, f, btn) {
   btn.hidden = true;
@@ -862,7 +1071,7 @@ function askWaive(row, f, btn) {
     e.preventDefault();
     const why = input.value.trim(); if (!why) return input.focus();
     go.disabled = true;
-    if (await post("/api/waive", { finding_id: f.id, why })) { input.blur(); poll(); } else go.disabled = false;
+    if (await post("api/waive", { finding_id: f.id, why })) { input.blur(); poll(); } else go.disabled = false;
   };
   ask.append(input, go, no); row.append(ask); input.focus();
 }
@@ -884,7 +1093,7 @@ function paintRounds() {
       b.onclick = async () => {
         if (!armed) { b.textContent = "Restore it?"; armed = setTimeout(() => { armed = null; b.textContent = "Go back"; }, 4000); return; }
         clearTimeout(armed); b.disabled = true; b.textContent = "Restoring";
-        const ok = await post("/api/go_back", { n: r.n });
+        const ok = await post("api/go_back", { n: r.n });
         await poll();
         if (!ok) { b.disabled = false; b.textContent = "Go back"; armed = null; }
       };
@@ -906,18 +1115,63 @@ function blockers() {
   if (fails) out.push(plural(fails, "failed check"));
   else if (S.approvable === false) out.push("the run failed this picture");
   if (open) out.push(plural(open, "open note"));
+  const wait = mixWait();
+  if (wait) out.push(wait);
   if (loaded && S.picture.file_sha256 !== loaded) out.push("a new picture is waiting");  // never approve what is not on screen
   return out;
 }
 const elapsed = (from) => { const s = Math.max(0, Math.round((Date.now() - new Date(from).getTime()) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+// A decision click shows at once on its button ("Approving…"), then what the server says it did, beside it (#decision) [Chase, 2026-12-01:
+// Show acknowledgement on the page even if the chat is idle.
+// Everything #decision says comes from /api/state: his click's time from clicks.py's log, the final from autofinal's stage. A refused click says why there and stays.
+const SENDING = { approve: "Approving…", picture_ok: "Approving picture…", no_sound: "Starting the final…", sound_ok: "Starting the final…" };
+let sending = null, clickError = null, shownDecision = null;
+const hhmm = (t) => String(t || "").slice(11, 16);
+const decisionKey = (a) => `${a.state}|${a.next}|${S.picture?.file_sha256}|${S.sound?.identity || ""}`;
+function decision(a) {
+  if (clickError && clickError.key === decisionKey(a)) return { tone: "bad", head: `✕ ${clickError.what} not sent`, tail: clickError.why };
+  const clicks = a.clicks || [], last = (...names) => [...clicks].reverse().find((c) => names.includes(c.event));
+  if (a.state === "picture_ok") return { tone: "", head: `✓ Picture approved ${hhmm(last("picture_ok")?.t || a.picture_ok?.created)}`, tail: "Claude adds the sound next" };
+  if (a.state !== "approved" || !a.record) return null;
+  // A newer picture click or a revised sheet supersedes an earlier listening decision.
+  const first = last("approved", "no_sound", "longform_ok");
+  const latest = last("sound_ok", "approved", "no_sound", "longform_ok");
+  const snd = latest?.event === "sound_ok" && a.final?.stage !== "after sound" ? latest : null;
+  const head = snd ? `✓ Sound approved ${hhmm(snd.t)}` : `✓ ${first?.event === "no_sound" ? "Final without sound" : "Approved"} ${hhmm(first?.t || a.record.created)}`;
+  const button = snd ? "Sound approved ✓" : "Approved ✓";
+  if (a.kind === "longform") return { tone: "", head, button, tail: "Claude makes the 4K final" };
+  const f = a.final || {}, label = f.spec === "4k30" ? "4K final" : f.spec ? "1080p final" : "final";
+  if (f.stage === "after sound") return a.next === "sound_ok" ? { tone: "you", head, button, tail: S.sound?.cues?.length ? "listen to the mix, then choose Sound is good" : "listen to the voice-only mix, then choose Sound is good" }
+    : { tone: "", head, button, tail: "the final starts once the sound is done", title: a.waits || f.why };
+  if (f.stage === "done") return { tone: "", head, button, tail: `${label} ready`, title: f.file };
+  if (f.stage === "error") return { tone: "bad", head, button, tail: `${label} stopped: ${f.why || "no reason given"}` };
+  if (f.stage === "delivering") return { tone: "work", head, button, tail: `${label}: mastering and checking` };
+  if (f.stage === "building") return { tone: "work", head, button, tail: `${label} building ${elapsed(f.building)}` };
+  if (f.stage) return { tone: "work", head, button, tail: `${label} waiting for the GPU` };
+  return { tone: "", head, button, tail: "" };
+}
+function paintDecision(a, d) {
+  const el = $("#decision");
+  el.hidden = !d;
+  if (!d) { shownDecision = null; return; }
+  if (shownDecision !== null && shownDecision !== d.head) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }  // a new decision landed: one pulse
+  shownDecision = d.head;
+  el.className = `${d.tone}${el.classList.contains("flash") ? " flash" : ""}`;
+  el.textContent = d.tail ? `${d.head} · ${d.tail}` : d.head;
+  el.title = [el.textContent, d.title].filter(Boolean).join("\n");
+}
 function paintApproval() {
   const a = S.approval || {}, state = a.state, rec = a.record, btn = $("#approve"), why = $("#why"), box = $("#approval"), block = blockers();
   const approved = state === "approved", old = allNotes().filter((n) => n.scope !== "sound" && isOpen(n) && isOld(n)).length;
-  const next = a.next || (approved ? null : "approve");
-  btn.disabled = !!block.length || running() || !next || state === "failed";
-  btn.textContent = running() ? "Checking" : next ? LABEL[next] || "Approve" : "Approved";
+  const next = a.next || (approved ? null : "approve"), d = decision(a);
+  paintDecision(a, d);
+  btn.disabled = !!sending || !!block.length || running() || !next || ["failed", "error", "blocked", "reconcile"].includes(state);
+  btn.textContent = sending ? SENDING[sending] || "Sending…" : running() ? "Checking" : next ? LABEL[next] || "Approve" : d?.button || "Approved";
+  btn.classList.toggle("busy", !!sending);
+  btn.classList.toggle("quiet", !sending && next === "no_sound");  // the picture is already approved: this second click is optional
+  btn.setAttribute("aria-busy", sending ? "true" : "false");
   why.textContent = actionError || (block.length ? `Can't approve: ${block.join(", ")}` : state === "failed" ? "Can't approve: the fresh render differs" : running() ? `Check running ${elapsed(a.started)}` :
-    approved && a.waits ? `Final waits for sound: ${a.waits}` : old && !approved ? `${plural(old, "note")} on an older picture not applied` : "");
+    old && !approved ? `${plural(old, "note")} on an older picture not applied` : "");
   why.style.color = actionError ? "var(--bad)" : "";
   if (document.activeElement?.closest("#approval input")) return;
   box.replaceChildren();
@@ -933,10 +1187,10 @@ function paintApproval() {
     row.append(make("b", "", "Approved"), ` · ${String(rec.created).replace("T", " ")}`, make("div", "mute", "Claude is making the 4K final."));
   } else if (rec && rec.result === "APPROVED") {
     // His click is the approval; autofinal.py takes it from there to the delivered file
-    const f = a.final || {}, label = f.spec === "1080p30" ? "1080p final" : "4K final";
+    const f = a.final || {}, label = f.spec === "4k30" ? "4K final" : f.spec ? "1080p final" : "final";  // no spec until the final starts; 1080p30 is the default
     row.append(make("b", "", "Approved"), ` · ${String(rec.created).replace("T", " ")}`);
     const said = f.stage === "done" ? `${label} ready: ${f.file}` : f.stage === "error" ? `${label} stopped: ${f.why || ""}` : f.stage === "delivering" ? `${label}: mastering sound and checking the file` :
-      f.stage === "building" ? `${label}: rendering · ${elapsed(f.building)}` : f.stage === "after sound" ? (a.next === "sound_ok" ? `Sound cues are in: listen, then click Sound is good to start the ${label}` : `${label} starts once the sound is done: ${a.waits || f.why || ""}`) : f.stage ? `${label}: waiting for the GPU` : "";
+      f.stage === "building" ? `${label}: rendering · ${elapsed(f.building)}` : f.stage === "after sound" ? (a.next === "sound_ok" ? `Listen to the ${S.sound?.cues?.length ? "mix" : "voice-only mix"}, then click Sound is good to start the ${label}` : `${label} starts once the sound is done: ${a.waits || f.why || ""}`) : f.stage ? `${label}: waiting for the GPU` : "";
     if (said) row.append(make("div", f.stage === "error" ? "" : "mute", said));
     if (f.stage && !["done", "error", "after sound"].includes(f.stage)) { const m = make("div", "meter wait"); m.append(make("i")); row.append(m); }
   } else if (rec && (approved || state === "failed")) {
@@ -952,26 +1206,32 @@ function paintApproval() {
     const r = make("div", "region"), b = make("button", "small mono", `${clock(g.worst_frame)}${g.beat ? " · " + g.beat : ""} · block ${Number(g.block).toFixed(1)}`);
     b.title = `Frames ${g.first} to ${g.last}. Worst at ${g.worst_frame}.`; b.onclick = () => showRegion(g);
     r.append(b);
-    if (g.image) { const img = make("img"); img.alt = `Approved, fresh and their difference at frame ${g.worst_frame}`; img.src = `/media/region/${i}`; img.loading = "lazy"; r.append(img); }
+    if (g.image) { const img = make("img"); img.alt = `Approved, fresh and their difference at frame ${g.worst_frame}`; img.src = `media/region/${i}`; img.loading = "lazy"; r.append(img); }
     box.append(r);
   });
   if (state === "reconcile") {
     const ask = make("form", "ask"), input = make("input"), go = make("button", "small", "The picture stands");
     input.placeholder = "Why is this fine?"; input.setAttribute("aria-label", "Why the picture stands");
-    ask.onsubmit = async (e) => { e.preventDefault(); const text = input.value.trim(); if (!text) return input.focus(); if (await post("/api/reconcile", { picture_sha: loaded, why: text })) { input.blur(); poll(); } };
+    ask.onsubmit = async (e) => { e.preventDefault(); const text = input.value.trim(); if (!text) return input.focus(); if (await post("api/reconcile", { picture_sha: loaded, why: text })) { input.blur(); poll(); } };
     ask.append(input, go); box.append(ask);
   }
 }
 function showRegion(g) {
-  video.pause(); seek(g.worst_frame);
+  pauseAt(g.worst_frame);
   const box = $("#regions"), r = video.getBoundingClientRect(), f = box.parentElement.getBoundingClientRect(), vw = video.videoWidth || 540, vh = video.videoHeight || 960;
   const scale = Math.min(r.width / vw, r.height / vh), dx = (r.width - vw * scale) / 2, dy = (r.height - vh * scale) / 2, side = 24 * vw / 540;
   const i = make("i"); Object.assign(i.style, { left: `${dx + g.x * scale + r.left - f.left}px`, top: `${dy + g.y * scale + r.top - f.top}px`, width: `${side * scale}px`, height: `${side * scale}px` });
   box.replaceChildren(i);
   setTimeout(() => box.replaceChildren(), 6000);
 }
-$("#approve").onclick = async () => {
-  if (await post("/api/approve", { picture_sha: loaded })) await poll();
+$("#approve").onclick = async (event) => {
+  if (event?.detail > 1) return;  // the second half of a double-click is never a new decision
+  if (sending || blockers().length) return;
+  const a = S.approval || {}, next = a.next || "approve", key = decisionKey(a);
+  sending = next; clickError = null; paintApproval();
+  const out = await post("api/approve", { picture_sha: loaded }, (why) => { clickError = { key, what: LABEL[next] || "Approve", why }; });
+  sending = null;
+  if (out) await poll(); else paintApproval();
 };
 
 // ---- Before and after, in step. The after side is the clock; the before side follows it.
@@ -1058,33 +1318,179 @@ $("#nat-fit").onclick = () => { const on = $("#nat-box").classList.toggle("fit")
 $("#native").addEventListener("close", () => { nat.pause(); nat.removeAttribute("src"); nat.load(); });
 
 // ---- Server.
-async function post(url, body) {
+async function post(url, body, refused) {
   try {
-    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const out = await r.json();
+    // Bind a click to what is on screen. An old picture approval must never
+    // turn into "Final without sound" if another tab clicked a moment earlier.
+    const headers = {
+      "Content-Type": "application/json",
+      "X-Review-Picture": loaded || "",
+      "X-Review-Sound": S.sound?.identity || "",
+      "X-Review-Mix": S.sound?.listening?.mix || "",
+      "X-Review-Decision": (S.approval?.state || "none") + "/" + (S.approval?.next || ""),
+    };
+    const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+    const out = await r.json().catch(() => ({}));
     if (!r.ok) throw Error(out.error || `Refused (${r.status})`);
     actionError = ""; return out;
   } catch (e) {
-    actionError = e.message; if (S) paintApproval();
+    const why = e instanceof TypeError ? "the page could not reach its server" : e.message;
+    if (refused) { refused(why); return null; }  // the caller keeps it on screen until the next click
+    actionError = why; if (S) paintApproval();
     setTimeout(() => { actionError = ""; if (S) paintApproval(); }, 9000);
     return null;
   }
 }
 function loadPicture(frame) {
   if (loaded) setSaved(`New picture ${S.picture.file_sha256.slice(0, 8)}`);
+  cueStart = null;
   loaded = S.picture.file_sha256;
-  ++mediaSerial; switching = null; soundOn = false; soundWanted = mem.get("sound", true);
+  ++mediaSerial; switching = null; loadedMix = null; requestedPair = null; failedMedia.clear();
+  soundOn = false; soundWanted = mem.get("sound", true);
   if (composing && composing.scope !== "sound") { composing.picture = loaded; saveDraft(); }
   if ($("#compare").open) $("#compare").close();
   $("#banner").hidden = true;
   video.src = S.video;
   video.addEventListener("loadedmetadata", () => { seek(frame); armPresented(); }, { once: true });
 }
+// Highlights belong to the exact movie on screen. They never post notes or decisions.
+let revision = null;
+function syncHighlights() {
+  const sheet = S.highlights;
+  const valid = sheet && sheet.picture_sha === loaded && sheet.frames === total &&
+    sheet.fps === fps && beats.length && sheet.marks.length;
+  if (!changed("highlights", valid ? sheet : null)) return;
+  revision?.dispose();
+  revision = null;
+  if (!valid) return;
+
+  const rows = sheet.marks.map(([a, b, title], i) => ({ a, b, title, i, beat: beatAt(a).id }));
+  const controller = new AbortController();
+  const listen = (node, event, fn) => node.addEventListener(event, fn, { signal: controller.signal });
+  const tools = make("div", "revision-tools"), track = make("div", "rev-track");
+  tools.setAttribute("role", "group");
+  tools.setAttribute("aria-label", "Review changes");
+  track.setAttribute("role", "group");
+  track.setAttribute("aria-label", "Changed parts of this cut");
+  const select = make("select"), placeholder = make("option", "", "Jump to a change…");
+  select.setAttribute("aria-label", "Jump to a change");
+  placeholder.disabled = true;
+  placeholder.value = "";
+  select.append(placeholder);
+  const button = (text, title, click) => {
+    const el = make("button", "", text);
+    el.type = "button";
+    el.title = title;
+    el.setAttribute("aria-label", title);
+    el.onclick = click;
+    return el;
+  };
+  const label = r => clock(r.a) + " · " + r.beat + " · " + r.title;
+  let playing = -1, active = -1;
+  function stop() {
+    playing = -1;
+    run.textContent = "Play changes";
+    run.setAttribute("aria-pressed", "false");
+  }
+  function jump(r) {
+    if (composing) return $("#text").focus();
+    stop();
+    pauseAt(r.a);
+    select.value = String(r.i);
+  }
+  function stepChange(d) {
+    const f = want ?? shown.frame;
+    jump(d > 0 ? rows.find(r => r.a > f) || rows[0] : [...rows].reverse().find(r => r.a < f) || rows.at(-1));
+  }
+  function playFrom(i) {
+    if (composing) return stop();
+    playing = i;
+    run.textContent = "Stop reel";
+    run.setAttribute("aria-pressed", "true");
+    seek(rows[i].a);
+    video.play().catch(stop);
+  }
+  const prev = button("‹ Prev", "Previous change [", () => stepChange(-1));
+  const next = button("Next ›", "Next change ]", () => stepChange(1));
+  const run = button("Play changes", "Play only changed sections", () => {
+    if (playing === -1) playFrom(0);
+    else { video.pause(); stop(); }
+  });
+  const focus = rows.find(r => sheet.focus != null && r.a <= sheet.focus && sheet.focus < r.b);
+  tools.append(make("span", "rev-head", rows.length + (rows.length === 1 ? " CHANGE" : " CHANGES")), prev, select, next);
+  if (focus) tools.append(button("↗ " + focus.beat, "Jump to " + focus.title, () => jump(focus)));
+  tools.append(run);
+  stop();
+  const markers = rows.map(r => {
+    const option = make("option", "", (r.i + 1) + " / " + rows.length + "   ·   " + label(r));
+    option.value = String(r.i);
+    select.append(option);
+    const mark = button("", label(r), () => jump(r));
+    mark.removeAttribute("title");
+    mark.style.left = (100 * r.a / total) + "%";
+    mark.style.width = (100 * (r.b - r.a) / total) + "%";
+    mark.dataset.in = r.a;
+    mark.dataset.out = r.b;
+    track.append(mark);
+    return mark;
+  });
+  select.onchange = () => jump(rows[Number(select.value)]);
+  tl.before(tools, track);
+
+  const beatBox = $("#beat-list");
+  function labelRows() {
+    for (const r of rows) {
+      const row = beatBox.querySelector('.beat[data-id="' + CSS.escape(r.beat) + '"]');
+      if (!row) continue;
+      row.classList.add("rev-beat");
+      let jumps = row.querySelector(".rev-jumps");
+      if (!jumps) { jumps = make("div", "rev-jumps"); row.append(jumps); }
+      jumps.append(button("↗ " + clock(r.a) + "  " + r.title, label(r), () => jump(r)));
+    }
+  }
+  function update(f) {
+    const i = rows.findIndex(r => f >= r.a && f < r.b);
+    if (i !== active) {
+      if (active >= 0) markers[active].classList.remove("active");
+      if (i >= 0) markers[i].classList.add("active");
+      if (document.activeElement !== select) select.value = i >= 0 ? String(i) : "";
+      active = i;
+    }
+    if (playing < 0 || video.paused || video.seeking || want != null) return;
+    const r = rows[playing];
+    if (f < r.a - 3 || f > r.b + fps) return stop();
+    if (f < r.b - 1) return;
+    if (playing === rows.length - 1) { stop(); pauseAt(r.b - 1); }
+    else if (rows[playing + 1].a === r.b) playing++;
+    else playFrom(playing + 1);
+  }
+  listen(video, "pause", stop);
+  listen(document, "keydown", e => {
+    if (e.target.closest?.("input,textarea,select,[contenteditable]") || e.ctrlKey || e.metaKey || e.altKey ||
+        document.querySelector("dialog[open]")) return;
+    if (e.key === "[" || e.key === "]") { e.preventDefault(); stepChange(e.key === "[" ? -1 : 1); }
+  });
+  listen(beatBox, "click", stop);
+  listen(tl, "pointerdown", stop);
+  function dispose() {
+    if (playing >= 0) video.pause();
+    controller.abort();
+    tools.remove();
+    track.remove();
+    beatBox.querySelectorAll(".rev-jumps").forEach(x => x.remove());
+    beatBox.querySelectorAll(".rev-beat").forEach(x => x.classList.remove("rev-beat"));
+  }
+  revision = { update, labelRows, dispose };
+  labelRows();
+  update(shown.frame);
+}
+
 function apply(next, first) {
   S = next;
   const sha = S.picture?.file_sha256, waiting = sha && loaded && sha !== loaded && !(video.paused && !composing);
   if (!waiting) { fps = S.fps || 30; total = S.frames || 1; beats = S.beats || []; }  // while the old picture stays on screen, the readout and timeline stay its own
-  if (first) ns = `beat-review:${S.project}:`;
+  if (first && S.review_workspace) document.title = "Beat review · " + S.project;
+  if (first) ns = (S.review_workspace ? S.review_workspace + ":" : "") + `beat-review:${S.project}:`;
   $("#nopic").hidden = !!S.picture; video.hidden = !S.picture;
   const views = {
     head: () => paintHeader(), tl: () => paintTimeline(), beats: () => paintBeats(), notes: () => paintNotes(),
@@ -1092,11 +1498,11 @@ function apply(next, first) {
   };
   const slices = {
     head: [S.project, S.picture], tl: beats, beats: [beats, S.native, S.before?.n, sha, loaded], notes: [S.notes, outbox, S.picture?.file_sha256, beats],
-    checks: [S.findings, S.unverified], rounds: [S.rounds, S.head], approval: [S.approval, S.approvable, S.findings, S.notes, outbox, S.picture?.file_sha256, loaded, actionError],
+    checks: [S.findings, S.unverified], rounds: [S.rounds, S.head], approval: [S.approval, S.approvable, S.findings, S.notes, outbox, S.picture?.file_sha256, loaded, actionError, S.sound?.identity, S.sound?.stale, S.sound?.error, S.sound?.listening?.mix, S.sound_preview],
     sound: [S.sound, S.picture?.file_sha256, loaded],
   };
   for (const k of Object.keys(views)) if (changed(k, slices[k])) views[k]();
-  if (running()) paintApproval();  // its clock moves when nothing else does
+  if (running() || S.approval?.final?.stage === "building") paintApproval();  // its clock moves when nothing else does
   if (sha && sha !== loaded) {
     if (!loaded) loadPicture(mem.get("pos:" + sha, 0));
     else if (!waiting) loadPicture(shown.frame);
@@ -1107,31 +1513,42 @@ function apply(next, first) {
   }
   paintPosition();
   paintSoundStatus();
+  paintSourceItems();
+  if (!waiting) syncHighlights();
 }
+let pollSerial = 0;
 async function poll() {
   clearTimeout(pollTimer);
+  const serial = ++pollSerial;
   try {
-    const r = await fetch("/api/state"), body = await r.json();
+    const r = await fetch("api/state"), body = await r.json();
+    if (r.status === 410) {
+      video.pause();
+      $("#approve").disabled = true;
+      document.body.inert = true;
+      setSaved(body.error, true);
+      return;
+    }
+    if (serial !== pollSerial) return;
     if (!r.ok) throw Error(body.error || `State failed (${r.status})`);
     const first = !S;
     apply(body, first);
     if (first) start();
     if ($("#saved").classList.contains("bad") && !outbox.length) setSaved("");
   } catch (e) {
+    if (serial !== pollSerial) return;
     if (!S) { $("#pic").textContent = e.message; }
     else if (!outbox.length) setSaved("Server not answering", true);
   }
-  const busy = running() || S?.sound_preview?.state === "running" || Object.values(S?.native || {}).some((j) => j.state === "running");
+  if (serial !== pollSerial) return;
+  const busy = running() || S?.sound_preview?.state === "running" || S?.voice_preview?.state === "running" || Object.values(S?.native || {}).some((j) => j.state === "running");
   schedulePoll(document.hidden ? 8000 : busy ? 1000 : 2500);
 }
 function schedulePoll(ms) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, ms); }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 
 function start() {
-  outbox = mem.get("outbox", []);
-  // A note the server took before the reload is already in state, so only the rest is sent again.
-  outbox = outbox.filter((o) => !S.notes.some((n) => n.text === o.text && n.frame === o.frame && n.picture_sha === o.picture_sha));
-  mem.set("outbox", outbox);
+  outbox = pendingNotes();
   setTab(mem.get("tab", "beats"));
   const d = mem.get("draft", null);
   if (d?.text && S.picture) {
@@ -1177,17 +1594,17 @@ theme.onchange = () => { setTheme(theme.value); theme.blur(); };
 window.beatReview = { seek, frame: () => shown.frame };  // for the browser test, and the console
 poll();
 
-// ---- The opening show (tools/cut_review/spectacle-player.js). The first time a project's picture opens, the take's real
-// edit plays out in this page's own layout as agents on an editor, and the show ends on the page itself. Once per project
-// in this browser. ?show plays it again, ?noshow skips it, Shift+P replays. ?capture only prepares it, for
-// tools/cut_review/capture_spectacle.py.
+// ---- The spectacle (tools/cut_review/spectacle.js). The first time a picture opens, the take's edit plays out over the
+// page as agents on an editor, then the editor coalesces into this page: its monitor becomes the video, its beats fly
+// into the strip and the list. Once per picture in this browser. ?show plays it again, ?noshow skips it, Shift+P replays.
+// ?capture only prepares it, for tools/cut_review/capture_spectacle.py.
 async function prepareSpectacle() {
-  const st = await fetch("/spectacle/state").then((r) => r.ok ? r.json() : null);
+  const st = await fetch("spectacle/state").then((r) => r.ok ? r.json() : null);
   if (!st || !st.video.some((v) => v.ready)) return null;   // no camera copy left by the cut review (older projects): no show
-  const pk = new Uint8Array(await fetch("/spectacle/peaks").then((r) => r.arrayBuffer()));
+  const pk = new Uint8Array(await fetch("spectacle/peaks").then((r) => r.arrayBuffer()));
   const fileOf = (f) => { let k = 0; st.files.forEach((x, i) => { if (f >= x.start_frame) k = i; }); return k; };
   const vtOf = (ts) => { const k = fileOf(ts * st.fps), v = st.video[k]; if (!v) return null;
-    return { src: `/spectacle/video/${v.vid}.mp4`, ready: v.ready, t: Math.max(0, (ts * st.fps - st.files[k].start_frame + v.first - v.lag) / st.fps + (v.delay || 0)) }; };
+    return { src: `spectacle/video/${v.vid}.mp4`, ready: v.ready, t: Math.max(0, (ts * st.fps - st.files[k].start_frame + v.first - v.lag) / st.fps + (v.delay || 0)) }; };
   Spectacle.grab(vtOf, st.frames / st.fps); Spectacle.grabRender(S.video, total / fps, video.currentTime || 0);
   const box = (b) => ({ x: b.x, y: b.y, w: b.width, h: b.height }), el = (q) => document.querySelector(q), rect = (q) => el(q) ? box(el(q).getBoundingClientRect()) : null;
   // the show runs in this page's own layout, fonts and colours, and reveals the page itself at the end

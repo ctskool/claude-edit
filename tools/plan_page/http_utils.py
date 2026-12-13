@@ -6,6 +6,7 @@ import threading
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from tools.plan_page.common import atomic_json, read
+from tools.review_server import discard_rejected_post
 
 
 class Conflict(ValueError):
@@ -102,6 +103,7 @@ class RangeHandler(SimpleHTTPRequestHandler):
         # No cross-origin writes and no unbounded local request bodies.
         origin = self.headers.get('Origin')
         if origin and origin != 'http://' + self.headers.get('Host', ''):
+            discard_rejected_post(self)
             raise ValueError('cross-origin save refused')
         length = int(self.headers.get('Content-Length', 0))
         if not 0 < length <= 1024 * 1024:

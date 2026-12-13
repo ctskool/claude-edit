@@ -1,4 +1,8 @@
 # your machine
+.claude-edit-pair.json
+.claude/skills/claude-edit/root.txt
+.pytest_cache/
+.ruff_cache/
 .venv/
 .venv-matte/
 node_modules/
@@ -7,7 +11,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# optional downloads (licences in THIRD_PARTY.md); never committed
+# optional downloads (see INSTALL.md), never committed
 /vendor/
 /_ext/
 templates/ivory/sfx/source/

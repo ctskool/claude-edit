@@ -6,12 +6,14 @@
 
 Default tests exercise verdicts and CLI with recorded DOM measurements.
 --browser also seeks a small handmade GSAP page through the real pinned
-HyperFrames browser. --fixture checks both approved editorial projects read-only (all events). These never render, rebuild the fixture, or write reports in it.
+HyperFrames browser. --fixture checks a disposable Ivory build and, when installed,
+the approved 1030-2 project. The geometry checks must leave their inputs unchanged.
 """
 import contextlib
 import hashlib
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -24,8 +26,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "beat_check"))
 import geometry as g
 
-BROWSER = "--browser" in sys.argv
-FIXTURE = "--fixture" in sys.argv
+FULL = os.environ.get("CLAUDE_EDIT_TEST_RENDER") == "1"
+BROWSER = FULL or "--browser" in sys.argv
+FIXTURE = FULL or "--fixture" in sys.argv
 sys.argv[:] = [s for s in sys.argv if s not in ("--browser", "--fixture")]
 
 
@@ -121,6 +124,26 @@ class Boxes(unittest.TestCase):
 
 
 class Verdicts(unittest.TestCase):
+    def test_single_line_metrics_do_not_relax_outer_or_horizontal_limits(self):
+        line = [10, 100, 980, 120]
+        text = dict(box=line, ink=[[100, 82, 810, 156]], scene=[0, 0, 1080, 960],
+                    glyphs=dict(box=[100, 154, 810, 46], line=line))
+        def verdict(**kw):
+            return g.node_verdict(dict(text, **kw), "split", "text_overflow")[0][0]
+
+        self.assertEqual(verdict(), "PASS")
+        self.assertEqual(verdict(glyphs=None), "WARN")
+        self.assertEqual(verdict(card=line), "WARN")
+        self.assertEqual(verdict(containers=[line]), "WARN")
+        self.assertEqual(verdict(inline=True, containers=[line]), "PASS")
+        self.assertEqual(verdict(inline=True, containers=[line, line]), "WARN")
+        self.assertEqual(verdict(scene=[0, 110, 1080, 700]), "FAIL")
+        self.assertEqual(verdict(moving=True), "UNVERIFIED")
+        self.assertEqual(verdict(unsupported="skew"), "UNVERIFIED")
+        self.assertEqual(verdict(ink=text["ink"] * 2), "WARN")
+        self.assertEqual(verdict(glyphs=dict(text["glyphs"], line=[0, 100, 1080, 120])), "WARN")
+        self.assertEqual(verdict(ink=[[100, 82, 946, 156]]), "FAIL")
+
     def text(self, **kw):
         s = snapshot()
         s["texts"][0].update(kw)
@@ -514,10 +537,45 @@ window.__timelines={main:tl};
 
 @unittest.skipUnless(BROWSER, "pass --browser to seek the handmade page in Chromium")
 class BrowserMeasurements(unittest.TestCase):
+    def test_simple_heading_uses_painted_height_only_inside_its_own_line(self):
+        css = """
+        @font-face{font-family:TestGrotesk;font-weight:600;src:url(heading.woff2)}
+        .heading{position:absolute;left:0;top:360px;width:1080px;font:600 120px/120px TestGrotesk;
+                 text-align:center;letter-spacing:-.035em;white-space:nowrap}
+        .heading b{font-weight:600}
+        #too-narrow{width:400px;text-align:left}
+        #cut-off{overflow:hidden}
+        #stroke{-webkit-text-stroke:2px red}
+        #scaled{transform:scale(1.08)}
+        #shadow{text-shadow:0 15px 1px black}
+        """
+        labels = ('<div class="heading" id="simple">THE <b id="strong">PROMPTS</b></div>' +
+                  ''.join(f'<div class="heading" id="{name}">THE PROMPTS</div>'
+                          for name in ("too-narrow", "cut-off", "stroke", "scaled", "shadow")))
+        html = HANDMADE.replace("</style>", css+"</style>").replace('<div id="wide">', labels+'<div id="wide">')
+        with tempfile.TemporaryDirectory(prefix="geometry-glyphs-") as temp:
+            p = make_project(Path(temp)/"p", html.replace('src="capture.svg"', ''))
+            shutil.copyfile(ROOT/"templates/ivory/build_kit/assets/vendor/gsap.min.js", p/"gsap.min.js")
+            font = ROOT/"templates/ivory/build_kit/looks/charcoal/fonts/hanken-grotesk-latin-600-normal.woff2"
+            shutil.copyfile(font, p/"heading.woff2")
+            report = g.geometry(p)
+            self.assertTrue(report["measured"], report)
+            rows = {r["element"]: r for r in report["findings"] if r["check"] == "text_overflow"}
+            for label in ("#simple", "#strong"):
+                item = rows[label]
+                self.assertEqual(item["status"], "PASS", item)
+                self.assertGreater(item["ink"][0][3], 145)
+                self.assertLess(item["glyphs"]["box"][3], 105)
+            self.assertEqual(rows["#too-narrow"]["status"], "FAIL")
+            for label in ("#cut-off", "#stroke", "#scaled", "#shadow"):
+                self.assertNotIn("glyphs", rows[label])
+                self.assertIn(rows[label]["status"], ("WARN", "FAIL"))
+
+
     def test_handmade_page_at_three_event_frames(self):
         with tempfile.TemporaryDirectory(prefix="geometry-test-") as temp:
             p = make_project(Path(temp)/"p", HANDMADE, count=3)
-            shutil.copyfile(ROOT/"work/beat-fixture/v2/editorial/assets/vendor/gsap.min.js", p/"gsap.min.js")
+            shutil.copyfile(ROOT/"templates/ivory/build_kit/assets/vendor/gsap.min.js", p/"gsap.min.js")
             (p/"capture.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="white"/><text x="10" y="58" font-size="20">measured text</text></svg>', encoding="utf8")
             write_json(p/"capture.json", {"text_boxes": [dict(box=[10, 40, 180, 20], text="measured text")]})
             plan = g.read_json(p/"plan.json")
@@ -556,7 +614,7 @@ class BrowserMeasurements(unittest.TestCase):
         """)
         with tempfile.TemporaryDirectory(prefix="geometry-hold-") as temp:
             p = make_project(Path(temp)/"p", html)
-            shutil.copyfile(ROOT/"work/beat-fixture/v2/editorial/assets/vendor/gsap.min.js", p/"gsap.min.js")
+            shutil.copyfile(ROOT/"templates/ivory/build_kit/assets/vendor/gsap.min.js", p/"gsap.min.js")
             (p/"capture.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"/>', encoding="utf8")
             plan, doc = g.read_json(p/"plan.json"), g.read_json(p/"events.json")
             plan["beats"][0].update(end=3, anchor=dict(event_id="b01.e1", t=0, what=""))
@@ -574,10 +632,9 @@ class BrowserMeasurements(unittest.TestCase):
             self.assertTrue(any(r["element"] == "#wide" and r["status"] == "FAIL" for r in rows))
 
 
-@unittest.skipUnless(FIXTURE, "pass --fixture for a read-only run of the real editorial project")
+@unittest.skipUnless(FIXTURE, "pass --fixture for all-event read-only checks")
 class RealFixture(unittest.TestCase):
-    def check_project(self, name):
-        project = ROOT/"work"/name/"v2/editorial"
+    def check_project(self, project):
         # Missing old prose targets/binds stay UNVERIFIED; approved fit must not FAIL.
         files = [project/name for name in ("index.html", "plan.json", "events.json", "ownership.json", "tools_local/owners.py")]
         before = {str(p): p.read_bytes() for p in files}
@@ -589,10 +646,22 @@ class RealFixture(unittest.TestCase):
         self.assertEqual(before, {str(p): p.read_bytes() for p in files})
 
     def test_real_project_read_only(self):
-        self.check_project("beat-fixture")
+        sys.path.insert(0, str(ROOT))
+        from tools.tests.ivory_fixture import build, source_project
+        with tempfile.TemporaryDirectory() as temp:
+            project = source_project(Path(temp), media=True)
+            # Leave room for the animated title offsets in the positive fit case.
+            # Without a width the synthetic divs fill the entire 1080px stage.
+            with (project / "tools_local/style.css").open("a", encoding="utf8") as css:
+                css.write('\n.scene > [id^="title-"], #ho-vit { max-width: calc(100% - 12px); }\n')
+            build(project)
+            self.check_project(project)
 
     def test_delivered_project_read_only(self):
-        self.check_project("1030-2")
+        project = ROOT / "work/1030-2/v2/editorial"
+        if not project.is_dir():
+            self.skipTest("approved 1030-2 project is not installed")
+        self.check_project(project)
 
 
 if __name__ == "__main__":

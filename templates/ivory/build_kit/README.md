@@ -2,15 +2,17 @@
 
 A new raw's project starts here. Its first build writes `beats.lock.json`, `ownership.json` and `events.json`, so `tools/beat_render/run.py` accepts it. A project with none of those is refused, and nothing falls back to all-shared.
 
-`new_project.py` starts a project from it. For a real look at the same sources in use, read `work/beat-fixture/v2/editorial` (a 107 s ivory edit). Read it only: its content is another video's.
+`new_project.py` initializes a kit project. Start from [the creative direction](../../../.claude/skills/claude-edit/creative/direction.md) and real footage before searching examples. Previous project folders are optional. Use the selected look and the verified project controls in `run.json`.
 
 ## Start
 
 ```
-python templates/ivory/build_kit/new_project.py <id> [--full-face, only with allow_full_face true]
+python templates/ivory/build_kit/new_project.py <id> [--from-plan] [--full-face, only with allow_full_face true]
 ```
 
-It needs `work/<id>/` to hold `metadata.json`, `beats.json`, `words.json`, `assets/face_half.mp4` and `assets/voice.m4a`. It makes `work/<id>/v2/editorial`: a copy of `tools_local/`, `hyperframes.json`, `package.json`, `meta.json`, `CLAUDE.md`, the kit's fonts and GSAP, every look's fonts and images, and hard links to `shared/*` and the face and voice files. `--full-face` also links `face_full.mp4`, only when the run has `allow_full_face` true. A repeat run keeps existing sources and assets and links newly added shared files. Replaced assets need an explicit replacement; Setup never silently overwrites one.
+For a fresh V3 kit, write just `v2/editorial/plan.json` first. With `--from-plan`, setup creates `beats.json` from that same plan, leaving out `captions` and `composition_files`. It refuses existing work. If the beat file already exists, including after an interrupted setup, omit the flag. Setup fills missing files and preserves authored ones. Keep each edit's original beat contract on revision and update its copy and binds together.
+
+Ordinary setup needs `work/<id>/` to hold `metadata.json`, `beats.json`, `words.json`, `assets/face_half.mp4` and `assets/voice.m4a`. It makes `work/<id>/v2/editorial`: a copy of `tools_local/`, `hyperframes.json`, `package.json`, `meta.json`, `CLAUDE.md`, the kit's fonts and GSAP, every look's fonts and images, and hard links to `shared/*` and the face and voice files. `--full-face` also links `face_full.mp4`, only when the run has `allow_full_face` true. A repeat run keeps existing sources and assets and links newly added shared files. Replaced assets need an explicit replacement; Setup never silently overwrites one.
 
 HyperFrames stays 0.9.13. `run.py` fails closed on anything else.
 
@@ -28,6 +30,8 @@ Leave `build.py` and the shell of `timeline.js` alone. A change to either touche
 
 ## plan.json
 
+Use zero-based positions in the supplied `words.json` array for `word_i` and caption `words`. Preserve the original `i` values. After a cut, the 26th word can have `i = 26` while its position is `25`. When generating a plan in Python, use `enumerate(words)` to keep the two separate.
+
 Required, and `build.py` stops in words if one is missing:
 
 - `duration`: a finite number equal to `metadata.json` duration. The build stops before a render if missing or different.
@@ -39,13 +43,13 @@ Required, and `build.py` stops in words if one is missing:
 
 Beats touch end to start, the first starts at 0, the last ends on `metadata.json` duration exactly, and none is empty at 30 fps. Layout runs come from the beats, so there is no table of them to keep in step.
 
-`cta_start` comes from the first CTA word's start in `words.json`; `cta_start_source` records the word index and quote, or the reason there is no CTA. A beat's `proof_span` covers audible product/demo evidence under `sound.md`, with `proof_span_source` naming the clip and composition interval. Muted screen footage under narration has null with that reason. The content planner writes these in `beats.json`; the director carries them into `plan.json` and derives them from transcript/media only for older content plans. The plan checker verifies both sources. They are never invented as placeholders for sound.
+`cta_start` comes from the first CTA word's start in `words.json`. Record the word index and quote in `cta_start_source`, or explain why there is no CTA. A beat's `proof_span` protects audible product or demo evidence. Name the clip and composition interval in `proof_span_source`. For muted screen footage under narration use null and give that reason. Verify both sources in `beats.json` and carry them into `plan.json`. Derive any missing legacy fields from the transcript and media.
 
-Scene images exist only when the run has Codex (`codex` true); without it there are none. Generate missing `shared/scenes/<beat>.png` before the self-check and Setup, and append each exact prompt, path and dimensions to `ASSETS.md`. In Codex use the built-in image tool; in Claude Code hand the job to `codex exec`. The builder uses the linked `assets/scenes/` file. If one arrives after Setup, rerun `new_project.py` to link it.
+If the idea calls for a generated illustration, follow [intake](../../../.claude/skills/claude-edit/intake.md). In Codex use the built-in image tool. In Claude Code use the specified `codex exec` command. Without Codex use real assets or original graphics. Record each generated image's exact prompt, path and dimensions in `ASSETS.md`. Setup links `shared/scenes/<beat>.png` into `assets/scenes/`. Rerun `new_project.py <id>` to link a later arrival.
 
 ## Looks
 
-`plan.json` may carry `"look": "<name>"` and `"look_source"`. Without it, or with `"ivory"`, the page is byte for byte what it was before looks existed. With it, `build.py` reads `looks/<name>/`: it appends `look.css` after `style.css`, and swaps each literal in `look.json`'s `remap` wherever a scene or the timeline wrote it (the kit's own helpers carry ivory's clay as a literal). `new_project.py` copies every look's fonts into the project, so the look can change later with no second setup. A look that needs its own element brings a helper: charcoal's ground band is `ground()` in `scenes.py`, described in `looks/charcoal/LOOK.md`.
+New V3 plans copy `look`, `bottom` and `allow_full_face` with their sources from `run.json` at intake. Charcoal is the default look. An explicit revision may override the intake as described in [short build](../../../.claude/skills/claude-edit/short-build.md). Historical plans without a look keep their original Ivory fallback. With it, `build.py` reads `looks/<name>/`: it appends `look.css` after `style.css`, and swaps each literal in `look.json`'s `remap` wherever a scene or the timeline wrote it (the kit's own helpers carry ivory's clay as a literal). `new_project.py` copies every look's fonts into the project, so the look can change later with no second setup. A look that needs its own element brings a helper: charcoal's ground band is `ground()` in `scenes.py`, described in `looks/charcoal/LOOK.md`.
 
 A new look is a new folder with `look.css`, `look.json`, `fonts/` and a one-page `LOOK.md`. It must not change a layout, a time or a helper's behaviour: those belong to the kit.
 
@@ -54,7 +58,7 @@ A look may also bring two optional things (the collage look does, `looks/collage
 - `assets/`: its own images. `new_project.py` copies every look's `assets/` tree into the project's `assets/` (so `looks/collage/assets/vox/x.png` is `assets/vox/x.png` in the page), never over a file the project already has. If the chosen look has a file the project lacks, the build stops and says to rerun `new_project.py`.
 - `motion.js`: a script `build.py` appends at the end of the timeline's function, after every scene block and the shell, just before the two `window.__timelines` lines. It can read `END`, `RUNS`, `WINDOWS`, `tl` and the shell's helpers. It is shell code: it must not name a scene's element id, every position it passes is a number, and a change to it re-renders every beat.
 
-A look with neither builds exactly as before. A project made before 2026-11-16 has its own older `tools_local/build.py`; to use a look with images or a script, copy the kit's over it (`cp templates/ivory/build_kit/tools_local/build.py work/<id>/v2/editorial/tools_local/build.py`) and rerun `new_project.py <id>`.
+A look with neither builds exactly as before. On an older project, preserve its `tools_local/build.py`. If a requested look needs newer asset or script support, compare the local builder with the kit, merge only the required changes and rerun `new_project.py <id>`. Recheck the full composition.
 
 ## A scene, end to end
 
@@ -192,12 +196,9 @@ Fix each line unless the plan truly needs it, and list what is left in the build
 
 ## QA, in this order
 
-```
-python tools_local/build.py
-python tools/beat_check/conform.py work/<id>/v2/editorial --audit
-python tools/beat_check/conform.py work/<id>/v2/editorial --all
-npx hyperframes lint
-python tools/motionlint.py index.html --pack editorial
-```
+Use the current style directory `$P` from [project status](../../../.claude/skills/claude-edit/application.md). Run the commands individually and check each result.
 
-Before a render, `--all` normally exits 3 for missing rendered references: read its report and require no FAIL lines. Exit 0 is valid too. Fix every FAIL; exit 4 means it never measured the page and stops QA. Then `npx hyperframes snapshot` for a look. Rendering is `run.py`'s job, after the build.
+1. From `$P` run `python tools_local/build.py`.
+2. From the checkout root run `python -B tools/beat_check/conform.py "$P" --all`. Require PASS on its `owner_audit` finding. Inspect `motionlint` in the same report. The renderer also checks ownership automatically before rendering. Exit 0 is valid. Before rendering, exit 3 is expected for missing render references. Resolve every FAIL. Exit 4 means the page was never measured and stops QA.
+3. From `$P` run `npx hyperframes lint`. Only if you need a separate motion report, run `python -B tools/motionlint.py "$P/index.html" --pack editorial` from the checkout root.
+4. From the checkout root run `python -B tools/beat_check/geometry.py "$P"`. Inspect warnings. From `$P` run `npx hyperframes snapshot --at <times>` and inspect one frame per scene. Continue with [short review](../../../.claude/skills/claude-edit/short-review.md).

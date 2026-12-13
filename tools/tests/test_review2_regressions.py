@@ -2,6 +2,7 @@
 import copy
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -93,8 +94,20 @@ class SoundFiles(f.Base):
         self.assertEqual(f.store.read_json(new / f.final.DERIVATIVE)['frame_gaps'], [{'selector': '"#a"', 'show_time': '57.567', 'fps': 60}])
 
 
-@unittest.skipUnless((f.TOOLS.parent / 'work/beat-fixture/v2/editorial/beats.lock.json').is_file(), "needs work/beat-fixture, the author's 107 s test edit, which does not ship")
 class SourceGrid(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(f.TOOLS.parent))
+        from tools.tests.ivory_fixture import source_project
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.fixture = source_project(Path(temp.name), legacy=True)
+        # Frozen input keys, independent of this run's locking and invalidation code.
+        baseline = f.store.read_json(Path(__file__).with_name("fixtures") / "ivory-review-keys.json")
+        root = f.store.open_store(f.store.root_of(cls.fixture))
+        f.store.write_json(root / "stitched/grid/stitch.json", baseline)
+        f.store.write_json(root / "current.json", {"review": {"stitched": "grid"}})
+
     def test_page_grid_is_checked_as_well_as_the_lock(self):
         base = {'duration': 46, 'runs': [[0, 45.417, 'split'], [45.417, 46, 'full-face']], 'windows': [['a', 0, 45.417]]}
         with self.assertRaisesRegex(f.final.Refused, 'source grid'):
@@ -110,7 +123,7 @@ class SourceGrid(unittest.TestCase):
         import tempfile
         from types import SimpleNamespace
         from common import source_frame_time
-        fixture = f.TOOLS.parent / "work/beat-fixture/v2/editorial"
+        fixture = self.fixture
         plan = json.loads((fixture / "plan.json").read_text(encoding="utf8"))
         duration = f.beat_lock.load(fixture)["duration"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -138,7 +151,7 @@ class SourceGrid(unittest.TestCase):
             self.assertAlmostEqual(float(tags['ff-' + beat]['data-media-start']), math.ceil(frame / 60 * 1e4) / 1e4)
 
     def test_final_beat_starts_are_review_frames_times_two(self):
-        fixture = f.TOOLS.parent / "work/beat-fixture/v2/editorial"
+        fixture = self.fixture
         plan = json.loads((fixture / "plan.json").read_text(encoding="utf8"))
         old = f.beat_lock.load(fixture)
         new = f.beat_lock.derive(plan, old["duration"], 60)
@@ -147,7 +160,7 @@ class SourceGrid(unittest.TestCase):
         self.assertEqual(new["beats"][31]["start_frame"], 3680)
 
     def test_review_lock_and_all_segment_keys_stay_identical(self):
-        fixture = f.TOOLS.parent / "work/beat-fixture/v2/editorial"
+        fixture = self.fixture
         old = f.beat_lock.load(fixture)
         plan = json.loads((fixture / "plan.json").read_text(encoding="utf8"))
         new = f.beat_lock.derive(plan, old["duration"], 30)
@@ -157,6 +170,8 @@ class SourceGrid(unittest.TestCase):
         entry = f.store.latest(root, 'review')
         stitched = f.store.read_json(root / 'stitched' / entry['stitched'] / 'stitch.json')
         self.assertEqual(m['composition_rev'], stitched['composition_rev'])
+        self.assertEqual(old['revision'], stitched['lock_revision'])
+        self.assertEqual(len(stitched['beats']), 56)
         ph, engine = stitched['profile_hash'], stitched['engine_hash']
         self.assertEqual(ph, f.sha(f.final.complete_profile('review')))
         published = {b['beat_id']: b['key'] for b in stitched['beats']}

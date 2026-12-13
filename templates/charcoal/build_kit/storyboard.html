@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title</title>
+<style>
+:root{color-scheme:light;--paper:#f6f5f1;--ink:#201f1d;--muted:#625f59;--line:#d4d1c9;--accent:#ac3611;--hot:#fc7047;--face:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#181816;--ink:#f1efe8;--muted:#bbb8af;--line:#44443f;--accent:#ff8056;--face:#282824}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.48 system-ui,sans-serif}
+main{margin:auto;max-width:1200px;padding:32px clamp(16px,4vw,56px) 64px}
+.mast,section header,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.mast,.t,.n,.count,dt{font:500 13px/1.4 ui-monospace,"Cascadia Mono",monospace;color:var(--muted)}
+.mast{margin-bottom:26px;justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:15px}
+.mast b{color:var(--ink);letter-spacing:.05em;text-transform:uppercase}
+.mast b:before{content:"";display:inline-block;width:10px;height:10px;background:var(--hot);vertical-align:baseline;margin-right:9px}
+h1,h2,p{margin:0;text-wrap:pretty;overflow-wrap:anywhere}
+h1{font-size:clamp(29px,4vw,47px);letter-spacing:-.045em;line-height:1.1;max-width:29ch;text-wrap:balance}
+.lead{color:var(--muted);max-width:70ch;margin:.75em 0 0}
+.context:not(:empty){border-left:3px solid var(--hot);padding-left:18px;display:grid;gap:5px;max-width:80ch;margin-top:22px}
+strong{margin-right:8px}
+nav{gap:7px;padding:16px 0;margin-top:10px}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+nav button{font-size:14px;font-weight:600;line-height:1.25;padding:11px 14px;border:1px solid var(--line);border-radius:4px;background:var(--face);overflow-wrap:anywhere;text-align:left}
+nav button:hover{border-color:var(--accent)}
+nav button[aria-pressed=true]{color:var(--paper);background:var(--ink);border-color:var(--ink)}
+.count{margin-left:auto}
+#board{display:grid;grid-template-columns:minmax(0,1fr);margin-top:20px}
+nav:not([hidden])+#board{margin-top:0}
+section{padding:20px 0 28px;border-top:1px solid var(--line);scroll-margin-top:1rem;min-width:0}
+section header{align-items:baseline;gap:10px;margin:0 0 15px}
+.n{font-weight:700;border-bottom:2px solid var(--hot);padding:1px 2px;color:var(--ink)}
+h2{font-size:21px;line-height:1.2;letter-spacing:-.025em}
+.t{margin-left:auto}
+.imgs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:10px}
+.shot{display:block;width:100%;cursor:zoom-in;align-self:start}
+.shot img{display:block;width:100%;height:auto;box-shadow:0 0 0 1px var(--line)}
+.shot:hover{outline:2px solid var(--hot);outline-offset:2px}
+dl{display:grid;grid-template-columns:85px minmax(0,1fr);gap:6px 15px;margin:16px 0 0;max-width:90ch}
+dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}
+dt{font-size:13px;margin-top:3px}
+dialog{position:fixed;color:#fff;background:#121211;padding:0;border:none;max-width:96vw;max-height:96vh}
+dialog::backdrop{background:#090909dc}
+dialog button{display:block;width:100%;padding:10px 15px;text-align:right;font-size:14px;min-height:44px}
+dialog img{display:block;width:min(94vw,1220px);max-height:82vh;object-fit:contain;cursor:zoom-out}
+@media(min-width:800px){
+ #board.linked{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
+ .linked section{display:grid;grid-template-rows:subgrid;grid-row:span 3}
+ .linked header{align-self:start}
+ .linked .imgs{grid-template-columns:minmax(0,1fr);align-content:start}
+ .linked dl{align-content:start;font-size:15px;grid-template-columns:76px minmax(0,1fr)}
+}
+@media(max-width:600px){
+ main{padding-top:20px}
+ .mast{margin-bottom:19px}
+ .t{margin-left:0}
+ h2{font-size:19px}
+ dl{grid-template-columns:minmax(0,1fr);gap:3px}
+ dd+dt{margin-top:6px}
+ .count{width:100%;margin:5px 0 0}
+}
+@media print{
+ :root{color-scheme:light;--paper:white;--ink:black;--muted:#333;--line:#ccc}
+ nav,dialog{display:none!important}
+ #board.linked{display:block}
+ section,section[hidden]{display:block!important;break-inside:avoid}
+ img{max-width:100%}
+}
+</style>
+</head>
+<body>
+<main>
+<div class="mast"><b>Storyboard</b><span>$count</span></div>
+<h1>$title</h1>
+<p class="lead">$lead</p>
+<div class="context">$context</div>
+<nav aria-label="Compare related moments" hidden><button type="button" data-rows="" aria-pressed="true">All rows</button>$buttons<span class="count" role="status"></span></nav>
+<div id="board">
+$cards
+</div>
+</main>
+<dialog aria-label="Enlarged still"><button type="button" autofocus>Close &nbsp; ×</button><img alt=""></dialog>
+<script>
+const board = document.querySelector('#board'), nav = document.querySelector('nav');
+const filters = Array.from(nav.querySelectorAll('button'));
+if (filters.length > 1) nav.hidden = false;
+for (const button of filters) button.addEventListener('click', () => {
+  const ids = button.dataset.rows ? button.dataset.rows.split(',') : [];
+  board.classList.toggle('linked', ids.length > 0);
+  for (const row of board.children) row.hidden = ids.length > 0 && !ids.includes(row.dataset.number);
+  for (const item of filters) item.setAttribute('aria-pressed', String(item === button));
+  nav.querySelector('.count').textContent = ids.length ? 'Rows ' + ids.join(', ') : '';
+});
+const dialog = document.querySelector('dialog'), enlarged = dialog.querySelector('img');
+board.addEventListener('click', event => {
+  const shot = event.target.closest('.shot');
+  if (!shot) return;
+  const img = shot.querySelector('img');
+  enlarged.src = img.src;
+  enlarged.alt = img.alt;
+  dialog.setAttribute('aria-label', img.alt);
+  dialog.showModal();
+});
+dialog.addEventListener('click', () => dialog.close());
+dialog.addEventListener('close', () => enlarged.removeAttribute('src'));
+</script>
+</body></html>

@@ -263,8 +263,10 @@ export const count = (sel, at, to, d = 0.9) => `    { const o = { v: 0 }, el = d
 // slice is built by ffmpeg straight from the cut, so the clip file is only made when asked for (make_clips.py --all).
 // Animate a wrapper around it, never the video itself.
 export const clips = [];
+// Prepared writer copies share the project's assets. Keep generated previews local to each writer.
+const clipDir = fs.existsSync(".writer.json") ? "writer-clips" : "assets/clips";
 export function clipTag(id, { src = "screen", crop = [0, 0, 3840, 2160], w, h, start, end, style = "", footage: whole }) {
-  const file = `assets/clips/${id}.mp4`;
+  const file = `${clipDir}/${id}.mp4`;
   clips.push({ id, src, crop, w, h, start: r3(mapT(start)), end: r3(mapT(end)), file, ...(whole ? { footage: whole } : {}) });
   return `<video id="${id}" class="clip" src="${file}" data-start="0" data-duration="${r3(mapT(end) - mapT(start))}" data-media-start="0" data-track-index="0" muted playsinline style="position:absolute;left:0;top:0;width:${w}px;height:${h}px;${style}"></video>`;
 }

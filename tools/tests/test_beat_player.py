@@ -1,12 +1,11 @@
 """Beat review player. Run: python tools/tests/test_beat_player.py, or --quick for the server only.
 
 The server tests use a fake review module, because they test this page's routes and not Track 1's logic.
-The browser tests drive real Chrome on the fixture's real picture, in a temp copy of the picture and nothing else.
-RealReviewTests run Track 1's review.py on a temp copy of what it reads, so the fixture's own notes stay empty.
+The browser tests drive Chrome on two temporary moving pictures with the historical cut boundaries.
+RealReviewTests run review.py and a real store in a disposable project. No installed work project is involved.
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,12 +16,14 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.beat_review.server import make_handler, picture_folder
+from tools.tests import beat_fixture
 
-FIXTURE = ROOT / 'work/beat-fixture'
 NEW = 'review-2e1e9635fb59ee27-7f7de72113916c27'
 OLD = 'review-e568318adb1fc604'
 QUICK = '--quick' in sys.argv
@@ -31,8 +32,8 @@ QUICK = '--quick' in sys.argv
 class FakeReview:
     """The agreement in tools/beat_review/, in memory. Beats and findings copy the fixture's shape."""
     def __init__(self, project, sha_new='2e1e9635fb59ee27' + '0' * 48, sha_old=None):
-        lock = json.loads((FIXTURE / 'v2/editorial/beats.lock.json').read_text(encoding='utf8'))
-        say = {b['id']: b['say'] for b in json.loads((FIXTURE / 'beats.json').read_text(encoding='utf8'))['beats']}
+        plan, lock = beat_fixture.editorial()
+        say = {b['id']: b['say'] for b in plan['beats']}
         self.project, self.lock = project, lock
         self.notes, self.waived, self.calls, self.native_delay = [], {}, [], 0.2
         self.sha_new, self.sha_old = sha_new, sha_old or 'e568318adb1fc604' + '0' * 48
@@ -69,7 +70,7 @@ class FakeReview:
         self.calls.append(('waive', finding_id, why))
         return {'ok': True}
 
-    def approve(self, project, picture_sha):
+    def approve(self, project, picture_sha, *, expected_sound=None):
         self.calls.append(('approve', picture_sha))
         self.approval = {'state': 'running', 'stage': 'rendering', 'started': '2026-11-01T09:00:00', 'record': None}
         return {'ok': True}
@@ -100,7 +101,7 @@ def request(base, path, body=None, headers=None, method=None):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(base + path, data=data, method=method, headers={'Content-Type': 'application/json', **(headers or {})})
     try:
-        with urllib.request.urlopen(req) as r:
+        with urllib.request.urlopen(req, timeout=10) as r:
             return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers), e.read()
@@ -110,14 +111,13 @@ class Served:
     def __init__(self, project, api):
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(project, api))
         self.base = f'http://127.0.0.1:{self.server.server_address[1]}'
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True).start()
 
     def close(self):
         self.server.shutdown()
         self.server.server_close()
 
 
-@unittest.skipUnless((FIXTURE / 'v2/editorial/beats.lock.json').is_file(), "needs work/beat-fixture, the author's 107 s test edit, which does not ship")
 class ServerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -200,6 +200,23 @@ class ServerTests(unittest.TestCase):
         status, _, body = request(self.base, '/api/go_back', {'n': 0}, self.origin)
         self.assertEqual((status, json.loads(body)['error']), (409, 'another run holds run.lock'))
 
+    def test_rejected_origin_returns_an_explanation_without_parsing_the_note(self):
+        import http.client
+        connection = http.client.HTTPConnection(urlsplit(self.base).netloc, timeout=3)
+        self.addCleanup(connection.close)
+        body = b"invalid json" * 6000
+        connection.putrequest("POST", "/api/notes")
+        connection.putheader("Origin", "http://wrong.test")
+        connection.putheader("Content-Length", str(len(body)))
+        connection.endheaders()
+        time.sleep(.04)  # Windows must receive the response even when POST data follows headers.
+        connection.send(body)
+        response = connection.getresponse()
+        self.assertEqual(response.status, 400)
+        self.assertIn(b"cross-origin save refused", response.read())
+        self.assertEqual(self.api.notes, [])
+        self.assertEqual(self.api.calls, [])
+
     def test_clicks_need_the_page(self):
         for path, body in (('/api/waive', {'finding_id': 'O4:1611', 'why': 'x'}), ('/api/approve', {'picture_sha': 'a'}), ('/api/reconcile', {'picture_sha': 'a', 'why': 'x'}), ('/api/go_back', {'n': 1}), ('/api/drop_note', {'id': 'n1'})):
             self.assertEqual(request(self.base, path, body)[0], 403, path)
@@ -247,8 +264,19 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((job['state'], job['error']), ('failed', 'store is busy'))
 
 
-def fixture_picture():
-    return FIXTURE / 'beat/stitched' / NEW / 'review.mp4'
+def local_context(browser, **options):
+    def local(route):
+        host = urlsplit(route.request.url).hostname
+        if host in ('localhost', '127.0.0.1'):
+            route.continue_()
+        elif host == 'fonts.googleapis.com':
+            route.fulfill(status=200, content_type='text/css', body='')
+        else:
+            route.abort()
+
+    context = browser.new_context(**options)
+    context.route('**/*', local)
+    return context
 
 
 def chrome_path():
@@ -256,46 +284,42 @@ def chrome_path():
     return next((Path(p) for p in browser_candidates() if Path(p).is_file()), None)
 
 
-@unittest.skipIf(QUICK or not fixture_picture().is_file() or not chrome_path(), 'needs the fixture picture and Chrome')
+@unittest.skipIf(QUICK or not chrome_path(), 'needs Chrome, omitted by --quick')
 class BrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from playwright.sync_api import sync_playwright
         cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
         root = Path(cls.tmp.name)
         cls.project = root / 'v2/editorial'
         cls.project.mkdir(parents=True)
         for name in (NEW, OLD):
             folder = root / 'beat/stitched' / name
             folder.mkdir(parents=True)
-            shutil.copy(FIXTURE / 'beat/stitched' / name / 'review.mp4', folder)
-            if (FIXTURE / 'beat/stitched' / name / 'beats.lock.json').is_file():
-                shutil.copy(FIXTURE / 'beat/stitched' / name / 'beats.lock.json', folder)
+            beat_fixture.picture(folder / 'review.mp4', old=name == OLD)
+            (folder / 'beats.lock.json').write_text(json.dumps(beat_fixture.editorial()[1]), encoding='utf8')
         cls.api = FakeReview(cls.project)
         cls.api.native_path = root / 'beat/stitched' / NEW / 'review.mp4'
         cls.served = Served(cls.project, cls.api)
+        cls.addClassCleanup(cls.served.close)
         cls.pw = sync_playwright().start()
-        cls.browser = cls.pw.chromium.launch(channel='chrome', headless=True, args=['--autoplay-policy=no-user-gesture-required'])
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.browser.close()
-        cls.pw.stop()
-        cls.served.close()
-        cls.tmp.cleanup()
+        cls.addClassCleanup(cls.pw.stop)
+        cls.browser = cls.pw.chromium.launch(executable_path=str(chrome_path()), headless=True, args=['--autoplay-policy=no-user-gesture-required'])
+        cls.addClassCleanup(cls.browser.close)
 
     def setUp(self):
         self.api.notes.clear(); self.api.waived.clear(); self.api.calls.clear()
         self.api.picture_sha = self.api.sha_new
         self.api.approval = {'state': 'none', 'record': None}
-        self.context = self.browser.new_context(viewport={'width': 1280, 'height': 800})
+        self.context = local_context(self.browser, viewport={'width': 1280, 'height': 800})
+        self.addCleanup(self.context.close)
         self.page = self.context.new_page()
         self.errors = []
         self.page.on('pageerror', lambda e: self.errors.append(str(e)))
         self.page.on('console', lambda m: self.errors.append(m.text) if m.type == 'error' else None)
         self.page.goto(self.served.base)
         self.page.wait_for_function("document.querySelector('#v').readyState >= 2")
-        self.addCleanup(self.context.close)
 
     def tearDown(self):
         self.assertEqual([e for e in self.errors if 'favicon' not in e and '404' not in e], [])
@@ -367,12 +391,18 @@ class BrowserTests(unittest.TestCase):
         import numpy as np
         from PIL import Image
         page = self.page
-        picture = fixture_picture()
+        picture = self.api.native_path
 
-        def decoded(n):
-            out = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(picture), '-vf', f'select=eq(n\\,{n})', '-vsync', '0', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-'],
-                                 capture_output=True, check=True).stdout
-            return np.asarray(Image.open(io.BytesIO(out)).convert('RGB'), dtype=float)
+        def distances(here, frame):
+            # Decode all five candidates by index in one pass. Seeking by timestamp would risk
+            # making the "correct frame" reference depend on the very bug this test catches.
+            start, end = frame - 2, frame + 2
+            out = subprocess.run(['ffmpeg', '-v', 'error', '-threads', '2', '-i', str(picture),
+                                  '-vf', f'select=between(n\\,{start}\\,{end})', '-fps_mode', 'passthrough',
+                                  '-frames:v', '5', '-threads', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                                 capture_output=True, check=True, timeout=30).stdout
+            neighbors = np.frombuffer(out, dtype=np.uint8).reshape((5, *here.shape))
+            return {n: float(np.mean(np.abs(here - row))) for n, row in enumerate(neighbors, start)}
 
         def shown():
             data = page.evaluate("""() => { const v = document.querySelector('#v'), c = document.createElement('canvas');
@@ -385,7 +415,7 @@ class BrowserTests(unittest.TestCase):
             self.seek_to(frame)
             page.wait_for_timeout(120)
             here = shown()
-            near = {n: float(np.mean(np.abs(here - decoded(n)))) for n in range(frame - 2, frame + 3)}
+            near = distances(here, frame)
             self.assertEqual(min(near, key=near.get), frame, near)
             self.assertLess(near[frame], 3.0, near)
             checked += 1
@@ -399,7 +429,7 @@ class BrowserTests(unittest.TestCase):
             page.wait_for_timeout(300)
             frame = self.frame()
             here = shown()
-            near = {n: float(np.mean(np.abs(here - decoded(n)))) for n in range(frame - 2, frame + 3)}
+            near = distances(here, frame)
             self.assertEqual(min(near, key=near.get), frame, near)
             checked += 1
         self.assertEqual(checked, 12)
@@ -410,7 +440,10 @@ class BrowserTests(unittest.TestCase):
         steps = page.evaluate("""async () => { const out = [];
             for (let i = 0; i < 20; i++) { const want = beatReview.frame() + 1, t = performance.now();
                 document.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}));
-                while (beatReview.frame() !== want) await new Promise(requestAnimationFrame);
+                while (beatReview.frame() !== want) {
+                    if (performance.now() - t > 5000) throw Error("Frame step stalled at " + want);
+                    await new Promise(requestAnimationFrame);
+                }
                 out.push(performance.now() - t); }
             return out.sort((a, b) => a - b); }""")
         print(f'\nframe step: median {steps[10]:.0f} ms, worst {steps[-1]:.0f} ms')
@@ -674,50 +707,26 @@ class BrowserTests(unittest.TestCase):
             self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'), width)
 
 
-def copy_review_project(root):
-    """What review.py reads, from the fixture, into a temp folder: the picture, its checks, the map of beats. Nothing here can write to the fixture."""
-    entries = {}
-    for name in ('current.json', 'last_attempt.json'):
-        path = FIXTURE / 'beat' / name
-        entries.update(json.loads(path.read_text(encoding='utf8')) if path.is_file() else {})
-    entry = entries['review']
-    (root / 'beat/stitched').mkdir(parents=True)
-    (root / 'beat/checks').mkdir()
-    (root / 'v2/editorial').mkdir(parents=True)
-    for name in ('current.json', 'last_attempt.json', 'store.json'):
-        if (FIXTURE / 'beat' / name).is_file():
-            shutil.copy(FIXTURE / 'beat' / name, root / 'beat')
-    shutil.copytree(FIXTURE / 'beat/stitched' / entry['stitched'], root / 'beat/stitched' / entry['stitched'])
-    shutil.copytree(FIXTURE / 'beat/checks' / entry['composition_rev'][:16], root / 'beat/checks' / entry['composition_rev'][:16])
-    shutil.copytree(FIXTURE / 'raw', root / 'raw')
-    for name in ('fixture.json', 'waivers.json'):
-        if (FIXTURE / name).is_file():
-            shutil.copy(FIXTURE / name, root)
-    for name in ('plan.json', 'beats.lock.json'):
-        shutil.copy(FIXTURE / 'v2/editorial' / name, root / 'v2/editorial')
-    (root / 'notes.jsonl').write_text('', encoding='utf8')
-    return root / 'v2/editorial', entry
-
-
-@unittest.skipIf(QUICK or not fixture_picture().parent.parent.is_dir() or not chrome_path(), 'needs the fixture and Chrome')
+@unittest.skipIf(QUICK or not chrome_path(), 'needs Chrome, omitted by --quick')
 class RealReviewTests(unittest.TestCase):
     """Track 1's real review.py behind the real server and a real page."""
     @classmethod
     def setUpClass(cls):
         from playwright.sync_api import sync_playwright
         cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
         cls.root = Path(cls.tmp.name)
-        cls.project, cls.entry = copy_review_project(cls.root)
+        cls.project, cls.entry = beat_fixture.review_project(cls.root)
+        # This suite tests review and stills. Never start a background final for a synthetic movie.
+        prefinal = patch.dict(os.environ, {'CLAUDE_EDIT_PREFINAL': '0'})
+        prefinal.start()
+        cls.addClassCleanup(prefinal.stop)
         cls.served = Served(cls.project, None)
+        cls.addClassCleanup(cls.served.close)
         cls.pw = sync_playwright().start()
-        cls.browser = cls.pw.chromium.launch(channel='chrome', headless=True)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.browser.close()
-        cls.pw.stop()
-        cls.served.close()
-        cls.tmp.cleanup()
+        cls.addClassCleanup(cls.pw.stop)
+        cls.browser = cls.pw.chromium.launch(executable_path=str(chrome_path()), headless=True)
+        cls.addClassCleanup(cls.browser.close)
 
     def test_state_is_the_real_fixture_picture(self):
         state = json.loads(request(self.served.base, '/api/state')[2])
@@ -727,7 +736,7 @@ class RealReviewTests(unittest.TestCase):
         self.assertEqual(request(self.served.base, state['video'], headers={'Range': 'bytes=0-99'})[0], 206)
 
     def test_note_through_the_page_lands_on_the_frame(self):
-        context = self.browser.new_context(viewport={'width': 1280, 'height': 800})
+        context = local_context(self.browser, viewport={'width': 1280, 'height': 800})
         self.addCleanup(context.close)
         page = context.new_page()
         page.goto(self.served.base)
@@ -764,7 +773,7 @@ class RealReviewTests(unittest.TestCase):
         self.assertLess(times[6], 500)
 
     def test_a_refused_click_comes_back_with_its_reason(self):
-        context = self.browser.new_context()
+        context = local_context(self.browser)
         self.addCleanup(context.close)
         page = context.new_page()
         page.goto(self.served.base)
@@ -793,7 +802,7 @@ class RealReviewTests(unittest.TestCase):
             if kept_waivers is not None:
                 waivers.write_bytes(kept_waivers)
         self.addCleanup(restore)
-        context = self.browser.new_context(viewport={'width': 1280, 'height': 800})
+        context = local_context(self.browser, viewport={'width': 1280, 'height': 800})
         self.addCleanup(context.close)
         page = context.new_page()
         page.goto(self.served.base)

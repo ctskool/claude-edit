@@ -1,7 +1,7 @@
 """Record the beats player's opening show (spectacle-player.js) to an mp4, frame exact.
 
-  python tools/cut_review/capture_spectacle.py "http://localhost:4750/?capture" out.mp4 [--size 1920x1080] [--fps 30]
-  python tools/cut_review/capture_spectacle.py "http://localhost:4750/?capture" stills/ --stills 1.0,2.5,4.4
+  python tools/cut_review/capture_spectacle.py "<full review URL>" out.mp4 [--size 1920x1080] [--fps 30]
+  python tools/cut_review/capture_spectacle.py "<full review URL>" stills/ --stills 1.0,2.5,4.4
 
 Start the player first (`python -B tools/beat_review_v2/server.py work/<id>/v2/<look>`); `?capture` makes the page
 prepare the show without playing it. For long-form add `&skin=wide` and `--size 1920x1080`. It opens the page in

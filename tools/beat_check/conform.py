@@ -8,7 +8,7 @@ Writes beat/checks/<rev16>/source.json, or source-<scope8>.json for --beats, wit
 --audit is the owner audit alone, which run.py needs before it renders. It writes audit.json. Exit 0 PASS, 1 FAIL, 3 UNVERIFIED, 4 it could not measure the page.
 A pass here says the page holds what the plan says. It says nothing about pixels: the broken whole render was good source producing bad frames, and only output.py sees that.
 """
-import argparse, json, subprocess, sys, tempfile
+import argparse, json, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -26,7 +26,6 @@ import store
 from common import frame_of, sha
 
 MEASURE = HERE / "conform.mjs"
-MOTIONLINT = ROOT / "tools" / "motionlint.py"
 READ_FRAMES = 15  # 0.5 s, measure.mjs's "readable just after"
 WORD_FRAMES = 2  # how far an anchor may sit from its word
 CHIP_LEAD_FRAMES = 5  # a caption chip may open this far ahead. The measured worst is 0.14 s
@@ -288,16 +287,19 @@ def close(a, b):
     return str(a) == str(b)
 
 
-def motionlint(project):
-    """Every error counts, except exactly what fixture.json waives. The waiver is reported every time."""
-    r = subprocess.run([sys.executable, str(MOTIONLINT), str(project / "index.html"), "--pack", "editorial"], capture_output=True, text=True, encoding="utf8", errors="replace")
-    errors = [line[6:] for line in r.stdout.splitlines() if line.startswith("ERROR ")]
+def motionlint(project, *, warnings=None):
+    """Use the CLI's own scan. A crash can share an exit code with a warning."""
+    try:
+        from motionlint import inspect_page
+        errors, advice, _, _ = inspect_page(project / "index.html", "editorial")
+    except (ImportError, OSError, ValueError) as exc:
+        return UNVERIFIED, f"motionlint could not inspect the page: {exc}", []
+    if warnings is not None:
+        warnings.extend(advice)
     fixture = store.read_json(project.parents[1] / "fixture.json", {})
     rules = [w for w in fixture.get("waivers", []) if w.get("check") == "motionlint"]
     waived = [{"message": e[:120], "why": w["why"]} for e in errors for w in rules if e.startswith(w["starts_with"])]
     left = [e for e in errors if not any(e.startswith(w["starts_with"]) for w in rules)]
-    if r.returncode not in (0, 1, 2):
-        return UNVERIFIED, f"motionlint exited {r.returncode}", waived
     return (FAIL, "; ".join(left[:5]), waived) if left else (PASS, f"{len(errors)} error(s), {len(waived)} waived", waived)
 
 
@@ -367,23 +369,41 @@ def judge_page(measured, finding):
 
 
 def run_measure(project, m, selected, chains, finding):
-    """Measures in a real page. None, with a finding, if it could not."""
-    with tempfile.TemporaryDirectory() as tmp:
-        job = Path(tmp) / "job.json"
-        out = Path(tmp) / "measured.json"
-        job.write_text(json.dumps(job_of(project, m, selected, out, chains, m["shared"]["timing"]["windows"])), encoding="utf8")
-        try:
-            subprocess.run(["node", str(MEASURE), str(job)], cwd=ROOT, check=True, timeout=MEASURE_SECONDS, capture_output=True, text=True, encoding="utf8", errors="replace")
-            return json.loads(out.read_text(encoding="utf8"))
-        except subprocess.CalledProcessError as e:
-            finding(UNVERIFIED, "measurement", f"measurement failed: {(e.stderr or e.stdout or '')[-600:]}")
-        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
-            finding(UNVERIFIED, "measurement", str(e))
-    return None
+    """Only retry a lost browser, never a verdict. Audits already retry in the renderer."""
+    deadline = time.monotonic() + MEASURE_SECONDS
+    recovery = None
+    for attempt in range(2):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp) / "job.json"
+            out = Path(tmp) / "measured.json"
+            job.write_text(json.dumps(job_of(project, m, selected, out, chains, m["shared"]["timing"]["windows"])), encoding="utf8")
+            try:
+                subprocess.run(["node", str(MEASURE), str(job)], cwd=ROOT, check=True, timeout=max(0, deadline - time.monotonic()),
+                               capture_output=True, text=True, encoding="utf8", errors="replace")
+                measured = json.loads(out.read_bytes())
+                if recovery:
+                    measured["measurement_retry"] = recovery
+                return measured
+            except subprocess.CalledProcessError as exc:
+                detail = (exc.stderr or exc.stdout or "").strip()
+                cause = detail if len(detail) <= 980 else detail[:600] + " ... " + detail[-380:]
+                lost = ("TargetCloseError:", "ProtocolError:", "ECONNRESET", "browser has disconnected",
+                        "waiting for the WS endpoint", "Navigation timeout of", "Failed to launch the browser process")
+                if (selected and not attempt and any(reason in detail for reason in lost)
+                        and time.monotonic() < deadline and ownership.load(project) == m):
+                    recovery = cause
+                    continue
+                message = f"measurement failed (exit {exc.returncode}): {cause}"
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                message = str(exc)
+            if recovery:
+                message += f" (first browser: {recovery})"
+            finding(UNVERIFIED, "measurement", message)
+            return None
 
 
 def exit_code(report):
-    measured = not any(f["status"] == UNVERIFIED and f["check"] in ("measurement", "contract", "lock") for f in report["findings"])
+    measured = not any(f["status"] == UNVERIFIED and f["check"] in ("measurement", "contract", "lock", "motionlint") for f in report["findings"])
     return CODES[report["status"]] if measured or report["status"] == FAIL else NOT_MEASURED
 
 
@@ -438,9 +458,12 @@ def conform(project, beats=None, render=None, root=None):
     rows, binding = render_binding(project, root, m, render)
     report["renders"] = rows
     finding(binding[0], "render", binding[1])
-    status, message, waived = motionlint(project)
+    report["motion_warnings"] = []
+    status, message, waived = motionlint(project, warnings=report["motion_warnings"])
     finding(status, "motionlint", message)
     report["waivers"] = waived
+    if status == UNVERIFIED:
+        return finish(report, root, m, doc)
     report["floor"] = floor(doc["events"], lock)
     if not report["floor"]["met"]:
         finding(UNVERIFIED, "floor", f"bound {report['floor']['bound']}, this project has {report['floor']['want']}")
@@ -458,6 +481,8 @@ def conform(project, beats=None, render=None, root=None):
         return finish(report, root, m, doc)
 
     report["hyperframes"] = measured["hyperframes"]
+    if "measurement_retry" in measured:
+        report["measurement_retry"] = measured["measurement_retry"]
     report["seek_ms"] = measured["seek_ms"]
     report["frames_measured"] = len(measured["frames"])
     judge_page(measured, finding)
@@ -502,8 +527,15 @@ def report_name(report):
 
 
 def summary(report):
+    if report.get("measurement_retry"):
+        print("WARN source check used a fresh browser. See measurement_retry in the report.")
+    advice = report.get("motion_warnings", [])
+    for message in advice[:5]:
+        print(f"WARN motionlint: {message}")
+    if len(advice) > 5:
+        print(f"See motion_warnings in the report for {len(advice) - 5} more.")
     for f in report["findings"]:
-        if f["status"] != PASS:
+        if f["status"] != PASS or f["check"] in ("owner_audit", "motionlint"):
             print(f"{f['status']} {f['check']}: {f['message']}")
     for kind, row in report["counts"].items():
         print(f"{kind}: {row[PASS]} pass, {row[FAIL]} fail, {row[UNVERIFIED]} unverified")

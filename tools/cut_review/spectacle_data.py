@@ -26,7 +26,7 @@ def state(raw):
             "keeps": core.norm(E["keeps"], S), "words": [[w[0], w[1], w[2], 1] for w in words],
             "drops": core.rawcut.load(raw, "drops.json", {}),
             "video": [{"vid": v["vid"], "lag": v["lag"], "first": v["first"], "delay": v.get("delay", 0),
-                       "ready": os.path.exists(core.video_path(raw, v["vid"]))} for v in core.video_sources(S)]}
+                       "ready": core.video_current(raw, v)} for v in core.video_sources(S)]}
 
 
 def peaks(raw):

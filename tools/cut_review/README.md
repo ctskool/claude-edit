@@ -6,10 +6,10 @@ While the page is open the server renders the machine's cut in the background at
 
 ```
 python tools/cut_review/core.py work/<id>/raw --video   # right after `rawcut.py session`, in the background
-python tools/cut_review/server.py work/<id>/raw         # after `cut` and `verify`, in place of `render` (PORT, default 4765)
+python tools/cut_review/server.py work/<id>/raw         # after `cut` and `verify`, in place of `render` (use the full printed URL)
 ```
 
-The first line makes a small copy of each take's camera (540 px, about 10x real time on the GPU) so the picture is ready by the time the cut is. The server makes it itself if it is missing; sound and trimming work while it does. Add a `.claude/launch.json` entry per video so the page opens in the Browser pane.
+The first line makes a small copy of each take's camera (540 px, about 10x real time on the GPU) so the picture is ready by the time the cut is. The server makes it itself if it is missing; sound and trimming work while it does. Keep this terminal session running. Share the full verified project URL and preserve the trailing slash. To retrieve it later, run `python -B tools/review_server.py status cut work/<id>/raw`. See [review sessions](../../docs/v3/review-servers.md) for port selection and stale tabs.
 
 ## The page
 
@@ -21,6 +21,8 @@ The first line makes a small copy of each take's camera (540 px, about 10x real 
 - **Approve cut** writes his clips as the cut and starts `rawcut.py render`, which cuts the screen take and the camera file from them in one pass. The button shows when both files are done. `--no-render` only writes the cut.
 
 The sound is read from `a48.wav` through the current clips with the same 8 ms fades `render` writes, so what he hears is what the render will sound like. The picture is a preview: it lands a few frames late at a join.
+
+**The spectacle.** Since 2026-11-28 the show plays in the beats player when the beats are ready, not on Approve: `spectacle-player.js`, served by `tools/beat_review_v2/server.py` with this take's data from `spectacle_data.py` (see `.claude/skills/claude-edit/short-review.md` section 6). What is below is the first version, `spectacle.js`, kept here as a demo: an 11 s full-screen show of this take's real edit over the page: every transcript word read and struck, the drops.json ranges tagged with their reasons, the take's clips shattering and slamming together, the cut split into beat-sized pieces (its sentences grouped, a preview of what the beat planner starts from) wired to cards with frames of his camera, then "Building your beats". Approve no longer plays it. `?show` on the URL plays it, Shift+P plays it again, `--no-show` turns it off. `python tools/cut_review/capture_spectacle.py "<full review URL>" out.mp4` records it frame exact from a running page (headless Chrome, about 20 s).
 
 No side panels and no notes box: what he cannot fix on the page (a different take, a moved line) he says in chat.
 
@@ -38,7 +40,7 @@ Approve also rewrites `cut_words.json`, `cuts.json` and `edit.txt` to match. A j
 
 ## After a re-cut
 
-A new `rawcut.py cut` writes a fresh `edl.json` without his changes. Opening the page again, or `python tools/cut_review/core.py work/<id>/raw`, carries them over: what he added is added, what he removed is removed. `render` refuses to run until one of the two has happened. Where the new cut moved an edge he had also moved, the carried join can come out wrong, so the page tells him to listen to his amber edges once more.
+Before re-cutting, stop the original cut server after its render finishes. An old tab cannot save or approve after the inputs change. A new `rawcut.py cut` writes a fresh `edl.json` without his changes. Opening the page again, or `python tools/cut_review/core.py work/<id>/raw`, carries them over: what he added is added, what he removed is removed. `render` refuses to run until one of the two has happened. Where the new cut moved an edge he had also moved, the carried join can come out wrong, so the page tells him to listen to his amber edges once more.
 
 ## Not built
 

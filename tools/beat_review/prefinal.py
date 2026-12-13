@@ -27,7 +27,7 @@ let go; the step runs again later, reusing what it published. So a review render
 A new picture, a note, a round, or a new sound sheet makes the candidate stale: the next start (or the builder's own check every RECHECK s) stops it
 and removes it. A failed candidate is kept for its log, and his click falls back.
 """
-import argparse, json, os, re, shutil, subprocess, sys, time, uuid
+import argparse, json, os, re, shutil, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -41,6 +41,7 @@ import review
 import autofinal
 import look_player
 import sound_mix
+import listening
 import store
 from common import sha
 
@@ -82,7 +83,7 @@ def final_base(project):
 
 
 def key_of(ident):
-    return f"{ident['picture_sha256'][:16]}-{sha([ident['sound'], ident['home_files']])[:8]}"
+    return f"{ident['picture_sha256'][:16]}-{sha([ident['sound'], ident['home_files'], ident.get('mix')])[:8]}"
 
 
 def eligible(project):
@@ -117,42 +118,82 @@ def eligible(project):
         return None, f"the final itself is {final['stage']}"
     try:
         sound = sound_mix.sound_identity(project)
-    except (OSError, ValueError) as e:
+        mix = listening.mix_id(project, pic["file_sha256"], sound)
+    except (OSError, ValueError, TypeError, KeyError) as e:
         return None, str(e)
     return {"picture_sha256": pic["file_sha256"], "composition_rev": pic["composition_rev"], "lock_revision": pic["lock_revision"], "spec": SPEC,
-            "sound": sound, "home_files": home_rows(review.home_of(project))}, None
+            "sound": sound, "mix": mix, "home_files": home_rows(review.home_of(project))}, None
 
 
 # ---- candidates on disk
 
 
+def _local(path):
+    """No saved builder path may redirect a promotion or cleanup to another checkout."""
+    path = Path(path).absolute()
+    if path.resolve() != path or path.is_symlink():
+        raise ValueError(f"redirected candidate path: {path}")
+    return path
+
+
 def folder_of(project):
-    return review.home_of(project) / FOLDER
+    return _local(review.home_of(project) / FOLDER)
 
 
 def candidates(project):
     root = folder_of(project)
-    return sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
+    if not root.is_dir():
+        return []
+    return sorted(p for p in root.iterdir() if re.fullmatch("[0-9a-f]{16}-[0-9a-f]{8}", p.name)
+                  and p.is_dir() and p.resolve() == p and (p / STATE).resolve() == p / STATE)
+
+
+def candidate_paths(folder, state):
+    """Reconstruct the only project, base and bundle owned by this candidate."""
+    import final
+    folder = _local(folder)
+    home = folder.parents[1]
+    identity = state["identity"]
+    if (folder.parent.name != FOLDER or not re.fullmatch("[0-9a-f]{16}-[0-9a-f]{8}", folder.name)
+            or folder.name != key_of(identity)):
+        raise ValueError("unrecognized candidate folder")
+    if not state.get("bundle") and not state.get("stitched"):
+        return None
+    base = state["final_base"]
+    match = re.fullmatch(re.escape(home.name) + r"_([a-zA-Z0-9_-]+)_final", base)
+    if not match or state["candidate_base"] != f"{base}-candidate-{folder.name}":
+        raise ValueError("candidate filenames do not belong to this project")
+    project = _local(home / "v2" / match.group(1))
+    bundle = final.local_bundle(project, state["stitched"], candidate=True)
+    if (Path(state["bundle"]).absolute() != bundle
+            or not bundle.name.startswith(f"{home.name}-final-{identity['composition_rev'][:16]}")):
+        raise ValueError("candidate's frozen bundle is outside this project")
+    return bundle
 
 
 def state_of(folder):
-    return store.read_json(Path(folder) / STATE)
+    return store.read_json(_local(Path(folder) / STATE))
 
 
 def running(s):
     return bool(s and s.get("stage") not in DONE + ("stopped",) and s.get("pid") and store.alive(s["pid"]))
 
 
-def is_builder(pid):
-    """True only for this module's builder: a pid from a state file is never killed on its word alone, because pids are reused.
-    macOS and Linux ask `ps` for the command line (untested there)."""
-    if os.name != "nt":
-        r = subprocess.run(["ps", "-o", "command=", "-p", str(int(pid))], capture_output=True, text=True, timeout=30)
-    else:
-        r = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
-                           capture_output=True, text=True, timeout=30)
-    line = r.stdout or ""
-    return "prefinal.py" in line and " build " in f" {line} "
+def is_builder(pid, folder):
+    """A copied receipt or a reused PID must never stop a different project's process."""
+    if store.read_json(Path(folder) / "builder.lock", {}).get("pid") != pid:
+        return False
+    try:
+        if os.name == "nt":
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
+                               capture_output=True, text=True, timeout=30)
+            line = r.stdout or ""
+        else:
+            line = Path(f"/proc/{int(pid)}/cmdline").read_bytes().replace(b"\0", b" ").decode()
+        return (str(Path(__file__).resolve()) in line and " build " in f" {line} "
+                and str(Path(folder).parents[1] / "v2") + os.sep in line)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
 
 
 def kill_tree(pid):
@@ -162,39 +203,48 @@ def kill_tree(pid):
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
     else:
         try:
-            os.killpg(os.getpgid(pid), 9)
+            if os.getpgid(pid) == pid:
+                os.killpg(pid, 9)
         except OSError:
             pass
 
 
 # A child of its own process group on macOS and Linux, so kill_tree's killpg never reaches this process or the player. Windows: the flags below.
-SESSION = {"start_new_session": True} if os.name != "nt" else {}
 
 
 def stop(folder, why):
     """Stops the builder of a candidate, if it runs. Its files stay."""
     s = state_of(folder)
-    if running(s) and s["pid"] != os.getpid() and is_builder(s["pid"]):
+    if running(s) and s["pid"] != os.getpid() and is_builder(s["pid"], folder):
         kill_tree(s["pid"])
         release_if(s["pid"])
         store.write_json(Path(folder) / STATE, {**s, "stage": "stopped", "why": why, "stopped": now()})
 
 
 def discard(folder, why):
-    """Stops a candidate and removes it, with what its delivery left in the bundle. Only candidate files are named, so nothing of a real delivery goes."""
+    """Discard only this candidate. Keep shared check reports, including those cited by real deliveries."""
     folder = Path(folder)
+    try:
+        s = state_of(folder) or {}
+        bundle = candidate_paths(folder, s)
+        if bundle:
+            _local(bundle / "v2/editorial/renders")
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        print(now(), f"prefinal: preserving unverified candidate {folder.name}: {exc}", flush=True)
+        return
     stop(folder, why)
-    s = state_of(folder) or {}
-    bundle, cbase = s.get("bundle"), s.get("candidate_base")
-    if bundle and cbase:
-        renders = Path(bundle) / "v2" / "editorial" / "renders"
-        for path in renders.glob(f"{cbase}.*") if renders.is_dir() else []:
-            path.unlink(missing_ok=True)
-    report = s.get("output_report_folder")
-    if report and Path(report).is_dir() and Path(report).name.startswith("final-delivered-") and not s.get("promoted"):
-        shutil.rmtree(report, ignore_errors=True)
+    if running(state_of(folder)):
+        return
+    if bundle:
+        _remove_intermediates(bundle, s["candidate_base"])
     shutil.rmtree(folder, ignore_errors=True)
     print(now(), f"prefinal: removed {folder.name}: {why}", flush=True)
+
+
+def _remove_intermediates(bundle, cbase):
+    renders = _local(Path(bundle) / "v2/editorial/renders")
+    for ext in (".mix.wav", ".mux.mov", ".proxy-1080.mp4", ".render.json"):
+        _local(renders / (cbase + ext)).unlink(missing_ok=True)
 
 
 def kick(project):
@@ -216,7 +266,7 @@ def kick(project):
         discard(folder, "superseded: another picture, sound sheet or waiver list")
     if ident is None:
         return {"state": "none", "why": why}
-    folder = folder_of(project) / current
+    folder = _local(folder_of(project) / current)
     s = state_of(folder)
     if s and (s.get("stage") in DONE or running(s)):
         return s
@@ -224,7 +274,7 @@ def kick(project):
     log = open(folder / "candidate.log", "a", encoding="utf8")
     p = subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "build", str(project), "--picture", ident["picture_sha256"]], cwd=TOOLS.parent,
                          stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env={**os.environ, ENV: "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
-                         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0), **SESSION)
+                         start_new_session=os.name != "nt", creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0))
     log.close()
     s = {"stage": "waiting", "pid": p.pid, "identity": ident, "started": now()}
     store.write_json(folder / STATE, s)
@@ -308,7 +358,7 @@ def run_step(cmd, log, wanted):
     with open(out, "w", encoding="utf8") as f:
         p = subprocess.Popen([str(c) for c in cmd], cwd=TOOLS.parent, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                              env={**os.environ, gpu_lock.ENV: str(os.getpid()), "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
-                             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0), **SESSION)
+                             start_new_session=os.name != "nt", creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0))
         checked = time.monotonic()
         verdict, verdict_note = None, ""
         while p.poll() is None:
@@ -347,7 +397,7 @@ def build(project, picture_sha):
         print(now(), "prefinal: nothing to build:", why or "another picture is the newest", flush=True)
         return 2
     key = key_of(ident)
-    folder = folder_of(project) / key
+    folder = _local(folder_of(project) / key)
     folder.mkdir(parents=True, exist_ok=True)
     lock = folder / "builder.lock"  # one builder per candidate: a second start finds this one alive and leaves
     mine = folder / f"builder.lock.{uuid.uuid4().hex}"
@@ -428,8 +478,10 @@ def build_in(project, ident, key, folder):
             if not built:
                 stage("failed", why="the build printed no file", failed=now())
                 return 1
+            import final
             stitched = Path(built.group(1).strip())
-            held.update(stitched=str(stitched), stitched_sha256=sound_mix.file_hash(stitched), bundle=str(stitched.parents[3]))
+            bundle = final.local_bundle(project, stitched, candidate=True)
+            held.update(stitched=str(stitched), stitched_sha256=sound_mix.file_hash(stitched), bundle=str(bundle))
     try:
         files, report = seal(staged, cbase)
     except ValueError as e:
@@ -464,11 +516,9 @@ def published_names(base):
 def clean_delivery(staged, bundle, cbase):
     """Before a delivery runs again: deliver.py refuses to overwrite, so what a stopped one left goes. Candidate names only."""
     for rel in staged_names(cbase):
-        (Path(staged) / rel).unlink(missing_ok=True)
+        _local(Path(staged) / rel).unlink(missing_ok=True)
     if bundle:
-        renders = Path(bundle) / "v2" / "editorial" / "renders"
-        for path in renders.glob(f"{cbase}.*") if renders.is_dir() else []:
-            path.unlink(missing_ok=True)
+        _remove_intermediates(bundle, cbase)
 
 
 # ---- his click
@@ -497,7 +547,8 @@ def promote(project, picture_sha, spec, stage, out_dir=None):
         return no(f"no finished candidate for picture {picture_sha[:16]} ({', '.join((state_of(f) or {}).get('stage', '?') for f in rows) or 'none'})")
     try:  # with more than one sheet tried, the candidate of the sheet the project holds now
         now_sound = sound_mix.sound_identity(project)
-        ready.sort(key=lambda f: (state_of(f) or {}).get("identity", {}).get("sound") != now_sound)
+        current_mix = listening.mix_id(project, picture_sha, now_sound)
+        ready.sort(key=lambda f: (state_of(f) or {}).get("identity", {}).get("mix") != current_mix)
     except (OSError, ValueError):
         pass
     folder = ready[0]
@@ -511,16 +562,24 @@ def promote(project, picture_sha, spec, stage, out_dir=None):
         if (m["composition_rev"], lock["revision"]) != (ident["composition_rev"], ident["lock_revision"]):
             return no("the project is not the composition the candidate was built from")
         record = final.approval_of(project, m["composition_rev"], lock["revision"])  # the check the candidate could not run
+        proof = {"approval": record}
+        if final.cut_binding.v3(review.home_of(project) / "raw"):
+            proof["delivery_inputs"] = final.evidence.inputs(project, picture_sha, spec)
         active = store.read_json(review.root_of(project) / "approvals" / "active.json", {})
         if active.get("file_sha256") != picture_sha or record.get("approved_file_sha256") != picture_sha:
             return no("the approved picture is not the candidate's picture")
         sound, homes = final.sound_identity(project), final.home_rows(review.home_of(project))
         if sound != ident["sound"] or homes != ident["home_files"]:
             return no("the sound sheet, a cue or a waiver list changed after the candidate was built")
-        bundle = Path(s["bundle"])
+        if ident.get("mix") != listening.mix_id(project, picture_sha, sound):
+            return no("the candidate mix does not match the current narration or mastering recipe")
+        bundle = candidate_paths(folder, s)
+        if not bundle or s["final_base"] != final_base(project):
+            return no("the delivery name differs or the candidate bundle is missing")
         problems = final.bundle_problems(bundle)
         if problems:
             return no("; ".join(problems[:4]))
+        final.require_same_voice(project, bundle)
         brec = store.read_json(bundle / final.BUNDLE)
         if (brec["composition_rev"], brec["lock_revision"]) != (m["composition_rev"], lock["revision"]) or (bundle / final.DERIVATIVE).is_file():
             return no("the candidate's bundle is not this composition")
@@ -529,67 +588,73 @@ def promote(project, picture_sha, spec, stage, out_dir=None):
         seen = final.validate_stitched(s["stitched"])
         if seen["record"]["file_sha256"] != s["stitched_sha256"] or seen["record"]["composition_rev"] != m["composition_rev"]:
             return no("the stitched picture is not the one the candidate delivered")
-        staged, cbase, base = folder / "out", s["candidate_base"], s["final_base"]
-        if base != final_base(project):
-            return no("the delivery name differs")
+        staged, cbase, base = _local(folder / "out"), s["candidate_base"], s["final_base"]
+        _local(out_dir / "preview")
+        if set(s["files"]) != set(staged_names(cbase)):
+            return no("unexpected or missing candidate files")
         for rel, digest in s["files"].items():
-            if not (staged / rel).is_file() or sound_mix.file_hash(staged / rel) != digest:
+            if not _local(staged / rel).is_file() or sound_mix.file_hash(staged / rel) != digest:
                 return no(f"{rel} changed after its checks passed")
         report = store.read_json(staged / f"{cbase}-delivery.json")
         if report.get("status") in (None, "FAIL", "checking") or report.get("output_sha256") != s["files"][f"{cbase}.mp4"] or report.get("picture_sha256") != s["stitched_sha256"]:
             return no("the staged delivery manifest does not bind the staged file")
         pairs = [(staged / a, out_dir / b) for a, b in zip(staged_names(cbase), published_names(base)) if a in s["files"]]
-        taken = [str(b) for _, b in pairs if b.exists()]
+        taken = [str(b) for _, b in pairs if b.exists() or b.is_symlink()]
         if taken:
             return no(f"refusing to overwrite {taken[0]}")
     except Exception as e:  # final.Refused is a ValueError; anything else about a candidate is a doubt too
         return no(f"{type(e).__name__}: {e}")
     checked = round(time.perf_counter() - started, 1)
     stage("delivering", spec=spec, prefinal=folder.name)
-    made = []
-    try:
-        (out_dir / "preview").mkdir(parents=True, exist_ok=True)
-        video = out_dir / f"{base}.mp4"
-        for a, b in pairs:
-            if b.name.endswith("-delivery.json"):
-                continue
-            tmp = b.with_name(f".{b.name}.{uuid.uuid4().hex[:8]}")
-            try:
-                os.link(a, tmp)  # the same bytes, no copy (out/ and work/ share a disk)
-            except OSError:
-                shutil.copyfile(a, tmp)
-            if sound_mix.file_hash(tmp) != s["files"][a.relative_to(staged).as_posix()]:
-                tmp.unlink(missing_ok=True)
-                raise ValueError(f"{b.name}: the copy is not the checked bytes")
-            os.link(tmp, b)  # fails if the name exists: never over a delivery
-            tmp.unlink()
-            made.append(b)
-        report.update(output=str(video), preview=str(out_dir / "preview" / f"{base}_preview.mp4"),
-                      approval={k: record.get(k) for k in ("approved_file_sha256", "composition_rev", "lock_revision", "result", "created")},
-                      prefinal={"candidate": folder.name, "checked_as": {"output": str(staged / f"{cbase}.mp4"), "manifest": str(staged / f"{cbase}-delivery.json")},
-                                "built": s.get("ready"), "delivered": now(), "approval_check": "final.approval_of at his click; every other check ran on these same bytes before it",
-                                "checked_sha256": {b.name: s["files"][a.relative_to(staged).as_posix()] for a, b in pairs}})
-        if report.get("checks", {}).get("gates", {}).get("report"):
-            report["checks"]["gates"]["report"] = str(out_dir / f"{base}-gates.json")
-        manifest = out_dir / f"{base}-delivery.json"
-        tmp = manifest.with_name(f".{manifest.name}.{uuid.uuid4().hex[:8]}")
-        tmp.write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
-        os.link(tmp, manifest)
-        tmp.unlink()
-        made.append(manifest)
-        if sound_mix.file_hash(video) != s["files"][f"{cbase}.mp4"]:
-            raise ValueError("the delivered file is not the checked bytes")
+    import deliver
+    video = out_dir / f"{base}.mp4"
+    committing = False
+
+    def confirm():
+        nonlocal committing
         r = subprocess.run([sys.executable, str(TOOLS / "sound_mix.py"), "check-media", str(video)], cwd=TOOLS.parent, capture_output=True, text=True, encoding="utf8", errors="replace")
         print(r.stdout, r.stderr, flush=True)
         if r.returncode:
             raise ValueError(f"check-media failed on the delivered file: {(r.stdout + r.stderr).strip().splitlines()[-1:]}")
+        final.recheck_delivery(project, proof)
+        if ident.get("mix") != listening.mix_id(project, picture_sha, sound_mix.sound_identity(project)):
+            raise ValueError("the mix changed while copying the candidate")
+        # autofinal also checks the inputs it authorized before starting.
+        # Keep rollback available until it accepts this exact output.
+        committing = True
+        stage("done", spec=spec, file=str(video), finished=now(),
+              prefinal={"candidate": folder.name, "checks_s": checked, "wall_s": round(time.perf_counter() - started, 1)})
+
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        report.update(approval={k: record.get(k) for k in ("approved_file_sha256", "composition_rev", "lock_revision", "result", "created")},
+                      prefinal={"candidate": folder.name, "checked_as": {"output": str(staged / f"{cbase}.mp4"), "manifest": str(staged / f"{cbase}-delivery.json")},
+                                "built": s.get("ready"), "delivered": now(), "approval_check": "final.approval_of at his click; every other check ran on these same bytes before it",
+                                "checked_sha256": {b.name: s["files"][a.relative_to(staged).as_posix()] for a, b in pairs}})
+        # A delivered final must never share a writable inode with a candidate.
+        # Copy privately, verify the new bytes and link into place without replacing a winner.
+        with tempfile.TemporaryDirectory(dir=out_dir, prefix=".delivery-") as scratch:
+            private = Path(scratch)
+            (private / "preview").mkdir()
+            for a, b in pairs:
+                if b.name.endswith("-delivery.json"):
+                    continue
+                tmp = private / b.relative_to(out_dir)
+                shutil.copyfile(a, tmp)
+                if sound_mix.file_hash(tmp) != s["files"][a.relative_to(staged).as_posix()]:
+                    raise ValueError(f"{b.name}: the copy is not the checked bytes")
+            if "delivery_inputs" in proof and final.evidence.approval_of(review.home_of(project), proof["delivery_inputs"]) != "approved":
+                raise ValueError("approval changed during delivery")
+            deliver._publish(private, out_dir, base, report, confirm=confirm)
     except Exception as e:
-        for path in made:
-            path.unlink(missing_ok=True)
+        if committing:
+            raise  # preserve ChangedDuringDelivery even when autofinal runs as __main__
         return no(f"delivering it failed, and what was copied is removed: {e}")
-    store.write_json(folder / STATE, {**s, "promoted": now(), "delivered": str(video)})
+    try:
+        store.write_json(folder / STATE, {**s, "promoted": now(), "delivered": str(video)})
+    except OSError as e:
+        print(now(), f"prefinal: delivered, could not update the candidate log: {e}", flush=True)
     wall = round(time.perf_counter() - started, 1)
-    stage("done", spec=spec, file=str(video), finished=now(), prefinal={"candidate": folder.name, "checks_s": checked, "wall_s": wall})
     print(now(), f"prefinal: delivered {video} from candidate {folder.name} in {wall} s", flush=True)
     return video
 

@@ -385,6 +385,25 @@ class SoundStep(unittest.TestCase):
         (self.project / "plate.png").write_bytes(b"new plate")
         self.assertNotEqual(sound.picture_rev(self.project), before)
 
+    def test_explicitly_no_cta_in_a_pilot_is_not_missing_information(self):
+        self.plan["cta_start"] = None
+        self.sheet["cues"] = [self.cue()]
+        self.save_plan(refresh=True)
+        rc, text = self.capture(sound.check_sheet, self.project)
+        self.assertEqual(rc, 0, text)
+        self.assertIn("no CTA in this plan", text)
+        self.assertNotIn("CTA span UNVERIFIED", text)
+
+    def test_malformed_cta_cannot_disable_the_quiet_ending(self):
+        for value in (False, "never", -1, 3.5, float("nan")):
+            with self.subTest(value=value):
+                plan = dict(self.plan, cta_start=value)
+                sheet = {"version": 1, "cues": [self.cue()]}
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    result = sound.check_sheet(self.project, candidate=sheet, plan=plan)
+                self.assertEqual(result, 1)
+                self.assertIn("cta_start must be a time", out.getvalue())
+
     def test_missing_cta_and_tail_to_face_only_warn(self):
         self.plan.pop("cta_start")
         self.plan["beats"].append({"start": 0.5, "layout": "full-face"})

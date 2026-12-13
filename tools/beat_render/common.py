@@ -17,6 +17,12 @@ def frame_of(t, fps):
     return 0 if t <= 0 else math.ceil((t - 0.004) * fps - 1e-6)
 
 
+def total_frames(duration, fps):
+    """Frames in a picture of this duration. plan.json stores N/fps rounded to 6 decimals (40.466667 for 1214 frames at 30), which lands a hair past frame N;
+    a plain ceil then adds a blank frame N+1. Rounding error is under 1e-4 of a frame at any rate we use, so a 1e-3 frame tolerance absorbs it."""
+    return math.ceil(fps * duration - 1e-3)
+
+
 def source_frame_time(t, source_fps=30):
     """Beat cuts stay on the source grid at every output rate. At source fps this is exactly frame_of(t)."""
     return frame_of(t, source_fps) / source_fps

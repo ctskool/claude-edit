@@ -1,11 +1,13 @@
 """Workstream C's two checks: tools/beat_check/conform.py and output.py. CONTRACT.md section 7.
 
-Usage: python tools/tests/test_beat_check.py            everything, about 6 minutes
+Usage: python tools/tests/test_beat_check.py            logic and real browser source faults
        python tools/tests/test_beat_check.py --quick    logic only, no browser, no render
+       python tools/tests/test_beat_check.py --render   also render 56 beats and inject output faults
+       Optionally use --report=<new.json> to save the test results.
 
-The deliberate failures run for real. Source faults are real edits to a temp copy of the fixture, rebuilt by its real build.py and measured in a real browser.
-Output faults run on a temp copy of the store's review picture, and the stuck-layout fault is a real capture with the viewport fault injected. The fixture itself is only read.
-The fixture already fails on its own (phase2-checks.md), so each test names the event or check it broke and asserts that was not failing before.
+Source faults are real edits to a disposable Ivory project, measured in a real browser.
+For the slow output tests use --render or set CLAUDE_EDIT_TEST_RENDER=1 under pytest.
+The render and every mutated copy live only in temp directories.
 """
 import json
 import os
@@ -30,18 +32,25 @@ import sound_mix
 import store
 from common import sha
 
-FIXTURE = ROOT / "work" / "beat-fixture"
-ED = FIXTURE / "v2" / "editorial"
-NEEDS_FIXTURE = unittest.skipUnless((ROOT / "work/beat-fixture/v2/editorial/beats.lock.json").is_file(),
-                                    "needs work/beat-fixture, the author's 107 s test edit, which does not ship")
+sys.path.insert(0, str(ROOT))
+from tools.tests import ivory_fixture
+
+RENDER_TESTS = "--render" in sys.argv or os.environ.get("CLAUDE_EDIT_TEST_RENDER") == "1"
 RENDER = ROOT / "tools" / "beat_render" / "render.mjs"
-EVIDENCE = ROOT / "reports" / "2026-10-31-moves-plan-page" / "stage1" / "phase2-evidence" / "checks-failure-tests.json"
 SKIP = shutil.ignore_patterns("__pycache__", "renders", "snaps*", ".hyperframes", "*.tmp")
 TIMELINE = "tools_local/timeline.js"
 SCENES = "tools_local/scenes.py"
 PLAN = "plan.json"
 WORD_LINE = 'tl.fromTo("#gr-word", { y: -22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "back.out(1.6)", immediateRender: false }, 19.12);'
 RECORD = []
+
+
+def setUpModule():
+    global FIXTURE, ED
+    temp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(temp.cleanup)
+    FIXTURE = Path(temp.name)
+    ED = ivory_fixture.source_project(FIXTURE, media="--quick" not in sys.argv)
 
 
 def event(**fields):
@@ -197,6 +206,48 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(report["status"], "UNVERIFIED")
         self.assertEqual(conform.exit_code(report), conform.NOT_MEASURED)
 
+    def test_a_disconnected_measurement_gets_one_new_page_and_keeps_the_actual_defect(self):
+        sources = conform.ownership.load(ED)
+        results, calls = [], []
+
+        def worker(command, **options):
+            job = json.loads(Path(command[-1]).read_bytes())
+            calls.append(job["out"])
+            if len(calls) == 1:
+                Path(job["out"]).write_text('{"errors":[]}')
+                raise subprocess.CalledProcessError(1, command, stderr="TargetCloseError: Target closed")
+            self.assertFalse(Path(job["out"]).exists())
+            Path(job["out"]).write_text('{"errors":["bad timeline"]}')
+
+        with mock.patch.object(conform.subprocess, "run", side_effect=worker):
+            measured = conform.run_measure(ED, sources, [event()], [], lambda *row: results.append(row))
+        self.assertEqual(len(calls), 2)
+        self.assertIn("TargetCloseError", measured["measurement_retry"])
+        self.assertEqual(measured["errors"], ["bad timeline"])
+        self.assertFalse(results)
+
+    def test_no_browser_retry_on_a_changed_project_or_an_audit(self):
+        sources = conform.ownership.load(ED)
+        for selected, latest in (([event()], None), ([], sources)):
+            failure = subprocess.CalledProcessError(1, ["node"], stderr="TargetCloseError: Target closed")
+            with mock.patch.object(conform.subprocess, "run", side_effect=failure) as worker, \
+                    mock.patch.object(conform.ownership, "load", return_value=latest):
+                self.assertIsNone(conform.run_measure(ED, sources, selected, [], mock.Mock()))
+                self.assertEqual(worker.call_count, 1)
+
+    def test_a_source_fault_does_not_get_retried_and_two_disconnects_do_not_pass(self):
+        sources = conform.ownership.load(ED)
+        for reason, count in [("SyntaxError: malformed script", 1), ("TargetCloseError: Target closed", 2)]:
+            with self.subTest(reason=reason):
+                failure = subprocess.CalledProcessError(1, ["node"], stderr=reason)
+                results = []
+                with mock.patch.object(conform.subprocess, "run", side_effect=failure) as invoked:
+                    measured = conform.run_measure(ED, sources, [event()], [], lambda *row: results.append(row))
+                self.assertIsNone(measured)
+                self.assertEqual(invoked.call_count, count)
+                self.assertEqual(results[0][:2], ("UNVERIFIED", "measurement"))
+                self.assertIn(reason, results[0][2])
+
     def test_no_file_is_not_a_check_that_looked(self):
         self.assertEqual(output.main([str(ROOT / "work" / "no-such-folder" / "review.mp4")]), output.NOT_CHECKED)
         self.assertNotIn(output.NOT_CHECKED, runner.CHECK_STATUS)
@@ -234,10 +285,7 @@ class Contract(unittest.TestCase):
         with self.assertRaises(ValueError):
             events.copy_events([{"id": "b01", "copy": {"title": "X"}}], [("b01", "Y", "o", "#y", 1.0)], 30)
 
-    @NEEDS_FIXTURE
     def test_the_fixture_meets_the_contracts_floor(self):
-        if not ED.is_dir():
-            self.skipTest(f"the beat-fixture project is not on disk (cleared 2026-11-22): {ED}")
         doc = events.load(ED)
         bound = conform.floor(doc["events"], beat_lock.load(ED))
         self.assertTrue(bound["met"], bound)
@@ -253,7 +301,6 @@ class Contract(unittest.TestCase):
         bound = conform.floor([event(kind="caption", beat_id="b01", target=None)], {"beats": [{"beat_id": "b01", "layout": "split"}]})
         self.assertFalse(bound["met"])
 
-    @NEEDS_FIXTURE
     def test_the_builder_has_no_round_left_on_a_frame(self):
         for name in ("build.py", "scenes.py"):
             text = (ED / "tools_local" / name).read_text(encoding="utf8")
@@ -298,13 +345,13 @@ class ReportNames(unittest.TestCase):
 
 
 class Motionlint(unittest.TestCase):
-    def lint(self, html, waivers):
+    def lint(self, html, waivers, **options):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp) / "v2" / "editorial"
             project.mkdir(parents=True)
             (project / "index.html").write_text(html, encoding="utf8")
             (Path(tmp) / "fixture.json").write_text(json.dumps({"waivers": waivers}), encoding="utf8")
-            return conform.motionlint(project)
+            return conform.motionlint(project, **options)
 
     WAIVER = [{"check": "motionlint", "starts_with": "face_full:", "why": "historical_full_face"}]
 
@@ -321,6 +368,35 @@ class Motionlint(unittest.TestCase):
     def test_no_waiver_no_pass(self):
         self.assertEqual(self.lint('<video src="assets/face_full.mp4">', [])[0], "FAIL")
 
+    def test_a_missing_or_unreadable_page_did_not_pass_a_motion_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "v2" / "editorial"
+            project.mkdir(parents=True)
+            for data in (None, b"\xff\xfe\xff"):
+                with self.subTest(data=data):
+                    if data is not None:
+                        (project / "index.html").write_bytes(data)
+                    status, why, waived = conform.motionlint(project)
+                    self.assertEqual(status, "UNVERIFIED")
+                    self.assertIn("motionlint", why)
+                    self.assertFalse(waived)
+                    report = {"status": status, "findings": [{"check": "motionlint", "status": status}]}
+                    self.assertEqual(conform.exit_code(report), conform.NOT_MEASURED)
+
+    def test_advice_stays_visible_without_blocking(self):
+        advice = []
+        status, message, waived = self.lint("<style>.title{will-change:transform}</style>", [], warnings=advice)
+        self.assertEqual(status, "PASS")
+        self.assertFalse(waived)
+        self.assertEqual(len(advice), 1)
+        self.assertIn("will-change", advice[0])
+        report = {"status": status, "findings": [{"check": "motionlint", "status": status, "message": message}],
+                  "motion_warnings": advice, "counts": {}, "events": []}
+        with mock.patch("builtins.print") as output:
+            conform.summary(report)
+        output.assert_any_call("WARN motionlint: " + advice[0])
+        self.assertEqual(conform.exit_code(report), 0)
+
 
 def sub(project, rel, old, new):
     path = project / rel
@@ -334,13 +410,14 @@ def write_record(name, **fields):
     RECORD.append({"test": name, **fields})
 
 
-@NEEDS_FIXTURE
 class SourceFaults(unittest.TestCase):
-    """Real edits, real builds, a real browser. On a temp copy two levels under work/, as the fixture is, because build.py finds tools/ from there."""
+    """Inject one source change at a time into a second, disposable copy."""
 
     @classmethod
     def setUpClass(cls):
-        cls.base = Path(tempfile.mkdtemp(prefix="beat-check-", dir=ROOT / "work"))
+        temp = tempfile.TemporaryDirectory(prefix="beat-check-")
+        cls.addClassCleanup(temp.cleanup)
+        cls.base = Path(temp.name)
         for name in ("metadata.json", "words.json", "beats.json", "fixture.json"):
             shutil.copy(FIXTURE / name, cls.base / name)
         cls.project = cls.base / "v2" / "editorial"
@@ -353,12 +430,8 @@ class SourceFaults(unittest.TestCase):
         write_record("baseline", status=report["status"], counts=report["counts"], failing=sorted(k for k, v in cls.baseline.items() if v == "FAIL"))
 
     @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.base, ignore_errors=True)
-
-    @classmethod
     def build(cls):
-        subprocess.run([sys.executable, str(cls.project / "tools_local" / "build.py")], cwd=cls.project, check=True, capture_output=True)
+        ivory_fixture.build(cls.project)
 
     def tearDown(self):
         for rel, data in self.saved.items():
@@ -372,7 +445,7 @@ class SourceFaults(unittest.TestCase):
 
     def assert_broke(self, name, report, rows, event_id, check, words):
         row = rows[event_id]
-        self.assertEqual(row["status"], "FAIL", row)
+        self.assertEqual(row["status"], "FAIL", (row, report.get("findings")))
         self.assertEqual(row["checks"][check], "FAIL", row)
         self.assertNotEqual(self.baseline[event_id], "FAIL")
         self.assertEqual(report["status"], "FAIL")
@@ -556,18 +629,23 @@ def run_node(verb, job, tmp):
     subprocess.run(["node", str(RENDER), verb, str(path)], cwd=ROOT, check=True, capture_output=True, timeout=600)
 
 
-@NEEDS_FIXTURE
+@unittest.skipUnless(RENDER_TESTS, "use --render or CLAUDE_EDIT_TEST_RENDER=1 to run the full render and fault injections")
 class OutputFaults(unittest.TestCase):
     """A temp copy of the review picture's own files: stitched folder, segments and references."""
 
     @classmethod
     def setUpClass(cls):
+        # Go through the real capture, reference, stitch and verification paths. No render in a user's folder.
+        command = [sys.executable, "-B", str(ROOT / "tools/beat_render/run.py"), "draft", str(ED), "--profile", "review"]
+        subprocess.run(command, cwd=ROOT, check=True)
         current = store.latest(FIXTURE / "beat", "review")
         cls.source = FIXTURE / "beat" / "stitched" / current["stitched"]
         record = store.read_json(cls.source / "stitch.json")
         cls.ph = record["profile_hash"]
         cls.record = record
-        cls.tmp = Path(tempfile.mkdtemp(prefix="beat-check-store-", dir=ROOT / "work"))
+        temp = tempfile.TemporaryDirectory(prefix="beat-check-store-")
+        cls.addClassCleanup(temp.cleanup)
+        cls.tmp = Path(temp.name)
         cls.root = cls.tmp / "beat"
         store.open_store(cls.root)
         for beat in record["beats"]:
@@ -580,10 +658,6 @@ class OutputFaults(unittest.TestCase):
         cls.file = cls.folder / "review.mp4"
         cls.baseline = output.check(cls.file, ED, cls.root)
         write_record("output baseline", status=cls.baseline["status"], checks={k: v["status"] for k, v in cls.baseline["checks"].items()})
-
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def beat(self, id_):
         return next(b for b in self.record["beats"] if b["beat_id"] == id_)
@@ -750,8 +824,13 @@ def main():
     for case in fast + slow:
         suite.addTests(loader.loadTestsFromTestCase(case))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    if not quick and EVIDENCE.parent.is_dir():
-        EVIDENCE.write_text(json.dumps({"testsRun": result.testsRun, "failures": len(result.failures), "errors": len(result.errors), "rows": RECORD}, indent=1, ensure_ascii=False) + "\n", encoding="utf8")
+    # Never overwrite historical render evidence with a synthetic run.
+    report = next((arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--report=")), None)
+    if report:
+        summary = {"testsRun": result.testsRun, "failures": len(result.failures), "errors": len(result.errors),
+                   "skipped": len(result.skipped), "rows": RECORD}
+        with Path(report).open("x", encoding="utf8") as out:
+            out.write(json.dumps(summary, indent=1, ensure_ascii=False) + "\n")
     return 0 if result.wasSuccessful() else 1
 
 

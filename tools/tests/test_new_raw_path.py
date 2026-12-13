@@ -484,8 +484,10 @@ class Skill(unittest.TestCase):
         for word in ("freeze(", "ownership", "never generated HTML", "beats.json", "copy", "real footage", "verified numbers", "his note wins", "python tools_local/build.py", "run.py change", "close_round(", "done", "not done", "BUILD STOPPED", "WHOLE RENDER"):
             self.assertIn(word, self.text, word)
 
-    def test_the_player_port(self):
-        self.assertIn("4750", self.text)
+    def test_player_uses_verified_session_url(self):
+        self.assertIn("tools/beat_review_v2/server.py $P", self.text)
+        self.assertIn("--since <cursor> --picture <sha>", self.text)
+        self.assertNotRegex(self.text, r"localhost:47(?:44|50|65)\b")
 
     def test_listening_stop_precedes_source_prep(self):
         stop = self.text.index("**Stop for the cut listen, in the cut review page**")

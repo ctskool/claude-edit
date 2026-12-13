@@ -1,16 +1,14 @@
 # Charcoal template
 
 Chase's long-form look: a 16:9 video for YouTube. The base is his camera full frame and his screen full frame with his face in a corner; designed graphics on a charcoal stage come in per idea, beside his real face in a window. [Chase]
-Building one: `CARD.md` is the one page a builder works from. This page says what makes it charcoal and what is still open.
+Use [episode direction](../../.claude/skills/claude-edit/creative/episode.md) and the hard rules in [the card](CARD.md) first. This page describes the look and the choices that still belong to Chase.
 His words on the first video in it, 2026-11-09: "we did a really good job in terms of the sort of motion graphics we use, the general aesthetic style", "it gave it some character", "overall it was really solid". He asked for it to be kept in `/claude-edit`.
 Layout numbers here and in `sections.md` are at 1920x1080. The final is the same page at twice the density, 3840x2160 at 30 fps. [Chase: "render all of this in 4K"]
 
-## Status: DRAFT, proven on two videos
+## Current V3 route and early trials
 
 - **Two real videos went through it.** `work/1109-fable` (10m41s, a talk: graphics beside his face throughout) and `work/1110-slop` (16m18s, a screen demo: face and screen base, graphics per idea). Both approved, 4K finals rendered voice only. [Ours]
-  Why: the second video changed the layout and the whole render path, and the kit caught up after it. Met when: a third video is started from `build_kit/` and finishes without editing the kit's copy in the project.
-- **It is built by hand from the kit.** [Ours] `run.py`, the ownership map and the Approve click do not know this template. His approval is taken in chat.
-  Met when: `/claude-edit` has a long-form path and the player loads a charcoal project without `to_player.py`.
+- **V3 uses the [long-form route](../../.claude/skills/claude-edit/long.md).** The lead directs the episode. Chapter writers work in parallel. Use `to_player.py` to load the review and follow [the decision](../../docs/v3/long.md#the-decision) for the current picture. A pilot click covers the pilot. A full-picture click needs no confirmation in chat.
 - **The kit was proven on a copy, twice.** 2026-11-09: 1109-fable's sections built all 72 scenes byte for byte. 2026-11-11: 1110-slop's sections built all 62 scene pages and all 62 slice keys identical to the approved video's, and rendered through the GPU route. `CARD.md` lists what was and was not shown. [Ours]
 
 ## What makes it charcoal
@@ -27,7 +25,7 @@ Layout numbers here and in `sections.md` are at 1920x1080. The final is the same
 - **Never text over his full-frame face. No slow push on a screen recording with nothing else changing. No floating card on an empty stage.** [Chase, 2026-11-11] "That looks terrible"; "I don't know why we have these subtle sort of zoom ins". Zooms and soft transitions are fine when they have a reason.
 - **Beside a designed scene his face is in a window.** [Chase] A 4:5 crop of his real camera, 480 x 600 large (right or left) or 258 x 322 in the bottom-right corner. Rounded corners, radius 113.
   Why: he asked for "my face popping up" beside the graphics, and picked the rounded window ("B") on the pilot. Met when: `sections.md`'s layout table holds and nothing covers the window.
-- **He hears the cut before graphics exist, sees stills before anything renders, and reviews by segment.** [Chase, 2026-11-11] He expected a note to cost minutes ("not make this a 5-hour process"). The cut listen takes his timing notes; the storyboard (`build_kit/storyboard.py`) is approved by number; the player shows one beat per named segment (one idea, 10 to 40 s); rendering is by slice.
+- **He hears the cut before graphics exist, sees stills before anything renders, and reviews by segment.** [Chase, 2026-11-11] He expected a note to cost minutes ("not make this a 5-hour process"). The cut listen takes his timing notes; the storyboard (`build_kit/storyboard.py`) is approved by number; the player groups notes by named segment. A segment can hold a whole demonstration. Rendering is by slice.
   Met when: a note on one graphic re-renders one slice.
 - **No label on his face, no banner, no brand bar.** [Chase] "id get rid of the corny chase came thing"; "no banner".
   Why: cute fake labels read as corny to him. Labels that carry real information (the rule number, the docs URL) stay. Met when: every label on screen names something real.
@@ -35,20 +33,21 @@ Layout numbers here and in `sections.md` are at 1920x1080. The final is the same
   Met when: `sections.md`'s size floors hold: headlines 84 px or more, nothing under 24 px.
 - **Real sources.** [Chase] He asked for "real pulls from the docs page". A docs pull is a real screenshot with the quoted sentence highlighted where it really sits. Numbers come only from `work/<id>/facts.json`.
   Why: `HOUSE.md`'s verified-facts rule. Met when: every figure and quote on screen traces to `facts.json` or a capture.
-- **Every reveal lands on a spoken phrase.** [Ours] Nothing appears to fill time. Met when: each reveal in a section is timed through `cue("...")`.
-- **A small set of scene kinds carries the designed parts.** [Ours] A typed chapter title, a real docs pull, a prompt card, a small diagram, a statement, and (since 1110-slop) his real screen or stills of it arranged as a graphic. `sections.md` says when each is used.
-  Why: it is why a video reads as one piece. Met when: a new kind of scene is named in the handoff, not slipped in.
+- **Let speech motivate reveals.** Anchor them to what he says with `cue("...")`. Give a complicated screen time to read.
+- **Design across the episode.** Start with [episode direction](../../.claude/skills/claude-edit/creative/episode.md). Use real evidence, the shared look and a clear story to connect independent chapters. Writers can introduce new scenes, hold a working shot or develop the same idea over time.
 - **Voice only is an acceptable final.** [Chase] 2026-11-09: "with no sound effects, it's still just fine".
 - **Full-frame face is a base shot here.** `template.json` sets `full_face` true. [Chase, 2026-11-11: picked "Full-frame hook + outro", then asked for face and screen as the base] Long-form only; shorts keep their own rule.
 
 ## Open decisions: flag them, never settle them here
 
-- **Sound in long-form.** Parked by him on 1109-fable, to be worked on later "as a practice training thing". A rule 1 trial exists (`work/1109-fable/tools/sound_pass.py`, 18 cues, ivory's sound rules). When it resumes, cues go in the review player's cue lane (`sound.json`), never a side file: he asked "Why doesn't it show the cues in the editor? Why is it in a separate file?"
+- **Sound in long form.** Ask once at the existing storyboard. Voice only is the default. Protect any sound that is part of the demonstration. If requested, plan a coherent pass across chapters on the agreed timing and protect the clean narration. Follow [the long-form route](../../.claude/skills/claude-edit/long.md). The old Shorts cue file alone cannot change a Charcoal mix.
 - **The window's corners with a clean camera.** Radius 113 was picked while the camera file had OBS's circle mask baked in. With an unmasked camera a wider or square window becomes possible. His call.
 - **Shorts use this look too, as a second look on ivory's kit.** [Chase, 2026-11-10: "couldn't we say that's now one of our styles? Because it did a good job of that."] It lives in `templates/ivory/build_kit/looks/charcoal/`, on ivory's split layout, not this folder's 16:9 kit. Its chip, counter and ground-band placement are calls he has not ruled on.
 - **Spoken lines that differ from the source.** On 1109-fable they were logged in `RUN.md` and he never answered. Proposed, not a rule: put them in the cut report so a retake is still cheap.
 
 ## Read order
+
+Set the direction for the whole episode and each writer’s task before opening the visual references below. Each writer invents a way to show their passage before consulting the scene inventory.
 
 | # | File | What it decides | Read by |
 |---|---|---|---|
@@ -66,14 +65,14 @@ Layout numbers here and in `sections.md` are at 1920x1080. The final is the same
 
 | Owned by charcoal | Owned by the spine, once per raw |
 |---|---|
-| Which visual each sentence gets | The cut, transcript and voice audio |
+| How to show each idea and when to hold a shot | The cut, transcript and voice audio |
 | Where the face window sits and when it moves | Word timings and BIG joins |
 | How each capture is shown | Verified facts in `work/<id>/facts.json` |
 | Chapter titles and the chapter list | The clean camera cut |
 
 ## The flow
 
-`CARD.md` has the steps, the stops and the commands. In short: intake with a face check, the cut and his listen, facts and captures, a plan in named segments with a stills storyboard he approves, a pilot of the first chapter, the rest, review renders by slice with notes in the player, his approval in chat, the 4K final.
+Follow [the card](CARD.md) for the face check, cut listen, facts, storyboard, pilot, full review and 4K delivery. Begin independent chapter work while Chase listens. He can accept the current complete picture in the player or in chat. Keep the pilot decision separate.
 
 For the upload: `out/<id>-<rev>-chapters.txt` is the chapter list. Captions: `python tools/words_srt.py work/<id>/full/assets/words.json <out.srt>` after fixing the transcript's known slips. Titles and thumbnails: `/yt-package`.
 

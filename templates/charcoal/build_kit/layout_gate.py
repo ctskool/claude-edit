@@ -8,7 +8,7 @@ text against a card edge. Run it after `node tools/build.mjs`, before Chase sees
   python templates/charcoal/build_kit/layout_gate.py work/<id> --json out.json --keep      keep the working copy and the raw findings
 
 What it does
-  1. Sample times from full/tools/slices.json: every scene on a 1 s grid (first sample 0.5 s in) plus 1.0, 0.4 and
+  1. Sample the full or selected scenes at their current playback frames: every scene on a 1 s grid (first sample 0.5 s in) plus 1.0, 0.4 and
      0.1 s before its end. `hyperframes check` on its own samples 9 moments of the whole video.
   2. A working copy of full/ in the temp folder (pictures and video hard-linked, pages copied), because
      `hyperframes check` writes a .hyperframes/ folder into the project it checks. The project is not written to.
@@ -33,6 +33,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+from chapter_scope import current_slices
 
 SHORTS = Path(__file__).resolve().parents[3]
 HF_BIN = SHORTS / "node_modules" / "hyperframes" / "bin" / "hyperframes.mjs"
@@ -171,13 +173,14 @@ def main():
 
     H = Path(a.project).resolve()
     full = H / "full" if (H / "full" / "index.html").is_file() else H
-    sf = full / "tools" / "slices.json"
-    if not (full / "index.html").is_file() or not sf.is_file():
-        sys.exit(f"{full} has no index.html or tools/slices.json: run node tools/build.mjs there first (a full build)")
-    sl = json.loads(sf.read_text(encoding="utf8"))
-    slices = sl["slices"] if isinstance(sl, dict) else sl
+    try:
+        slices = current_slices(full)
+    except (ValueError, TypeError, OSError) as error:
+        sys.exit(f"Cannot check layout. {error}")
     by_id = {s["id"]: s for s in slices}
     only = set(a.scenes.split(",")) if a.scenes else None
+    if not 0 < a.step < float("inf"):
+        sys.exit("--step must be a positive finite number")
     if only and only - set(by_id):
         sys.exit(f"no such scene: {', '.join(sorted(only - set(by_id)))}")
     samples = sample_times(slices, only, a.step)

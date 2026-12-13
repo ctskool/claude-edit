@@ -1,18 +1,15 @@
-# Beat Review v2 (reskin)
+# Beat review player
 
-The live player (`tools/beat_review/index.html`) with the mockup 29/30 look: cool grey ground, hairlines, small uppercase mono labels, orange only for what needs Chase (changed beats, FAIL, open counts). Light by default.
+For a revision round, [add named highlights to the current picture](../../docs/v3/highlights.md). They show up as bars on the timeline and links in the beat list. Use **Play changes** to watch only those ranges.
 
-Layout, functions, keys and endpoints are the live player's. `index.html` is a copy of the live page with two changes:
-- a skin block at the end of the `<style>` (marked `v2 skin`)
-- the default theme is `light` instead of `dark`
+Start the server in the checkout that owns the edit. Substitute the project ID and use the complete URL printed by the server.
 
-To carry a live-player fix over, copy the live `index.html` again and re-append the skin block.
-
-`server.py` reuses the live server's handler and only serves this page at `/`. Run it on port 4750:
-
-```text
-python -B tools/beat_review_v2/server.py work/beat-fixture/v2/editorial
+```powershell
+python -B tools/beat_review_v2/server.py work/<id>/v2/editorial
 ```
 
-`test_server.py` checks the routes against a fake API (no renders, no real-project writes).
+For Sky or Blueprint, replace `editorial` with the look folder. For long form, append `?skin=wide` to the verified URL. The project and picture are visible in the page header. To retrieve an existing link, run `python -B tools/review_server.py status player work/<id>/v2/editorial`. See [review sessions](../../docs/v3/review-servers.md) for reconnection and troubleshooting.
 
+The page shares the handler from `tools/beat_review/server.py`. V2 has its own theme, approval controls, opening show and sound behavior. Preserve these when applying a fix to both front ends. Keep browser requests relative to the current project URL.
+
+`test_server.py` checks the underlying HTTP contracts with a fake API. `tools/tests/test_review_sessions.py` exercises scoped live servers and Chrome. `shoot_skins.mjs` takes the verified local URL as its first argument, followed by optional skin names.

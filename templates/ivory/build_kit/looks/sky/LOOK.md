@@ -2,7 +2,7 @@
 
 The **pixel Claude guide** acting the short out on a bright pixel sky. Chase built it up with us on 2026-11-19 on the rea short: the guide itself (five motion rounds, `work/1119-pixel-guide-test/RUN.md`), then picked this look from the stills ("sky", title in a pixel cloud, headline font Jersey 15). It was ported to HyperFrames on 2026-11-20; the HyperFrames frames match the approved test video (`work/1119-pixel-guide-test/out/pixel-guide-sky.mp4`) to within compression noise (about 1-3/255 per pixel across 20 sampled frames).
 
-**This is not a `build.py` look.** There is no `look.css`, so `"look": "sky"` in an ivory `plan.json` stops the kit build. A sky short is hand-built on this folder's engine after the cut is approved, like blueprint. It is still reviewed in the player and approved by his click: "Review in the player" below. Record `look: sky` and his words in `RUN.md`. His real face and voice sit underneath in the normal split; the top half (1080 x 998) is the sky stage.
+**Sky uses its own engine.** A kit `plan.json` with `"look": "sky"` stops the build. Record the choice and his words in `RUN.md`. Use the draft for private work while he listens, then reconcile with his approved cut before sharing the pilot or rendering for the player. His real face and voice sit underneath the 1080×998 sky stage.
 
 ## What is in this folder
 
@@ -18,11 +18,11 @@ The **pixel Claude guide** acting the short out on a bright pixel sky. Chase bui
 | `examples/rea.py` | The approved rea short, complete, on the original hard-cut engine |
 | `skies.py` | Sky recolours of a finished short: 20 skies (a default set of five), stills, renders, and a distance-from-original ranking. See "Skies" below |
 
-Run a short (from the repo root):
+Run only the localized `short.py` from **Writing a new short** below. From the checkout root, set `$P` to `work/<id>/v2/sky` for each call.
 
-- `python templates/ivory/build_kit/looks/sky/examples/<id>.py check`: the HyperFrames check. Lint and runtime must be clean. The rea short also gets `line_unread` warnings (word-paced captions and fast beats, the approved pacing), a clipped-text note on the hook's big counter, and contrast flags on orange text on cream. Those are the approved design.
-- `... stills 3.9,18.8`: HyperFrames snapshots in `<OUT>/checks`.
-- `... render 4k`: `hyperframes render --resolution portrait-4k`, then `tools/finish.py` to -14 LUFS: `<OUT>/<NAME>_4k30.mp4`. The rea short took 3 minutes at 4K on the RTX 5090. Run it in the background.
+- `python -B "$P/short.py" check` checks HyperFrames lint and runtime. Resolve failures and inspect warnings on this edit.
+- `python -B "$P/short.py" stills 3.9 18.8` saves snapshots under `$P/checks`. Choose times from this cut.
+- Use `player` for picture review and [short finish](../../../../../.claude/skills/claude-edit/short-finish.md) for approved delivery.
 
 ## The side-scroller (the default since 2026-11-28)
 
@@ -47,21 +47,23 @@ Overnight 2026-11-27/28 four past sky shorts were remade in four different takes
 
 ## Writing a new short
 
-1. Copy `examples/fast.py` to `work/<id>/v2/sky/short.py` (the side-scroller; `examples/rea.py` only when he asks for the classic hard-cut sky). Lay out the level: one zone per beat (`Z`, `zone()`), the floor and its holes in `scenery()`, the camera key per beat. Set `NAME`, `OUT`, `BEATS`, `IMG`, `WORDS`, `FACE`/`FACE4K`, `VOICE`, `END`, `SOUNDS`, and `CHUNKS` if some captions need hand-set breaks.
-2. `SCENES`: one `<div class="scn" id="...">` per beat (the first visible, the rest `visibility:hidden`), each with a `<div class="floor">`. Start the titles at y 150, which `h1` does by default, so they clear the phone's status bar and Dynamic Island [Chase, 2026-11-20]. Drop rea's `H1_TOP = 66`: that keeps the rea test as it was approved. Lay cards out under a title that starts at 150.
+1. Start `work/<id>/v2/sky/short.py` from `examples/fast.py`. Use `examples/rea.py` only for a requested classic hard-cut Sky. In either copy set `HERE = pathlib.Path(__file__).resolve().parent`, `OUT = HERE`, `W = HERE.parents[1]` and `REPO = HERE.parents[3]`. Import the engine via `sys.path.insert(0, str(REPO / "templates/ivory/build_kit/looks/sky"))` before importing `plus` or `sky`. Replace every old project path, including `REA`, content and timing before running. Use this run's `NAME`, `IMG`, `WORDS`, `FACE`/`FACE4K`, `VOICE`, `END`, `BEATS` and optional `CHUNKS`.
+2. **Side-scroller** uses one visible `<div class="scn" id="lvl">` in `SCENES`. Build the continuous floor in `scenery()`, place zones with `Z` and `zone()` and set the camera key per beat. **Classic Sky** uses one `.scn` per beat, each with a `.floor`, and hides all but the first initially. For both, start titles at y 150 to clear the phone's status bar and Dynamic Island [Chase, 2026-11-20]. Remove the old `H1_TOP = 66` override.
 3. `JS`: the choreography, beat by beat, with the engine helpers. Put the start state of anything GSAP will transform in the timeline (`tl.set(sel, {scaleY:0}, 0)`), not in CSS.
 4. `STAGE`: props that live above the scenes (rea's keyboard). `POSES2` only if his copy appears.
-5. Sounds: few, on his actions only (rea has six), vetted slices from `templates/ivory/sfx` at the house levels.
-6. `stills` across the whole timeline, look at them, then `player`.
+5. Think about the sound with the concept. On a new V3 short set `SOUND_V3 = True` and `SOUNDS = []` in the local spec before the first `player`. Keep review rounds voice only until Chase approves the picture [Chase, 2026-11-25]. Keep the soundtrack on his actions. Let the camera, walking cycles and scenery stay quiet. For placement and the vetted palette use [sound direction](../../../../../.claude/skills/claude-edit/creative/sound-design.md) and [the V3 commands](../../../../../docs/v3/sound.md).
+6. Inspect the opening in motion and follow the [pilot instructions](../../../../../.claude/skills/claude-edit/short-build.md). Check stills across the complete timeline before `player`.
 
 ## Review in the player
 
-A sky short is reviewed like a kit short [Chase, 2026-11-22]: the beat review player, notes at exact seconds, rounds, and his Approve click starting the 4K final. `tools/look_player.py` is the bridge; both hand-built looks use it.
+A sky short uses the beat review player, notes at exact seconds, rounds and approval [Chase, 2026-11-22]. `tools/look_player.py` connects both hand-built looks to the player.
 
-- **Where the short lives.** `work/<id>/v2/sky/short.py`, with `OUT` = that folder (`HERE` in the worked copy `work/1118-rea-sky/v2/sky/short.py`). The player needs that layout, and a spec inside the project is snapshotted by every round, so Go back restores it. `BEATS` (the second each beat of his cut starts, the first 0) is what the player shows as beats.
+- **Where the short lives.** Keep `short.py` inside `work/<id>/v2/sky` with `OUT = HERE` so Go back restores its snapshot. `BEATS` lists each beat's start in seconds, beginning at 0.
 - **First picture.** `python work/<id>/v2/sky/short.py player`: the 1080 review render (waits its turn on `gpu_lock`), then loaded into the player. Serve it with `python -B tools/beat_review_v2/server.py work/<id>/v2/sky` and give him the handoff as SKILL.md section 6 says.
-- **A note round** (he says go in chat): `review.freeze(project)`, the smallest change in `short.py`, `player` again, `review.close_round(project, done=[...], not_done={...})`. The whole short re-renders each round (about 2 minutes for the 49 s rea short on a quiet machine, up to three times that when it is busy); beats whose frames changed are marked in the player.
-- **Approval.** His click in the player. It runs `short.py final <rev>` through `autofinal.py`: rebuild, refuse unless that is the composition he approved, 1080p30 at -14 LUFS, delivered as `out/<id>_sky_final.mp4` (4K30 only when he asks: `final.json` `{"spec": "4k30"}` or `autofinal.py start $P --spec 4k30`, which runs `final <rev> 4k` and delivers `_final_4k30.mp4`). The few cues are already in the review picture, so there is no separate sound stop. A picture rendered with no cues gets **Approve picture** in the player: his click approves the picture and asks for the cues instead of starting the final (a second click, **Final without sound**, finals it as it is), and the picture with cues gets **Approve** [Chase, 2026-11-30]. Keep `clicks.py wait` running while he is in the player (`.claude/skills/claude-edit/short-review.md` section 6) and answer each click at once.
+- **A picture note round** (he says go in chat): `review.freeze(project)`, the smallest change in `short.py`, `player` again, `review.close_round(project, done=[...], not_done={...})`. The whole short re-renders each round (about 2 minutes for the 49 s rea short on a quiet machine, up to three times that when it is busy); beats whose frames changed are marked in the player.
+- **Picture and sound.** With no cues, **Approve picture** records `picture_ok` and leaves the final waiting [Chase, 2026-11-30]. A second click on that same voice-only review, **Final without sound**, deliberately starts a voice-only final. For cues, tell him you are adding them, populate `SOUNDS` from the approved actions and run `python -B work/<id>/v2/sky/short.py sound`. V3 keeps the reviewed frames, mixes from the clean voice and puts the new file in the same player for listening. Existing specs without `SOUND_V3` keep their original `player` path. Keep a sounded review intact on resume.
+- **Approval.** On a sounded picture **Approve** starts the final through `autofinal.py`. Keep the click listener active and acknowledge his choice once. For explicit approval in chat check `review.approval_status(project)` first and call `review.approve(project, exact_picture_sha)` only for the action he authorized on the reviewed file. Repeating a picture approval could start a voice-only final. Delivery defaults to 1080p30 and -14 LUFS. Only his request selects 4K30 via `final.json` with `{"spec":"4k30"}` or `python -B tools/beat_review/autofinal.py start "$P" --spec 4k30`. Use the actual file from the receipt.
+- **Sound in the player.** The review file contains the mix. The player reads `sound.txt` for the timeline and Sound tab. For an open V3 listening round change only the requested actions and use `python -B "$P/short.py" sound`. Follow [short finish](../../../../../.claude/skills/claude-edit/short-finish.md) for late revisions, voice-only requests or a refused command. Close only resolved sound notes. Keep prior deliveries intact.
 - **What it does not have.** No per-beat render in use: `player --partial b04` films only the named beats and checks the rest with stills, but measured on 2026-11-22 it is slower than the whole render (HyperFrames' ranged render pays about 1 min 50 s of start-up per stretch, in software capture), so rounds use the whole render until that is solved. Also no native-size beat button, and none of the kit's automatic checks (motion lint, flashes, copy, geometry): the only automatic check is the render's length and that it has sound. Look at stills across the whole timeline yourself before the handoff.
 
 ## Skies: one sky short, many skies
@@ -71,7 +73,7 @@ A sky short is reviewed like a kit short [Chase, 2026-11-22]: the beat review pl
 - `python templates/ivory/build_kit/looks/sky/skies.py list`: the default set (noir, storm, snow, sunset, vicepastel) and all 20 skies.
 - `... <OUT> set stills 2.2,6.5,25` (or `noir,storm`, or `all`): snapshots in each sky's `checks/`. Look at them before rendering.
 - `... <OUT> set render` (`render 4k` for 4K30): 1080p30 at -14 LUFS, one at a time on `gpu_lock`, delivered as `<OUT>/skies/<id>_sky-<name>_1080p30.mp4` with a contact sheet. A recolour costs only its render.
-- `... <OUT> distance`: after `stills` at the same times on the original and the skies, ranks each sky by how far it sits from the original (mean per-pixel colour difference, OKLab x100). Further is better for the duplicate filter; on the Skill Distill short the set ranged from noir 33.0 to snow 13.9, with dawn (6.9) and aqua (8.6) too close to bother.
+- `... <OUT> distance` reports a per-pixel color difference for identical still times. It is a technical comparison only. Judge the requested sky in motion with the actual source footage.
 - `<OUT>` is the built project, the folder `short.py` writes (`work/<id>/v2/sky`). The review player ignores `skies/`: rounds don't snapshot it and the approved composition is `index.html` alone.
 
 What to watch for in a new sky: an orange sky swallows the orange guide and Claude's mark (a golden-hour sky was dropped for that; sunset keeps purple at the top). On a dark sky, labels written straight on the sky in the navy must go light (`light=True` rewrites them in the page, since HyperFrames refuses `[style*=...]` selectors); tint the cloud pixels and the title-cloud fill too, or white clouds read as daytime.

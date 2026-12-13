@@ -1,9 +1,9 @@
 """Render a charcoal (16:9 long-form) video slice by slice on the GPU and join the slices.
 
 A slice is one scene (a long face/screen shot is divided into pieces of about 22 s by kit.mjs shots()). A full
-`node tools/build.mjs` writes full/tools/slices.json with a key per slice that changes only when that slice's picture
-changes. Rendered slices are kept in work/<id>/slices/nv-<res>/<key>.mp4 and re-used by any later run, so after a note
-only the slices it touched are rendered, and a timing change (tools/retime.json) re-uses every later slice as it is.
+`node tools/build.mjs` writes full/tools/slices.json. V3 adds the source identity and effective timing to the key.
+Rendered slices and their checksums live in work/<id>/slices/nv-<res>/. Changes to camera timing rebuild the affected
+shots. Each unchanged slice can be reused after its integrity check.
 
 Every slice is written by the same ffmpeg + NVENC command line, so all of them join by stream copy:
   footage  a slice that is only his footage (slices.json `ff`: camera full frame, or screen full frame with the face
@@ -30,12 +30,15 @@ It takes tools/gpu_lock.py, so a second render (or a transcription) waits its tu
 renderer (no NVIDIA card, or a project with x264 slices already rendered) is render_slices_x264.py; its slices live in
 slices/<res> and do not join with these (slices/nv-<res>).
 """
+import tempfile
 import argparse, hashlib, json, math, os, queue, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
-import gpu_lock, qos_watch
+import finish, gpu_lock, qos_watch
+import long_evidence as evidence
+from long_cache import SliceCache
 
 PRIO = 0        # Windows process priority for every ffmpeg and HyperFrames call (--background sets idle)
 
@@ -83,45 +86,44 @@ HF_RUN_ENV = {**HF_ENV, **os.environ} if os.environ.get('RENDER_SLICES_HF_ENV', 
 def jsround(x): return math.floor(x + 0.5)
 
 
-def frames(p):
-    out = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_packets', '-show_entries', 'stream=nb_read_packets',
-                          '-of', 'csv=p=0', str(p)], capture_output=True, text=True).stdout.strip()
-    return int(out) if out.isdigit() else -1
+def frames(p, scale=None, fps=30):
+    """Miss absent or broken slices cheaply. A matching count alone can hide a wrong-resolution cache hit."""
+    if not p.is_file() or not p.stat().st_size:
+        return -1
+    result = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_packets', '-show_entries',
+                             'stream=width,height,r_frame_rate,nb_read_packets', '-of', 'json', str(p)],
+                            capture_output=True, text=True)
+    if not result.returncode:
+        try:
+            v = json.loads(result.stdout)['streams'][0]
+            if scale is not None and (v['width'], v['height'], v['r_frame_rate']) != (1920 * scale, 1080 * scale, f'{fps}/1'):
+                return -1
+            return int(v['nb_read_packets'])
+        except (KeyError, ValueError, IndexError, TypeError):
+            pass
+    return -1
 
 
-def worker_dir(H, FULL, i):
-    """A copy of the project for the browser to render from (work/<id>/w<i>): its tools, and its media by hard link."""
-    w = H / f'w{i}'
-    if w.exists():
-        shutil.rmtree(w)
+def worker_dir(job, FULL, i):
+    """One independent working copy per browser, removed on exit."""
+    w = job.worker(i)
     (w / 'compositions').mkdir(parents=True)
     for f in ('hyperframes.json', 'package.json', 'meta.json'):
         shutil.copy2(FULL / f, w / f)
     shutil.copytree(FULL / 'tools', w / 'tools')
-    for src in (FULL / 'assets').rglob('*'):           # hard-link the media, it is large
-        dst = w / 'assets' / src.relative_to(FULL / 'assets')
-        if src.is_dir():
-            dst.mkdir(parents=True, exist_ok=True)
-        else:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            try: os.link(src, dst)
-            except OSError: shutil.copy2(src, dst)
+    # A hard link lets a worker write through to the project. Creating or removing
+    # it also changes the source file's NTFS change time and forces large rehashes
+    # on every later status poll. Only cache misses create a worker.
+    shutil.copytree(FULL / 'assets', w / 'assets')
     return w
 
 
-def raw_time(t, holds):
-    """A time of the project (with its added and removed stretches) -> the time of raw/cut.mp4 (as tools/make_clips.py)."""
-    c = 0
-    for at, d in sorted(holds):
-        if t >= at + c + d - 1e-6: c += d
-        elif t > at + c + min(d, 0): return at
-        else: break
-    return t - c
+raw_time = evidence.raw_time
 
 
 def facewin_stills(H, place, win, radius, K, edge=''):
     """The window's rings + shadow (full frame, transparent) and its rounded-corner mask, drawn once by headless Chrome."""
-    tag = '-' + hashlib.sha1(edge.encode()).hexdigest()[:8] if edge else ''   # a changed face.ring draws new stills
+    tag = '-' + evidence.digest([win, radius, edge])[:10]   # a changed face.ring draws new stills
     d = H / 'slices' / '_facewin' / f'{K}x{tag}'
     ring, mask = d / f'ring-{place}.png', d / f'mask-{place}.png'
     if not (ring.exists() and mask.exists()):
@@ -132,8 +134,8 @@ def facewin_stills(H, place, win, radius, K, edge=''):
 
 def card_stills(H, FULL, card, K):
     """A card slice's page (everything but his footage) and the rounded mask of the footage, drawn once by headless Chrome."""
-    page = FULL / card['html']
-    name = hashlib.sha1(page.read_bytes() + json.dumps([card[k] for k in ('x', 'y', 'w', 'h', 'r')]).encode()).hexdigest()[:12]
+    page = evidence.inside(FULL, card['html'])
+    name = hashlib.sha1(page.read_bytes() + card.get('assets', '').encode() + json.dumps([card[k] for k in ('x', 'y', 'w', 'h', 'r')]).encode()).hexdigest()[:12]
     d = H / 'slices' / '_cards' / f'{K}x'
     bg, mask = d / f'bg-{name}.png', d / f'mask-{name}.png'
     if not (bg.exists() and mask.exists()):
@@ -248,10 +250,104 @@ def run_watched(cmd, cwd, log, stall=25, first=60):
         return p.returncode
 
 
+# AAC can overshoot a pre-encode limiter. Reserve headroom while targeting
+# the card's -1 dBTP ceiling on the actual file.
+VOICE_LIMITER_DBTP = -1.8
+
+
+def measure(path, decode=False):
+    """The final run decodes the joined video and measures the encoded voice in the same pass."""
+    cmd = ["ffmpeg", "-nostats", "-xerror", "-hide_banner", "-i", str(path)]
+    if decode:
+        cmd += ["-map", "0:v:0", "-map", "0:a:0", "-fps_mode", "passthrough"]
+    cmd += ["-af", f"loudnorm=I=-14:TP={VOICE_LIMITER_DBTP}:LRA=11:print_format=json", "-f", "null", "-"]
+    report = subprocess.run(cmd, check=True, capture_output=True, text=True).stderr
+    result = json.loads(report[report.rindex("{"):report.rindex("}") + 1])
+    if not all(math.isfinite(float(result[k])) for k in ("input_i", "input_tp")):
+        raise ValueError("missing or non-measurable final audio")
+    return result
+
+
+def voice_options(voice, total, fps, *, final, precise):
+    """Match the final audio sample to the picture, including an incomplete AAC packet."""
+    # Preserve legacy review muxing. New 30 fps projects have a 48 kHz AAC-LC voice.
+    # A pilot can cut through an AAC packet. Limit that packet's presentation time
+    # without re-encoding any speech, including on the software-only route.
+    samples = round(total * 48000 / fps)
+    end = (["-t", f"{total / fps:.9f}", "-movie_timescale", "48000"] if precise
+           else ["-t", f"{total / fps:.4f}"])
+    acodec = ["-c:a", "copy"]
+    if precise and not final:
+        # Keep inner packets intact so a timestamp problem remains observable.
+        boundary = fr"if(gte(PTS+1024\,{samples})\,{samples}-PTS\,DURATION)"
+        acodec += ["-bsf:a", "setts=duration=" + boundary]
+    loudness = {}
+    if final:
+        j = measure(voice)
+        ln = (f"loudnorm=I=-14:TP={VOICE_LIMITER_DBTP}:LRA=11:measured_I={j['input_i']}:measured_TP={j['input_tp']}"
+              f":measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true")
+        ln += f",{finish.SAMPLE_CLOCK},atrim=end_sample={samples}"
+        acodec = ["-af", ln, "-ar", "48000", "-c:a", "aac", "-b:a", "256k"]
+        loudness = {"input_lufs": float(j["input_i"]), "target_lufs": -14, "target_dbtp": -1,
+                    "limiter_dbtp": VOICE_LIMITER_DBTP}
+    return [*acodec, *end], loudness
+
+
+def join(job, slices, store, fps, cache):
+    """One delivery path for NVENC and x264. Only a complete, measured join leaves staging."""
+    voice = job.home / "full/assets/voice.m4a"
+    total = sum(s["frames"] for s in slices)
+    proofs = []
+    if job.final:
+        for s in slices:
+            proofs.append({"key": s["key"], "frames": s["frames"], **evidence.output_record(s["mp4"])})
+    cache.check_join(slices, proofs)
+    lst = store / f"list-{job.rev}.txt"
+    lst.write_text("".join(f"file '{s['mp4'].name}'\n" for s in slices), encoding="utf8")
+    precise = job.final or (cache.strict and fps == 30)
+    audio, loudness = voice_options(voice, total, fps, final=job.final, precise=precise)
+    job.out.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=job.out.parent, prefix=".join-") as tmp:
+        out = Path(tmp) / job.out.name
+        subprocess.run(["ffmpeg", "-v", "error", "-n", "-f", "concat", "-safe", "1", "-i", str(lst),
+                        "-i", str(voice), "-map", "0:v", "-map", "1:a", "-c:v", "copy", *audio,
+                        "-movflags", "+faststart", str(out)], check=True)
+        measured = evidence.probe(out)
+        if precise:
+            job.record["audio_clock"] = finish.picture_clock(out, total, fps)
+            if job.final:
+                loudness["audio_clock"] = job.record["audio_clock"]
+        cache.check_join(slices, proofs)
+        if job.final:
+            actual = measure(out, decode=True)
+            loudness.update(lufs=float(actual["input_i"]), dbtp=float(actual["input_tp"]))
+            print(f"final {loudness['lufs']} LUFS, true peak {loudness['dbtp']} dBTP", flush=True)
+            if (abs(loudness["lufs"] - loudness["target_lufs"]) > 1
+                    or loudness["dbtp"] > loudness["target_dbtp"]):
+                raise ValueError("the encoded master missed the loudness or true peak limit. "
+                                 "Check the voice and limiter before retrying the join.")
+            for s, proof in zip(slices, proofs):
+                st = s["mp4"].stat()
+                if (st.st_size, st.st_mtime_ns) != (proof["size"], proof["mtime_ns"]):
+                    raise ValueError("slice changed during join")
+        chapters = Path(tmp) / job.chapters.name
+        retime = evidence.read(job.home / "full/tools/retime.json", [])
+        secs = evidence.read(job.home / "full/tools/sections.json")["sections"]
+        rows = []
+        for sec in secs:
+            start = sec["start"]
+            t = int(start + sum(add for at, add in retime if start > at + 1e-6))
+            stamp = f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
+            rows.append(f"{stamp} {sec['title']}\n")
+        chapters.write_text("".join(rows), encoding="utf8")
+        job.publish(out, chapters, measured, proofs, loudness)
+    print(f"joined {job.out}: {total} frames\nchapter list: {job.chapters}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run', help='work/<id>'); ap.add_argument('--rev', required=True)
-    ap.add_argument('--res', default='', help='hyperframes --resolution preset, e.g. 4k'); ap.add_argument('--dry', action='store_true')
+    ap.add_argument('--res', default='', choices=('', '4k'), help='hyperframes --resolution preset, e.g. 4k'); ap.add_argument('--dry', action='store_true')
     ap.add_argument('--jobs', type=int, default=0, help='ffmpeg slices at once (default: 2 at 1080p, 3 at 4K, the measured best)')
     ap.add_argument('--no-reel', action='store_true', help='render every designed slice on its own (the page route)')
     ap.add_argument('--no-gpu-decode', action='store_true', help='software decode and filters for every slice (still NVENC)')
@@ -262,13 +358,23 @@ def main():
     if a.background:
         global PRIO
         PRIO = 0x40 if os.name == 'nt' else 0; a.jobs = a.jobs or 1
-    H = Path(a.run).resolve(); FULL = H / 'full'
-    cfg = json.loads((FULL / 'tools' / 'video.json').read_text()); FPS = cfg.get('fps', 30)
     if 'h264_nvenc' not in subprocess.run(['ffmpeg', '-hide_banner', '-encoders'], capture_output=True, text=True).stdout:
         # No NVIDIA encoder on this machine: the software renderer does the same job, slower, and takes run, --rev, --res and --dry.
         print('no NVIDIA encoder here: rendering in software with render_slices_x264.py', flush=True)
         soft = [sys.executable, str(Path(__file__).with_name('render_slices_x264.py')), a.run, '--rev', a.rev] + (['--res', a.res] if a.res else []) + (['--dry'] if a.dry else [])
+        if a.partial: soft.append('--partial')
+        if a.background: soft.append('--background')
         sys.exit(subprocess.run(soft).returncode)
+    try:
+        with evidence.Render(evidence.run_dir(a.run), a, 'nvenc') as job:
+            render(a, job)
+    except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))
+
+
+def render(a, job):
+    H = job.home; FULL = H / 'full'
+    cfg = json.loads((FULL / 'tools' / 'video.json').read_text()); FPS = cfg.get('fps', 30)
     if FPS != 30: sys.exit('this renderer is for 30 fps projects; use render_slices_x264.py --no-ff')
     K = {'': 1, '4k': 2}[a.res]
     if not a.jobs: a.jobs = 2 if K == 1 else 3
@@ -276,27 +382,23 @@ def main():
     if r.returncode:
         sys.exit('the full build failed, nothing rendered:\n' + (r.stderr or r.stdout)[-1500:])
     slices = json.loads((FULL / 'tools' / 'slices.json').read_text())
+    job.prepare(slices, FPS)
     hp = FULL / 'tools' / 'holds.json'
     holds = json.loads(hp.read_text()) if hp.exists() else []
     store = H / 'slices' / f"nv-{a.res or '1080'}"; store.mkdir(parents=True, exist_ok=True)
     kind = lambda s: 'footage' if s.get('ff') else 'reel' if s.get('pg') and not s['pg']['moves'] and not a.no_reel else 'page'
     # Kept browser renders (reels/), found by the scene's pkey: {pkey: [reel file name, first frame, frames]}. A reel scene
     # whose page is here skips the browser and only gets its face window again (a re-cut, a moved window, a new ring).
-    reels = store / 'reels'; reels.mkdir(exist_ok=True); pidx_p = store / 'pages.json'
-    pidx = json.loads(pidx_p.read_text()) if pidx_p.exists() else {}
-    rframes = {}
-    def cached(pkey, n):
-        e = pidx.get(pkey)
-        if not e or e[2] != n: return None
-        f = reels / e[0]
-        if f.name not in rframes: rframes[f.name] = frames(f) if f.exists() else -1
-        return (f, e[1]) if rframes[f.name] >= e[1] + n else None
+    cache = SliceCache(store, K, FPS, frames)
+    reels = cache.reels
+    reels.mkdir(exist_ok=True)
+    pidx = cache.page_index()
     todo = []
     for s in slices:
         s['mp4'] = store / f"{s['key']}.mp4"; s['kind'] = kind(s)
-        if frames(s['mp4']) == s['frames']: continue
+        if cache.hit(s['mp4'], s['frames']): continue
         if s['kind'] == 'reel' and s['pg'].get('pkey'):
-            s['cached'] = cached(s['pg']['pkey'], s['frames'])
+            s['cached'] = cache.cached_page(s['pg']['pkey'], s['frames'])
             if s['cached']: s['kind'] = 'kept'
         todo.append(s)
     count = lambda k: sum(s['kind'] == k for s in todo)
@@ -308,7 +410,7 @@ def main():
         return
     # The clips designed scenes show (kit.mjs clipTag), at this render's size. Before the worker copy links the media.
     if (FULL / 'tools' / 'make_clips.py').exists() and json.loads((FULL / 'tools' / 'clips.json').read_text()):
-        r = subprocess.run([sys.executable, 'tools/make_clips.py'], cwd=FULL, capture_output=True, text=True, env={**os.environ, 'CLIP_SCALE': str(K)})
+        r = subprocess.run([sys.executable, 'tools/make_clips.py'], cwd=FULL, capture_output=True, text=True, env=job.clip_env(K))
         print('clips: ' + (r.stdout.strip().splitlines() or ['none'])[-1], flush=True)
         if r.returncode:
             sys.exit('make_clips.py failed, nothing rendered:\n' + (r.stdout + r.stderr)[-1500:])
@@ -324,11 +426,11 @@ def main():
         how = 'gpu'; rc = -1
         if not a.no_gpu_decode:
             rc = run_watched(slice_cmd(H, FULL, base, win, place, s['frame0'], s['frames'], K, cfg, tmp, True), FULL, log)
-        if rc != 0 or frames(tmp) != s['frames']:       # stalled, failed, or short: software decode and filters
-            how = 'cpu decode' if a.no_gpu_decode else 'cpu decode (gpu route: rc %d, %d frames)' % (rc, frames(tmp))
+        if rc != 0 or frames(tmp, K, FPS) != s['frames']:       # stalled, failed, or short: software decode and filters
+            how = 'cpu decode' if a.no_gpu_decode else 'cpu decode (gpu route: rc %d, %d frames)' % (rc, frames(tmp, K, FPS))
             rc = run_watched(slice_cmd(H, FULL, base, win, place, s['frame0'], s['frames'], K, cfg, tmp, False), FULL, log, stall=90, first=120)
-        got = frames(tmp); ok = rc == 0 and got == s['frames']
-        if ok: os.replace(tmp, s['mp4'])
+        got = frames(tmp, K, FPS); ok = rc == 0 and got == s['frames']
+        if ok: cache.publish(tmp, s['mp4'], got)
         dt = time.time() - t0
         with lock:
             spent['footage' if route == 'footage' else 'cut'] += dt
@@ -341,6 +443,8 @@ def main():
             try:
                 if t is None: return
                 encode(*t)
+            except Exception as exc:
+                with lock: bad.append(f"{t[0]['id']}: {exc}")
             finally:
                 tasks.task_done()
 
@@ -351,7 +455,7 @@ def main():
         """The designed slices: reels first (one HyperFrames call per REEL_FRAMES of video), then any moving-window slice."""
         res = f' --resolution {a.res}' if a.res else ''
         reel = [s for s in todo if s['kind'] == 'reel']; pages = [s for s in todo if s['kind'] == 'page']
-        w = worker_dir(H, FULL, 1) if reel or pages else None
+        w = worker_dir(job, FULL, 1) if reel or pages else None
         chunks, cur = [], []
         for s in reel:
             if cur and sum(x['frames'] for x in cur) + s['frames'] > REEL_FRAMES: chunks.append(cur); cur = []
@@ -363,21 +467,27 @@ def main():
             if log.exists(): log.unlink()
             rc = run(['node', 'tools/build.mjs', '--reel=' + ','.join(s['id'] for s in ch)], w, log)
             if rc == 0: rc = run(f'npx hyperframes render --quiet{res} {REEL_ARGS} -o "{out}"', w, log, HF_RUN_ENV)
-            got = frames(out); dt = time.time() - t0; spent['capture'] += dt
+            got = frames(out, K, FPS); dt = time.time() - t0; spent['capture'] += dt
             print(f"reel {i + 1}/{len(chunks)}: {len(ch)} slices, {got}/{want} frames  {dt:5.0f}s  {'ok' if rc == 0 and got in (want, want + 1) else 'FAILED rc=' + str(rc)}", flush=True)
             if rc or got not in (want, want + 1):
                 with lock: bad.extend(s['id'] for s in ch)
                 continue
             # Keep the browser render: a later run finds each scene in it by pkey (see `cached` above).
             kept = reels / (hashlib.sha1(','.join(s['pg'].get('pkey') or s['key'] for s in ch).encode()).hexdigest()[:16] + '.mp4')
-            os.replace(out, kept); out = kept
-            R = 0
+            pages_in_reel, offset = {}, 0
+            for s in ch:
+                key = s['pg'].get('pkey')
+                if key:
+                    pages_in_reel[key] = [kept.name, offset, s['frames']]
+                offset += s['frames']
+            cache.publish(out, kept, got, pages=pages_in_reel)
+            pidx.update(pages_in_reel)
+            cache.save_index()
+            offset = 0
             for s in ch:
                 pg = s['pg']
-                if pg.get('pkey'):
-                    with lock: pidx[pg['pkey']] = [kept.name, R, s['frames']]
-                tasks.put((s, page_base(out, R, (1920 * K, 1080 * K)), pg['win'], pg['place'], 'reel')); R += s['frames']
-            with lock: pidx_p.write_text(json.dumps(pidx, indent=0))
+                tasks.put((s, page_base(kept, offset, (1920 * K, 1080 * K)), pg['win'], pg['place'], 'reel'))
+                offset += s['frames']
         if JOIN_FIRST: tasks.join()
         if MOVE_REEL and pages and '--move-reel=' in (FULL / 'tools' / 'build.mjs').read_text(encoding='utf8'):
             mchunks, cur = [], []
@@ -392,7 +502,7 @@ def main():
                 if log.exists(): log.unlink()
                 rc = run(['node', 'tools/build.mjs', '--move-reel=' + ','.join(s['id'] for s in ch)], w, log)
                 if rc == 0: rc = run(f'npx hyperframes render --quiet{res} {REEL_ARGS} -o "{out}"', w, log, HF_RUN_ENV)
-                got = frames(out); dt = time.time() - t0; spent['capture'] += dt
+                got = frames(out, K, FPS); dt = time.time() - t0; spent['capture'] += dt
                 ok = rc == 0 and got in (want, want + 1)
                 print(f"move reel {i + 1}/{len(mchunks)}: {len(ch)} slices, {got}/{want} frames  {dt:5.0f}s  {'ok' if ok else 'FAILED rc=' + str(rc) + ', rendering them one by one'}", flush=True)
                 if not ok: alone += ch; continue
@@ -406,7 +516,7 @@ def main():
             rc = run(['node', 'tools/build.mjs', f"--range={s['start']},{s['end']}", '--no-voice'], w, log)
             if rc == 0: rc = run(f'npx hyperframes render --quiet{res} {REEL_ARGS} -o "{out}"', w, log, HF_RUN_ENV)
             spent['capture'] += time.time() - t0
-            if rc or frames(out) not in (s['frames'], s['frames'] + 1):
+            if rc or frames(out, K, FPS) not in (s['frames'], s['frames'] + 1):
                 with lock: bad.append(s['id'])
                 print(f"{s['id']:10s} page render FAILED rc={rc}", flush=True); continue
             tasks.put((s, page_base(out, 0, (1920 * K, 1080 * K)), None, None, 'page'))
@@ -427,42 +537,27 @@ def main():
     # 1080p: the reel took 609 s beside the footage jobs, 169 s on its own).
     gts = [threading.Thread(target=gpu_work) for _ in range(max(1, a.jobs))]
     [t.start() for t in gts]
-    tasks.join()
-    browser_work()
-    [tasks.put(None) for _ in gts]; [t.join() for t in gts]
-    unthrottle()
+    try:
+        tasks.join()
+        browser_work()
+    finally:
+        for _ in gts: tasks.put(None)
+        for t in gts: t.join()
+        unthrottle()
     for f in store.glob('_reel-*.mp4'): f.unlink()
     for f in store.glob('_page-*.mp4'): f.unlink()
     for f in store.glob('_mreel-*.mp4'): f.unlink()
-    # Kept browser renders no scene of today's build uses any more are deleted (a 4K reel is several GB).
-    if not bad and not a.partial:
-        live = {s['pg']['pkey'] for s in slices if s.get('pg') and s['pg'].get('pkey')}
-        pidx = {k: v for k, v in pidx.items() if k in live and (reels / v[0]).exists()}
-        pidx_p.write_text(json.dumps(pidx, indent=0))
-        used = {v[0] for v in pidx.values()}
-        for f in reels.glob('*.mp4'):
-            if f.name not in used: f.unlink()
+    if not bad:
+        if a.partial:
+            cache.save_index()
+        else:
+            cache.prune({s['pg']['pkey'] for s in slices if s.get('pg') and s['pg'].get('pkey')})
     if bad:
         sys.exit('failed slices: ' + ', '.join(sorted(bad)))
     if todo:
         print(f"rendered {len(todo)} slices in {time.time() - t00:.0f}s (browser capture {spent['capture']:.0f}s; ffmpeg job-seconds: "
               f"footage {spent['footage']:.0f}, cutting designed slices {spent['cut']:.0f})", flush=True)
-    lst = store / f'list-{a.rev}.txt'
-    lst.write_text(''.join(f"file '{s['mp4'].name}'\n" for s in slices))
-    out = H / 'out' / f'{H.name}-{a.rev}.mp4'; out.parent.mkdir(exist_ok=True)
-    total = sum(s['frames'] for s in slices)
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', str(lst), '-i', str(FULL / 'assets' / 'voice.m4a'),
-                    '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'copy', '-t', f'{total / FPS:.4f}', '-movflags', '+faststart', str(out)], check=True)
-    got = frames(out)
-    print(f'joined {out}: {got} frames, expected {total}' + ('' if got == total else '  <-- FRAME COUNT MISMATCH'), flush=True)
-    RETIME = json.loads((FULL / 'tools' / 'retime.json').read_text())
-    mapt = lambda t: t + sum(add for at, add in RETIME if t > at + 1e-6)
-    stamp = lambda t: f'{int(t) // 3600}:{int(t) % 3600 // 60:02d}:{int(t) % 60:02d}' if t >= 3600 else f'{int(t) // 60}:{int(t) % 60:02d}'
-    secs = json.loads((FULL / 'tools' / 'sections.json').read_text())['sections']
-    chapters = out.with_name(out.stem + '-chapters.txt')
-    chapters.write_text(''.join(f"{stamp(mapt(s['start']))} {s['title']}\n" for s in secs), encoding='utf8')
-    print(f'chapter list: {chapters}', flush=True)
-    if got != total: sys.exit(1)
+    join(job, slices, store, FPS, cache)
 
 
 if __name__ == '__main__':

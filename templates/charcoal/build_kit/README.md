@@ -9,11 +9,13 @@ HyperFrames stays 0.9.13. Every Python and `capture_docs.mjs` line runs from the
 | File | Does |
 |---|---|
 | `new_project.py` | Scaffolds `work/<id>/full` from the spine's output; `--check-face`; `--refresh-media` after a re-cut |
+| `writers.py` | [Prepare parallel chapter copies](../../../docs/v3/long.md#parallel-chapters) and sync updated timing with `--sync A B C`. The lead can collect checked chapters with `--integrate A B` |
 | `tools/kit.mjs`, `tools/build.mjs` | The look, the scene helpers, the build. Copied into each project |
 | `tools/local.mjs` | Empty: a project's own one-off helpers go in its copy |
 | `tools/make_clips.py` | Cuts the clips designed scenes show (`clipTag`). The renderers run it |
 | `capture_docs.mjs` | Real docs-page captures with measured sentences |
-| `storyboard.py` | The stills storyboard he approves graphics from |
+| `chapter_scope.py`, `assemble_chapters.py` | Check a partial build against its own page and bring the selected work into the episode |
+| `storyboard.py`, `storyboard.html` | A self-contained numbered storyboard with optional comparisons of distant moments |
 | `render_slices.py` | The renderer: slices on the GPU, joined by stream copy |
 | `render_slices_x264.py` | The same in software. For a machine with no NVIDIA card, and for projects with x264 slices already rendered (`work/1110-slop`'s final) |
 | `facewin_assets.mjs` | Draws the face window's ring and mask stills the renderers lay on with ffmpeg |
@@ -34,6 +36,8 @@ python templates/charcoal/build_kit/new_project.py <id> --crop W:H:X:Y --series 
 ```
 
 - `--check-face` writes `work/<id>/face-check.jpg`, the window as the video will show it, and stops. Black in the corners means the camera file has a mask baked in, and the crop cannot go wider than that mask; say so to Chase before building. The crop is a 4:5 rectangle of his real pixels: `1440:1800:1200:173` on 1109-fable (masked camera), `1728:2160:1056:0` on 1110-slop (clean camera, full height).
+New V3 projects load the local GSAP runtime copied from the pinned HyperFrames installation. Chapter previews use the same version offline.
+
 - The real run makes `work/<id>/full`: a copy of `tools/`, `hyperframes.json`, `package.json`, the fonts, `assets/face.mp4` (960x1200, 30 fps), `assets/voice.m4a` (the cut's audio, copied), `assets/words.json`, and `tools/video.json`, this video's settings. A ten-minute face clip takes a few minutes. It refuses to run on a project that already exists.
 - `--series label:count` feeds `ruleTitle`'s kicker (`// step 02 of 4`).
 - `--quick` [Chase, 2026-11-13] is the first run for a video whose cut he is still listening to: it needs only `cut_words.json` and `edl.json` (no rendered picture), takes about half a minute (a stand-in voice track is encoded from `edit.wav`), and leaves out the face track. Sections can be written and built at once. `--refresh-media` then makes the face track when `raw/cut.mp4` exists (no `--keep` needed the first time), and again with `--keep draft` on his approved cut.
@@ -61,13 +65,31 @@ npx hyperframes snapshot --at 12.5,31
 python templates/charcoal/build_kit/layout_gate.py work/<id>   # from the repo root, after a build: the layout check (--scenes a,b after a fix)
 ```
 
-A full build writes, besides the page: `tools/sections.json` (the chapters), `tools/slices.json` (one slice per scene: `key`, `frame0`, `frames`, and `ff` for a footage slice or `pg` for a designed one), `tools/clips.json` and `faces.json`. `--range=a,b`, `--reel=id,id` and `--no-voice` are what the renderer calls; you do not.
+A selected build (`--sections`) creates `tools/selection.json` for the writer’s joins, preview clips, layout and stills checks. The page and the map belong together. Use `frame0` and `frames` at 30 fps. The `start` and `end` fields are on the authoring clock. A full build writes, besides the page: `tools/sections.json` (the chapters), `tools/slices.json` (one slice per scene: `key`, `frame0`, `frames`, and `ff` for a footage slice or `pg` for a designed one), `tools/clips.json` and `faces.json`. `--range=a,b`, `--reel=id,id` and `--no-voice` are what the renderer calls; you do not.
 
 One frame rule everywhere: a scene that starts at t is first seen on frame ceil(t x 30).
 
 A slice's key is made from its scene page, the window place it uses (by value), its length, `video.json` `media_rev` and `STAGE_REV` in `build.mjs`. Bump `media_rev` when the footage under existing scenes changed; bump `STAGE_REV` only when `build.mjs` changes what every frame looks like.
 
 ## storyboard.py
+
+Use the existing row list. If seeing two or more moments together helps, add `threads` to the same JSON. Each entry names existing row numbers, starting at 1. Rows can belong to several groups. Use the filter to view them in story order and click a still to enlarge it. The full list retains its numbering. A comparison reuses the embedded images. No second snapshot pass or video render is needed.
+
+```json
+{
+  "title": "The demonstration",
+  "direction": "A clue in the opening gets its meaning when the real file opens.",
+  "sound": "Let the recorded voice carry the demonstration.",
+  "threads": [{"name": "The detail in the file", "rows": [1, 3]}],
+  "rows": [
+    {"title": "First glimpse", "at": [1.5]},
+    {"title": "The demonstration", "at": [42.8]},
+    {"title": "The discovery", "at": [90.2]}
+  ]
+}
+```
+
+`direction` and `sound` are optional viewer-facing copy. The private project brief stays out of the page. Include the spoken line, picture description and added wording for each row as usual. For existing stills, use `"stills": ["../stills/example.png"]` within this project. A timed capture uses the pinned local runtime and its own empty directory so an earlier still cannot mask a missing one.
 
 ```bash
 python templates/charcoal/build_kit/storyboard.py work/<id> --name storyboard-v1
@@ -102,7 +124,7 @@ python templates/charcoal/build_kit/render_slices.py work/<id> --rev final --res
 python templates/charcoal/build_kit/to_player.py work/<id> work/<id>/out/<id>-v1.mp4 --rev v1 [--until 128.72]
 ```
 
-Then serve `work/<id>/v2/editorial` with `tools/beat_review_v2/server.py` (a `.claude/launch.json` entry with its own port, like `beat-review-v2-1110-slop`) and open `http://localhost:<port>/?skin=wide`. With `full/tools/segments.json` present the player shows one beat per segment; `--sentences` gives one per sentence. He pauses, presses N and types; notes land in `work/<id>/notes.jsonl`, bound to the word under the playhead. This load is a stand-in: Approve is off, and his approval is taken in chat.
+Follow [render and review](../../../docs/v3/long.md#render-and-review) and [the listener](../../../.claude/skills/claude-edit/application.md). Serve `work/<id>/v2/editorial` with `tools/beat_review_v2/server.py` and use its printed session URL with `?skin=wide`. Segment titles come from `full/tools/segments.json`. Use `--sentences` for sentence-level beats. Notes stay attached to the word under the playhead. `--until` narrows the beat list and limits acceptance to a pilot. A click records the decision for the current scope. Only [approval of the complete picture](../../../docs/v3/long.md#the-decision) can authorize a final. A valid click needs no chat repeat.
 
 ## face_track.py and timing repairs
 
@@ -127,11 +149,13 @@ face_track.splice(base, "../raw/cam_cut.mp4", crop, [dict(at=o["at"], n=o["n"], 
 python templates/charcoal/build_kit/render_slices.py work/<id> --rev final --res 4k
 ```
 
-**Draw the 4K slices during his review** [Chase, 2026-11-20: "we should always do that"]. As soon as a review version is in the player, start `render_slices.py work/<id> --rev 4k-<rev> --res 4k` in the background at full priority. Slices are cached by key, so:
+**Draw the 4K slices during his review** [Chase, 2026-11-20: "we should always do that"]. When the review opens, start `render_slices.py work/<id> --rev 4k-<rev> --res 4k` at normal priority. For a pilot include `--partial`. Add `--background` only when Chase is recording. Reuse slices by key.
 - a scene he leaves alone is drawn at 4K once and re-used by the final;
 - a scene he changes gets a new key; only its 4K drawing is wasted;
 - a note round comes first: if the 4K run still holds `gpu_lock` when his notes are ready, stop it, render his review version, then start the 4K run again (it skips every slice already in `slices/nv-4k`);
-- on his approval, run the command below: it draws only what changed since the last 4K pass and joins. The `4k-<rev>` file is never sent; delete it after the final.
+- On his approval of this complete review, run the final command above. It draws only what changed since the last 4K pass and joins. Keep the speculative `4k-<rev>` file private.
+**One final, at -14 LUFS** [Chase, 2026-11-27: "the only copy that gets made is this like properly tuned volume copy"]. A `--rev final*` join masters the voice with two-pass loudnorm. It targets -14 LUFS and checks the encoded file against a -1 dBTP ceiling. The internal -1.8 dBTP limit leaves room for AAC overshoot. Review renders keep the voice as recorded. No separate louder copy is made or offered.
+
 Why: 1119-neon's final drew 25,000 designed frames at 4K in the browser, 31 min after his approval (browser capture 1,708 s of 1,831 s).
 
 The same page at twice the density, 3840x2160 at 30 fps. Before sending: the joined frame count matches, `ffmpeg -v error -i <file> -f null -` decodes the whole file with no output, and a frame from every chapter has been looked at. Any image shown larger than its source needs a denser source first, or it is soft at 4K.

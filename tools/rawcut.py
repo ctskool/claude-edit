@@ -18,8 +18,11 @@ fresh edl.json without his changes; `render` then refuses until `python tools/cu
 page) has carried them onto it, or --ignore-review is passed.
 
 Camera files (OBS Source Record filter on the camera, named CAMERA-<YYYY-MM-DD hh-mm-ss>.mkv next to the take): `session`
-pairs each take with the CAMERA file started within 5 s of it, measures the frame offset by matching face-cam motion in the
-take's bottom half against the camera (one fixed lag per take; Source Record starts a few frames late), and `render` then
+pairs each take with the CAMERA file started within 5 s of it and measures the frame offset (one fixed lag per take; Source
+Record starts a few frames late). It matches the mic audio both files carry (Source Record "Different Audio" = Mic/Aux, on
+since 2026-11-10), so the camera can be hidden in the take; a CAMERA file without audio falls back to matching face-cam
+motion in the take's bottom half, which needs his face visible there. The CAMERA file must record at the take's frame
+rate (Source Record Framerate = canvas rate, never a divisor). `render` then
 also writes <raw_dir>/cam_cut.mp4 - the clean 4K camera cut on exactly the same frames as cut.mp4. prep_source.py picks
 cam_cut.mp4 up automatically for the face crops. --no-camera skips all of it.
 
@@ -35,6 +38,8 @@ Session timeline: take files back to back, each file's length = its VIDEO length
 file is shifted by its stream start offset and padded/trimmed to that length, so frame n and audio sample n/fps*48000
 always line up. A keep never spans two files.
 
+Cut + verify logic ported (Windows, faster-whisper, NVENC) from the Creator Skill Pack's cut stage
+(explainer-panel-reel scripts 02-05).
 """
 import argparse
 import difflib
@@ -42,16 +47,26 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import wave
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+from pathlib import Path
+
+if __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cut_binding
+from paths import runtime_python
+from edit_files import exclusive, write_json, write_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MATTE_PY = sys.executable
+MATTE_PY = runtime_python(os.path.dirname(HERE), "matte")
 SR = 48000
 FILL = {"um", "uh", "erm", "er", "ah", "hmm", "mm", "uhm", "umm"}
 # Bias Whisper toward verbatim output (fillers, repeats) so failed takes stay visible.
@@ -64,7 +79,7 @@ def load(d, name, default=None):
 
 
 def save(d, name, obj):
-    json.dump(obj, open(os.path.join(d, name), "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    write_json(os.path.join(d, name), obj)
 
 
 def norm(s):
@@ -76,25 +91,25 @@ def ffprobe(path, *args):
                                      check=True, capture_output=True, text=True).stdout)
 
 
-# Two speed-ups, read once per process; with both off (=0) every step runs exactly as before. On by default only on Windows, where they
-# were measured (2026-11-29); elsewhere each is off unless its variable is 1.
+# Session probing and queue overlap are on by default. Set the corresponding flag to 0 for the original route.
+# RAWCUT_DIRECT_FRAMES=0 bypasses the direct GPU handoff on qualifying V3 sources.
 # RAWCUT_FAST_SESSION=1: `session` asks ffprobe once per file (streams with packets counted + the format's start and
 #   duration) instead of up to five times, probes every take and CAMERA file and pulls each take's audio at the same time,
 #   then runs the same steps on those answers. session.json, a48.wav and a16.wav come out the same.
 # RAWCUT_OVERLAP_RENDER=1: `render` queues the cam_cut.mp4 pieces right behind the cut.mp4 pieces in one pool of the same
 #   size (4, or 2 with --low: never more encodes at once than before), so the camera pieces start while cut.mp4 is still
 #   finishing, being joined and counted. Same pieces, same joins, same files.
-FAST_SESSION = os.environ.get("RAWCUT_FAST_SESSION", "1" if sys.platform == "win32" else "0") != "0"  # [Chase, 2026-11-29]; =0 is the old path
+FAST_SESSION = os.environ.get("RAWCUT_FAST_SESSION", "1" if sys.platform == "win32" else "0") != "0"
 OVERLAP_RENDER = os.environ.get("RAWCUT_OVERLAP_RENDER", "1" if sys.platform == "win32" else "0") != "0"
 _PROBED = {}
 
 
 def probe_once(path):
-    """RAWCUT_FAST_SESSION: everything session() reads about a file, from one ffprobe, kept for the run."""
+    """RAWCUT_FAST_SESSION: everything session() and audio_track() read about a file, from one ffprobe, kept for the run."""
     key = os.path.abspath(path)
     if key not in _PROBED:
         _PROBED[key] = ffprobe(path, "-count_packets", "-show_entries",
-                               "stream=index,codec_type,width,height,r_frame_rate,nb_read_packets,start_time"
+                               "stream=index,codec_type,codec_name,pix_fmt,field_order,width,height,r_frame_rate,nb_read_packets,start_time"
                                ":format=start_time,duration")
     return _PROBED[key]
 
@@ -104,10 +119,77 @@ def first_stream(path, kind):
     return [s for s in probe_once(path)["streams"] if s.get("codec_type") == kind][:1]
 
 
-def take_audio(f):
-    """The take's whole audio as 48 kHz stereo s16 (session's decode)."""
+def _decode48(f):
     return subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-vn", "-ac", "2", "-ar", str(SR), "-f", "s16le", "-"],
                           check=True, capture_output=True).stdout
+
+
+def find_main_audio(take):
+    """OBS's main-output file of the same take (DELETE-ME-<timestamp>...), when the take itself is a Source Record
+    file. 2026-12-03: Source Record files (SCREEN-*, CAMERA-*) carried a crackle in the voice that the main output of
+    the same take did not have, on three takes in a row, so the voice always comes from the main output when it is
+    there."""
+    import datetime as dt
+    stamp = lambda s: dt.datetime.strptime(re.search(r"\d{4}-\d\d-\d\d \d\d-\d\d-\d\d", s).group(0), "%Y-%m-%d %H-%M-%S")
+    name = os.path.basename(take)
+    if name.upper().startswith("DELETE-ME"):
+        return None
+    try:
+        t = stamp(name)
+    except AttributeError:
+        return None
+    best = None
+    for f in os.listdir(os.path.dirname(take)):
+        if f.upper().startswith("DELETE-ME") and f.lower().endswith((".mkv", ".mp4", ".mov")):
+            try:
+                d = abs((stamp(f) - t).total_seconds())
+            except AttributeError:
+                continue
+            if d <= 5 and (best is None or d < best[0]):
+                best = (d, os.path.join(os.path.dirname(take), f))
+    return best[1] if best else None
+
+
+def take_audio(f):
+    """The take's whole audio as 48 kHz stereo s16 (session's decode). When the take has a DELETE-ME main-output file
+    beside it, the voice is taken from that file, lined up to this take's own audio to the sample and level-matched,
+    so every time in the session stays the same. Seconds where the main output is much louder than the take (desktop
+    sound mixed into it) keep the take's own audio. RAWCUT_OWN_AUDIO=1 turns this off."""
+    own = _decode48(f)
+    main = None if os.environ.get("RAWCUT_OWN_AUDIO") else find_main_audio(f)
+    if not main:
+        return own
+    try:
+        from scipy.signal import correlate
+        A = np.frombuffer(own, np.int16).reshape(-1, 2); B = np.frombuffer(_decode48(main), np.int16).reshape(-1, 2)
+        lags = []
+        for k in range(1, 8):                                         # seven 20 s windows across the take
+            s0 = int(len(A) * k / 8); a = A[s0:s0 + 20 * SR].mean(1); b0 = max(0, s0 - SR)
+            b = B[b0:b0 + len(a) + 2 * SR].mean(1)
+            if len(a) < 5 * SR or len(b) <= len(a) or np.abs(a).mean() < 30:
+                continue
+            c = correlate(b, a, mode="valid", method="fft"); i = int(c.argmax())
+            q = c[i] / (np.sqrt((a ** 2).sum() * (b[i:i + len(a)] ** 2).sum()) + 1e-9)
+            if q > 0.9:
+                lags.append(b0 + i - s0)
+        if len(lags) < 3 or max(lags) - min(lags) > 48:
+            raise ValueError(f"no steady match (lags {lags})")
+        L = int(np.median(lags)); out = A.astype(np.float32).copy()
+        lo, hi = max(0, -L), min(len(A), len(B) - L)                  # A[n] ~ B[n + L]
+        seg = B[lo + L:hi + L].astype(np.float32)
+        ref = A[lo:hi].mean(1).astype(np.float32); sm = seg.mean(1)
+        g = float((ref * sm).sum() / ((sm * sm).sum() + 1e-9)); seg *= g
+        n = (hi - lo) // SR; e = lambda x: np.sqrt((x[:n * SR].reshape(n, SR) ** 2).mean(1)) + 1.0
+        keep_own = np.repeat(e(sm * g) > 2.0 * e(ref), SR)            # main > +6 dB over the take: desktop sound in it
+        keep_own = np.convolve(np.r_[keep_own, np.zeros(hi - lo - n * SR)].astype(np.float32), np.ones(960) / 960, "same")[:, None]
+        out[lo:hi] = seg * (1 - keep_own) + out[lo:hi] * keep_own
+        print(f"         voice from {os.path.basename(main)} (main output; {L:+d} samples, {20 * np.log10(g):+.1f} dB, "
+              f"{int(keep_own.sum() / SR)} s kept from the take because of desktop sound)")
+        return np.clip(np.round(out), -32768, 32767).astype("<i2").tobytes()
+    except Exception as ex:
+        print(f"         WARNING: could not take the voice from {os.path.basename(main)} ({ex}); using the take's own audio. "
+              "Source Record audio has crackled before: listen before cutting.")
+        return own
 
 
 def read_wav(path):
@@ -210,18 +292,54 @@ def motion(path, vf, secs=60):
     W, H = 96, 82
     cmd = ["ffmpeg", "-v", "error", "-hwaccel", "cuda", "-t", str(secs), "-i", path, "-fps_mode", "passthrough", "-vf",
            f"{vf},scale={W}:{H},format=gray", "-f", "rawvideo", "-"]
-    if sys.platform == "darwin":                                     # a Mac decodes on VideoToolbox, not CUDA
-        cmd[cmd.index("cuda")] = "videotoolbox"
     r = subprocess.run(cmd, capture_output=True)
     if r.returncode:
-        r = subprocess.run([c for c in cmd if c not in ("-hwaccel", "cuda", "videotoolbox")], capture_output=True, check=True)
+        r = subprocess.run([c for c in cmd if c not in ("-hwaccel", "cuda")], capture_output=True, check=True)
     F = np.frombuffer(r.stdout, np.uint8).reshape(-1, H, W).astype(np.float32)
     m = np.abs(np.diff(F, axis=0)).mean((1, 2))
     return (m - m.mean()) / (m.std() + 1e-9)
 
 
+def audio_track(path, secs=90, sr=8000):
+    """Mono audio of the first `secs` (None if the file has no audio stream) and the time of its first sample on the
+    file's video clock (OBS: audio starts ~21 ms before the first video frame)."""
+    if FAST_SESSION:
+        a = first_stream(path, "audio")
+    else:
+        a = ffprobe(path, "-select_streams", "a:0", "-show_entries", "stream=start_time")["streams"]
+    if not a:
+        return None, 0.0
+    if FAST_SESSION:
+        v = first_stream(path, "video")[0]
+    else:
+        v = ffprobe(path, "-select_streams", "v:0", "-show_entries", "stream=start_time")["streams"][0]
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-t", str(secs), "-vn", "-ac", "1", "-ar", str(sr),
+                          "-f", "s16le", "-"], capture_output=True).stdout
+    return np.frombuffer(raw, np.int16).astype(np.float32) / 32768, float(a[0].get("start_time", 0)) - float(v.get("start_time", 0))
+
+
+def sync_audio(take, cam, fps, max_lag=180, sr=8000):
+    """Frame lag (take frame = camera frame + lag) from the mic audio both files carry: (lag, match, sub-frame residual)
+    or None when either file is silent. Since 2026-11-10 the Source Record filter records Mic/Aux into the CAMERA file, so
+    this works with the camera hidden in the take (screen-only take); older CAMERA files hold digital silence (-91 dB)."""
+    xt, ot = audio_track(take, sr=sr); xc, oc = audio_track(cam, sr=sr)
+    level = lambda x: 20 * np.log10(np.sqrt((x ** 2).mean()) + 1e-9)
+    if xt is None or xc is None or min(len(xt), len(xc)) < 2 * sr or level(xt) < -60 or level(xc) < -60:
+        return None
+    N = 1 << (len(xt) + len(xc) - 1).bit_length()
+    cc = np.fft.irfft(np.fft.rfft(xt, N) * np.conj(np.fft.rfft(xc, N)), N)   # cc[k] = sum xt[i + k] * xc[i]
+    K = int(max_lag / fps * sr)
+    lags = np.r_[np.arange(0, K + 1), np.arange(-K, 0)]; vals = np.r_[cc[:K + 1], cc[N - K:]]
+    k = int(lags[np.argmax(vals)])
+    a, b = xt[max(0, k):], xc[max(0, -k):]; n = min(len(a), len(b))
+    match = float(np.dot(a[:n], b[:n]) / (np.linalg.norm(a[:n]) * np.linalg.norm(b[:n]) + 1e-12))
+    secs = k / sr + ot - oc                       # take time - camera time of the same sound, on each file's video clock
+    return int(round(secs * fps)), match, secs * fps - round(secs * fps)
+
+
 def sync_camera(take, cam, max_lag=180):
-    """Frame lag so that take frame = camera frame + lag, from face motion (take's bottom half vs camera centre)."""
+    """Frame lag so that take frame = camera frame + lag, from face motion (take's bottom half vs camera centre).
+    Needs his face visible in the take's bottom half; a screen-only take gives a meaningless low match."""
     mm = motion(take, "crop=iw:ih*0.46:0:ih*0.54")
     cm = motion(cam, "crop=iw*0.5:ih:iw*0.25:0")
     best = (-9, 0)
@@ -232,17 +350,110 @@ def sync_camera(take, cam, max_lag=180):
     return best[1], best[0]
 
 
+def keep_history(directory, names, *, retire=False):
+    """Preserve edits before a change of timeline. No symlinks and no recursive moves."""
+    d = Path(directory)
+    paths = [d / name for name in names if (d / name).is_file()]
+    if not paths:
+        return
+    history = d / "_history"
+    if history.resolve() != history.absolute() or any(p.resolve() != p.absolute() for p in paths):
+        raise ValueError("refusing redirected session history")
+    history.mkdir(exist_ok=True)
+    target = Path(tempfile.mkdtemp(prefix="timeline-", dir=history))
+    for path in paths:
+        if retire:
+            os.replace(path, target / path.name)
+        else:
+            shutil.copy2(path, target / path.name)
+    print(f"previous timeline saved in {target}")
+
+
+def compatible_session(previous, record):
+    """Compare an unchanged early V3 take in its original schema, without moving the user's decisions."""
+    if not previous:
+        return record
+    old = previous.get("media_stamps")
+    if not isinstance(old, dict) or not old or not all(isinstance(s, list) and len(s) == 2 for s in old.values()):
+        return record
+    compatible = dict(record, media_stamps={p: rev[:2] for p, rev in record["media_stamps"].items()})
+    if "audio_hashes" not in previous:
+        compatible.pop("audio_hashes")
+    if cut_binding.layout_id(previous) != cut_binding.layout_id(compatible):
+        return record
+    # Old sessions have no format hint. Preserve the exact input digest for an
+    # unchanged recording. A real sync or camera update still invalidates the cut.
+    def legacy_row(row):
+        row = {k: v for k, v in row.items() if k != "video_format"}
+        if row.get("camera"):
+            row["camera"] = legacy_row(row["camera"])
+        return row
+    if dict(compatible, files=[legacy_row(r) for r in record["files"]]) == previous:
+        return previous
+    return compatible
+
+
+def install_session(directory, record, audio, *, captured=None):
+    d = Path(directory)
+    m16 = audio.mean(1)[:: SR // 16000]
+    with tempfile.TemporaryDirectory(prefix=".session-", dir=d) as temp:
+        write_wav(os.path.join(temp, "a48.wav"), audio, SR)
+        write_wav(os.path.join(temp, "a16.wav"), m16, 16000)
+        bound = cut_binding.v3(d)
+        if bound:
+            record = dict(record, audio_hashes=cut_binding.audio_hashes(temp))
+        with exclusive(d / ".cut-review.lock"):
+            previous = load(d, "session.json")
+            if bound:
+                record["media_stamps"] = cut_binding.source_stamps(record)
+                if captured is not None and (any(captured.get(p) != rev for p, rev in record["media_stamps"].items())
+                                             or any(cut_binding.media_revision(p) != rev for p, rev in captured.items()
+                                                    if p not in record["media_stamps"])):
+                    raise ValueError("recording changed during session preparation. Retry with the finished take.")
+                same_audio = (bool(previous) and all((d / name).is_file() for name in record["audio_hashes"])
+                              and record["audio_hashes"] == cut_binding.audio_hashes(d))
+                if same_audio:
+                    record = compatible_session(previous, record)
+                same = previous and cut_binding.layout_id(previous) == cut_binding.layout_id(record)
+                if not same:
+                    # Remove old indices before installing any new recording. A retry cannot
+                    # bind another take's script, seconds, review or approval to this one.
+                    keep_history(d, ("words.json", "words.txt", "words.whisper.json", "drops.json",
+                                     "cut_review.json", "edl.json", "cuts.json", "cut_words.json",
+                                     "edl.auto.json", "cut_words.auto.json", "cuts.auto.json",
+                                     "verify_words.json", "edit.txt", "rendered.json", "session.json"),
+                                 retire=True)
+                elif same_audio:
+                    # A refresh of the same recording preserves manual word timing and approvals.
+                    if record != previous:
+                        save(d, "session.json", record)
+                    return
+            for name in ("a48.wav", "a16.wav"):
+                os.replace(os.path.join(temp, name), d / name)
+            save(d, "session.json", record)
+
+
+def video_format(stream):
+    return [stream.get(k) for k in ("codec_name", "pix_fmt", "field_order")]
+
+
 def session(a):
     os.makedirs(a.dir, exist_ok=True)
     files, audio, frames0, fps0, size0 = [], [], 0, None, None
     pulled = {}
+    paths = [os.path.abspath(f) for f in a.files]
+    cams = {} if a.no_camera else {p: find_camera(p) for p in paths}
+    captured = None
+    if cut_binding.v3(a.dir):
+        inputs = set(paths) | set(cams.values())
+        if FAST_SESSION:
+            inputs.update(map(find_main_audio, paths))
+        captured = {p: cut_binding.media_revision(p) for p in inputs if p}
     if FAST_SESSION:                                                  # every probe and every take's audio at once
-        paths = [os.path.abspath(f) for f in a.files]
-        cams = [] if a.no_camera else [c for c in map(find_camera, paths) if c]
         with ThreadPoolExecutor(4) as ex:
             got = ex.map(lambda p: (p, ffprobe(p, "-count_packets", "-show_entries",
-                                               "stream=index,codec_type,width,height,r_frame_rate,nb_read_packets,start_time"
-                                               ":format=start_time,duration")), list(dict.fromkeys(paths + cams)))
+                                               "stream=index,codec_type,codec_name,pix_fmt,field_order,width,height,r_frame_rate,nb_read_packets,start_time"
+                                               ":format=start_time,duration")), list(dict.fromkeys(paths + [c for c in cams.values() if c])))
             sound = {p: ex.submit(take_audio, p) for p in dict.fromkeys(paths)}
             _PROBED.update(got)
             pulled = {p: fu.result() for p, fu in sound.items()}
@@ -254,7 +465,7 @@ def session(a):
             fmt0 = float(probe_once(f)["format"].get("start_time", 0))
         else:
             v = ffprobe(f, "-select_streams", "v:0", "-count_packets", "-show_entries",
-                        "stream=width,height,r_frame_rate,nb_read_packets,start_time")["streams"][0]
+                        "stream=codec_name,pix_fmt,field_order,width,height,r_frame_rate,nb_read_packets,start_time")["streams"][0]
             au = ffprobe(f, "-select_streams", "a:0", "-show_entries", "stream=start_time")["streams"][0]
             fmt0 = float(ffprobe(f, "-show_entries", "format=start_time")["format"].get("start_time", 0))
         num, den = map(int, v["r_frame_rate"].split("/")); fps = num / den; n = int(v["nb_read_packets"])
@@ -278,34 +489,54 @@ def session(a):
         if a.pic_delay:
             files[-1]["pic_delay"] = a.pic_delay
         print(f"take {len(files):2d}  {os.path.basename(f)}  {n / fps:7.2f}s  at {frames0 / fps:7.2f}s")
-        cam = None if a.no_camera else find_camera(f)
+        if captured is not None:
+            files[-1]["video_format"] = video_format(v)
+        cam = cams.get(f)
         if cam:
             if FAST_SESSION:
                 cv = first_stream(cam, "video")[0]
                 cf0 = float(probe_once(cam)["format"].get("start_time", 0))
             else:
                 cv = ffprobe(cam, "-select_streams", "v:0", "-count_packets", "-show_entries",
-                             "stream=width,height,r_frame_rate,nb_read_packets,start_time")["streams"][0]
+                             "stream=codec_name,pix_fmt,field_order,width,height,r_frame_rate,nb_read_packets,start_time")["streams"][0]
                 cf0 = float(ffprobe(cam, "-show_entries", "format=start_time")["format"].get("start_time", 0))
             cn, cd = map(int, cv["r_frame_rate"].split("/"))
-            if cn / cd != fps:
-                sys.exit(f"{cam}: {cn / cd:g} fps but the take is {fps:g} fps; set the Source Record frame rate to match")
-            lag, corr = sync_camera(f, cam)
-            files[-1]["camera"] = {"path": cam, "lag": lag, "corr": round(corr, 3), "frames": int(cv["nb_read_packets"]),
-                                   "size": [cv["width"], cv["height"]],
+            # Source Record's frame-rate divisor keeps the 60/1 header but writes every 2nd frame: count the real rate
+            cdur = probe_once(cam)["format"]["duration"] if FAST_SESSION else ffprobe(cam, "-show_entries", "format=duration")["format"]["duration"]
+            real = int(cv["nb_read_packets"]) / max(1e-6, float(cdur))
+            if cn / cd != fps or abs(real - fps) > 0.1 * fps:
+                sys.exit(f"{cam}: {real:.1f} fps ({cn / cd:g} in the header) but the take is {fps:g} fps; "
+                         "set the Source Record filter's Framerate to the canvas rate")
+            au = sync_audio(f, cam, fps)
+            if au and au[1] >= 0.5:
+                lag, corr, how = au[0], au[1], "audio"
+            else:
+                lag, corr = sync_camera(f, cam); how = "motion"
+            files[-1]["camera"] = {"path": cam, "lag": lag, "corr": round(corr, 3), "sync": how,
+                                   "frames": int(cv["nb_read_packets"]), "size": [cv["width"], cv["height"]],
                                    "seek_off": round(float(cv.get("start_time", 0)) - cf0, 6)}
+            if captured is not None:
+                files[-1]["camera"]["video_format"] = video_format(cv)
+            note = ""
+            if corr < 0.5:
+                note = ("  <-- WEAK: the CAMERA file has no mic audio and the take has no face to match; check by eye"
+                        if how == "motion" else "  <-- WEAK, check by eye")
+            elif how == "audio" and abs(au[2]) > 0.35:
+                note = f"  (true offset {lag + au[2]:+.2f} frames: up to half a frame of lip sync either way)"
             print(f"         camera {os.path.basename(cam)} {cv['width']}x{cv['height']}: take frame = camera frame "
-                  f"{lag:+d} (motion match {corr:.2f}{'  <-- WEAK, check by eye' if corr < 0.5 else ''})")
+                  f"{lag:+d} ({how} match {corr:.2f}{note})")
         frames0 += n
-    A = np.concatenate(audio)
-    write_wav(os.path.join(a.dir, "a48.wav"), A, SR)
-    m16 = A.mean(1)[:: SR // 16000]                                   # 48k -> 16k (speech band, fine for ASR/voicing)
-    write_wav(os.path.join(a.dir, "a16.wav"), m16, 16000)
-    save(a.dir, "session.json", {"fps": fps0, "width": size0[0], "height": size0[1], "frames": frames0, "files": files})
+    record = {"fps": fps0, "width": size0[0], "height": size0[1], "frames": frames0, "files": files}
+    install_session(a.dir, record, np.concatenate(audio), captured=captured)
     print(f"session: {len(files)} takes, {frames0 / fps0:.1f}s at {fps0:g} fps, {size0[0]}x{size0[1]}")
 
 
 def sync(a):
+    with exclusive(Path(a.dir) / ".cut-review.lock"):
+        return _sync(a)
+
+
+def _sync(a):
     """Lip sync: the picture can run behind the voice (camera capture delay; 1116-yogurt measured ~85 ms on hard b/p
     sounds, 2026-11-16). Stored per take as pic_delay; render takes every frame that much later, the cut review page
     shows the same, and word times do not move. Re-render after changing it."""
@@ -323,15 +554,28 @@ def file_of(S, t):
 
 def transcribe(a):
     S = load(a.dir, "session.json")
+    audio_stamp = cut_binding.stamp(Path(a.dir) / "a16.wav")
+    if not S or (S.get("audio_hashes") and S["audio_hashes"]["a16.wav"] != cut_binding.sha(Path(a.dir) / "a16.wav")):
+        raise ValueError("restore or rebuild the session before transcription")
     x, _ = read_wav(os.path.join(a.dir, "a16.wav"))
     words = whisper(x[:, 0], a.model)
-    save(a.dir, "words.json", words)
-    if subprocess.run([MATTE_PY, os.path.join(HERE, "align_words.py"), os.path.join(a.dir, "a16.wav"),
-                       os.path.join(a.dir, "words.json")]).returncode == 0:
-        words = load(a.dir, "words.json")
-    else:
-        print("!!! alignment failed; keeping Whisper's word times", file=sys.stderr)
-    write_words_txt(a.dir, S, words)
+    with tempfile.TemporaryDirectory(prefix=".transcript-", dir=a.dir) as tmp:
+        save(tmp, "words.json", words)
+        if subprocess.run([MATTE_PY, os.path.join(HERE, "align_words.py"), os.path.join(a.dir, "a16.wav"),
+                           os.path.join(tmp, "words.json")]).returncode == 0:
+            words = load(tmp, "words.json")
+        else:
+            print("!!! alignment failed; keeping Whisper's word times", file=sys.stderr)
+        with exclusive(Path(a.dir) / ".cut-review.lock"):
+            if load(a.dir, "session.json") != S or audio_stamp != cut_binding.stamp(Path(a.dir) / "a16.wav"):
+                raise ValueError("session changed during transcription. Retry on the current recording.")
+            prior = load(a.dir, "words.json")
+            if prior and prior != words and cut_binding.v3(a.dir):
+                keep_history(a.dir, ("words.json", "words.txt", "words.whisper.json", "drops.json"))
+            save(a.dir, "words.json", words)
+            if (Path(tmp) / "words.whisper.json").is_file():
+                os.replace(Path(tmp) / "words.whisper.json", Path(a.dir) / "words.whisper.json")
+            write_words_txt(a.dir, S, words)
     print(f"{len(words)} words over {len(S['files'])} takes. Script ([word index, session time] per line):\n")
     start, cur = 0, -1
     for i, (t, s, e) in enumerate(words):
@@ -414,6 +658,8 @@ def runons(rms, words, keeps_s, floor=-40.0, min_run=0.15, dip=8):
 
 def write_words_txt(d, S, words):
     with open(os.path.join(d, "words.txt"), "w", encoding="utf-8") as f:
+        if cut_binding.v3(d):
+            f.write(f"transcript: {cut_binding.word_id(words, S)}  (for drops.json, after checking the word ranges)\n")
         cur = -1
         for i, (t, s, e) in enumerate(w[:3] for w in words):
             k = file_of(S, s)
@@ -424,12 +670,19 @@ def write_words_txt(d, S, words):
 
 
 def move(a):
+    with exclusive(Path(a.dir) / ".cut-review.lock"):
+        return _move(a)
+
+
+def _move(a):
     """Move session seconds [--from, --to) so they start at --before: a block he filmed out of place (a sponsor read
     recorded at the end). The session becomes the same files in pieces, in the new order: session.json gets one entry per
     piece ("first" = the piece's first frame inside its file), a48/a16 and words.json are rearranged to match, and every
     later step (cut, the review page, render) works on the new order with no other change. Run it after `transcribe`
     and before writing drops.json: word indexes change. The originals are kept as *.pre-move.*"""
     S = load(a.dir, "session.json"); FPS = S["fps"]; words = load(a.dir, "words.json")
+    if S.get("audio_hashes") and S["audio_hashes"] != cut_binding.audio_hashes(a.dir):
+        raise ValueError("the session audio changed. Restore or rebuild it before moving a take.")
     A, B, T = (int(round(x * FPS)) for x in (a.frm, a.to, a.before))
     if not (0 <= A < B <= S["frames"]) or A < T < B or not 0 <= T <= S["frames"]:
         sys.exit("need 0 <= from < to <= session length, and --before outside the moved range")
@@ -444,25 +697,42 @@ def move(a):
     for n in ("session.json", "words.json", "a48.wav", "a16.wav"):
         bak = os.path.join(a.dir, n.replace(".", ".pre-move.", 1))
         if not os.path.exists(bak):
-            os.replace(os.path.join(a.dir, n), bak)
+            tmp = bak + ".tmp"
+            shutil.copyfile(os.path.join(a.dir, n), tmp)
+            os.replace(tmp, bak)
     files, shift, acc = [], [], 0
     for old, n, f in order:
         g = dict(f); g.update(first=f.get("first", 0) + old - f["start_frame"], file_frames=f.get("file_frames", f["frames"]),
                               frames=n, start_frame=acc, start=round(acc / FPS, 3), dur=round(n / FPS, 3))
         files.append(g); shift.append((old, old + n, acc - old)); acc += n
     for name, sr in (("a48.wav", SR), ("a16.wav", 16000)):
-        w = wave.open(os.path.join(a.dir, name.replace(".", ".pre-move.", 1))); ch = w.getnchannels()
+        # A later move operates on the current timeline. The first backup stays untouched.
+        w = wave.open(os.path.join(a.dir, name)); ch = w.getnchannels()
         x = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, ch); w.close()
         y = np.concatenate([x[int(round(old / FPS * sr)): int(round((old + n) / FPS * sr))] for old, n, _ in order])
-        o = wave.open(os.path.join(a.dir, name), "wb"); o.setnchannels(ch); o.setsampwidth(2); o.setframerate(sr)
-        o.writeframes(y.tobytes()); o.close()
+        tmp = os.path.join(a.dir, name + ".moving")
+        with wave.open(tmp, "wb") as o:
+            o.setnchannels(ch); o.setsampwidth(2); o.setframerate(sr)
+            o.writeframes(y.tobytes())
+        os.replace(tmp, os.path.join(a.dir, name))
     out = []
-    for w in load(a.dir, "words.pre-move.json"):
+    for w in words:
         m = (w[1] + w[2]) / 2 * FPS
         d = next((d for u, v, d in shift if u <= m < v), shift[-1][2]) / FPS
         out.append([w[0], round(w[1] + d, 3), round(w[2] + d, 3)] + list(w[3:]))
     out.sort(key=lambda w: w[1])
-    S2 = dict(S, files=files); save(a.dir, "session.json", S2); save(a.dir, "words.json", out); write_words_txt(a.dir, S2, out)
+    S2 = dict(S, files=files)
+    if cut_binding.v3(a.dir):
+        S2["audio_hashes"] = cut_binding.audio_hashes(a.dir)
+        review = load(a.dir, "cut_review.json")
+        if review:
+            mapped = cut_binding.moved_review(review, S, S2, shift)
+            keep_history(a.dir, ("cut_review.json", "drops.json", "words.json", "session.json", "edl.json"))
+            if mapped:
+                save(a.dir, "cut_review.json", mapped)
+    save(a.dir, "words.json", out)
+    save(a.dir, "session.json", S2)
+    write_words_txt(a.dir, S2, out)
     print(f"moved {a.frm:.2f}-{a.to:.2f}s ({(B - A) / FPS:.1f}s) to start at {next(f['start'] for f, p in zip(files, order) if p[0] == A):.2f}s; "
           f"{len(files)} pieces. Word indexes changed: read words.txt again before drops.json.")
     for i, f in enumerate(files):
@@ -470,11 +740,19 @@ def move(a):
 
 
 def cut(a):
-    S = load(a.dir, "session.json"); FPS = S["fps"]; words = load(a.dir, "words.json"); D = load(a.dir, "drops.json", {}) or {}
+    with exclusive(Path(a.dir) / ".cut-review.lock"):
+        return _cut(a)
+
+
+def _cut(a):
+    bound = cut_binding.v3(a.dir)
+    fingerprint = {"inputs": cut_binding.inputs(a.dir, verify=True)} if bound else {}
+    S = load(a.dir, "session.json"); FPS = S["fps"]; words = load(a.dir, "words.json"); D = load(a.dir, "drops.json", {})
     A48, _ = read_wav(os.path.join(a.dir, "a48.wav")); x = A48.mean(1); DUR = len(x) / SR; h = 480; m = len(x) // h
     rms = 20 * np.log10(np.sqrt((x[: m * h].reshape(m, h) ** 2).mean(1)) + 1e-9); rms = np.convolve(rms, np.ones(3) / 3, "same")
     bounds = [f["start"] for f in S["files"][1:]]
 
+    cut_binding.validate_drops(words, D, DUR, require_id=bound, session=S if bound else None)
     dropped = set()
     for i, j in D.get("words", []):
         dropped.update(range(i, j + 1))
@@ -622,8 +900,6 @@ def cut(a):
     # a number read aloud takes far longer than the few ms the aligner gives its token
     numbers = [[i, words[i][0], round(words[i][2] - words[i][1], 2)] for i in kept
                if re.search(r"\d", words[i][0]) and words[i][2] - words[i][1] < 0.12]
-    save(a.dir, "edl.json", {"keeps": keeps, "fps": FPS, "dur": round(total, 3)})
-    save(a.dir, "cut_words.json", cw); save(a.dir, "cuts.json", joins)
     short = [k for k in keeps if (k[1] - k[0]) / FPS < 0.2]
     print(f"session {DUR:.1f}s -> cut {total:.1f}s | {len(keeps)} keeps, {len(joins)} joins ({sum(j['big'] for j in joins)} big), "
           f"{len({tuple(c[:2]) for c in safe if c[2] == 'breath'})} breath cuts, {len(dropped)} words dropped")
@@ -641,13 +917,20 @@ def cut(a):
         if i == len(cw) - 1 or w[0][-1] in ".?!":
             lines.append(f"[{cw[start][1]:7.2f}] " + " ".join(("|| " if y[3] in marks else "") + y[0] for y in cw[start:i + 1]))
             start = i + 1
-    open(os.path.join(a.dir, "edit.txt"), "w", encoding="utf-8").write(
+    if bound:
+        if fingerprint["inputs"] != cut_binding.inputs(a.dir):
+            raise ValueError("input changed while cutting. Check transcript and takes again.")
+        fingerprint["timings"] = cut_binding.detail_id(cw, joins)
+    save(a.dir, "cut_words.json", cw); save(a.dir, "cuts.json", joins)
+    write_text(Path(a.dir) / "edit.txt",
         "\n".join(lines) + "\n\nWORDS (cut-timeline start, end, word)\n" + "\n".join(f"{w[1]:8.2f} {w[2]:8.2f}  {w[0]}" for w in cw) + "\n")
+    save(a.dir, "edl.json", {"keeps": keeps, "fps": FPS, "dur": round(total, 3), **fingerprint})
     print("\nEDIT ( || = a big jump cut lands just before this word):\n" + "\n".join(lines))
 
 
 def verify(a):
     E = load(a.dir, "edl.json"); cw = load(a.dir, "cut_words.json"); FPS = E["fps"]
+    cut_binding.validate_cut(a.dir, E, verify=True)
     A48, _ = read_wav(os.path.join(a.dir, "a48.wav"))
     ed = edit_audio(A48, E["keeps"], FPS)
     write_wav(os.path.join(a.dir, "edit.wav"), ed, SR)
@@ -678,7 +961,35 @@ def verify(a):
 ENC = "nvenc-p6-cq17-v1"            # part of every piece's name: change it when the encode settings below change
 
 
+def direct_frames(cmd, formats):
+    """Keep decoded NV12 frames on the GPU only on the tested OBS path."""
+    path = cmd[cmd.index("-i") + 1]
+    if (formats.get(path) != ["h264", "yuv420p", "progressive"]
+            or not cmd[cmd.index("-vf") + 1].startswith("setpts=")):
+        return None
+    fast = cmd.copy()
+    fast[fast.index("-pix_fmt") + 1] = "cuda"
+    i = fast.index("-hwaccel") + 2
+    fast[i:i] = ["-hwaccel_output_format", "cuda"]
+    return fast
+
+
+def queue_pieces(pool, encode, jobs):
+    """Start longer pieces first. Return one future per timeline slot in playback order."""
+    pending = {}
+    for job in sorted(jobs, key=lambda j: -int(j[0][j[0].index("-frames:v") + 1])):
+        if job[1] not in pending:
+            pending[job[1]] = pool.submit(encode, job)
+    return [pending[path] for _, path in jobs]
+
+
 def render(a):
+    # Multiple tabs or a retry must not touch another render's scratch files.
+    with exclusive(Path(a.dir) / ".cut-render.lock", timeout=5):
+        return _render(a)
+
+
+def _render(a):
     """cut.mp4 (his screen, with the cut's sound) and cam_cut.mp4 (the clean camera) from edl.json's keeps.
 
     Each keep is rendered as pieces of 20 s at most, on a fixed grid of the take's own frames, and every piece is kept
@@ -686,19 +997,68 @@ def render(a):
     change, so after he moves a join in the cut review page only the piece at that edge is made again. --draft renders
     the machine's cut before he has approved it (the page starts one while he listens), so most pieces already exist
     when he approves and the graphics can be planned against real files. _pieces can be deleted at any time."""
-    S = load(a.dir, "session.json"); E = load(a.dir, "edl.json"); FPS = S["fps"]
-    R = load(a.dir, "cut_review.json")
+    # Freeze a single set of source, timeline and review decisions. Do not hold
+    # the editor lock for the encode. Recheck the inputs before each handoff.
+    with exclusive(Path(a.dir) / ".cut-review.lock"):
+        S = load(a.dir, "session.json")
+        E = load(a.dir, "edl.json")
+        R = load(a.dir, "cut_review.json")
+        cut_binding.validate_cut(a.dir, E, verify=True)
+        if E.get("inputs") and S != load(a.dir, "session.json"):
+            raise ValueError("session changed during render setup, retry the current recording")
+    FPS = S["fps"]
+    if cut_binding.v3(a.dir) and not a.draft and (not E.get("inputs") or not cut_binding.approval_matches(E, R or {})):
+        raise ValueError("no matching cut approval. Use --draft while he listens or review the updated cut.")
     if R and not E.get("reviewed") and R.get("keeps") != R.get("auto") and not (a.ignore_review or a.draft):
         sys.exit("This cut was made after Chase moved joins by ear in the cut review page, and his changes are not in it.\n"
                  f"Carry them over first: python tools/cut_review/core.py {a.dir}   (or reopen the page and let him approve).\n"
                  "--ignore-review renders the machine's cut as it is.")
+    if E.get("inputs"):
+        # The two modes differ only in priority and concurrency. A completed, byte-verified
+        # draft with exactly these keeps can become the approved render without re-encoding.
+        try:
+            previous = load(a.dir, "rendered.json")
+        except ValueError:
+            previous = None
+        if (isinstance(previous, dict) and previous.get("encoder") == ENC and
+                cut_binding.current_render(a.dir, E, previous, verify=True)):
+            with exclusive(Path(a.dir) / ".cut-review.lock"):
+                if load(a.dir, "edl.json") != E:
+                    raise ValueError("cut changed during reuse, retry the new revision")
+                cut_binding.validate_cut(a.dir, E, verify=True)
+                if not a.draft:
+                    if not cut_binding.approval_matches(E, load(a.dir, "cut_review.json") or {}):
+                        raise ValueError("the approval changed during reuse")
+                    save(a.dir, "rendered.json", {**previous, "reviewed": True, "draft": False})
+            print("reused complete cut after verifying the current inputs and every output hash")
+            return
     if a.low and os.name == "nt":                                     # he is listening in the page: stay out of its way
         import ctypes
         ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x00004000)   # below normal, inherited
     t0 = time.time()
-    pdir = os.path.join(a.dir, "_pieces"); os.makedirs(pdir, exist_ok=True)
+    pdir = os.path.join(a.dir, "_pieces")
+    if Path(pdir).resolve() != Path(a.dir).resolve() / "_pieces":
+        raise ValueError("use the local rendering cache, without links")
+    os.makedirs(pdir, exist_ok=True)
+    outputs = {}
+    bound = bool(E.get("inputs"))
+    formats = {}
+    if bound and os.environ.get("RAWCUT_DIRECT_FRAMES") != "0":
+        for take_row in S["files"]:
+            for row in (take_row, take_row.get("camera") or {}):
+                if "path" in row:
+                    formats[row["path"]] = row.get("video_format")
+    try:
+        cache = load(pdir, "pieces.json", {}) if bound else {}
+    except ValueError:
+        cache = {}
+    if not isinstance(cache, dict):
+        cache = {}
+    cache_lock = threading.Lock()
+    # Never leave a previous completion marker around a partially replaced pair.
+    (Path(a.dir) / "rendered.json").unlink(missing_ok=True)
     for f in os.listdir(pdir):                                        # what a stopped render left half written
-        if f.endswith(".part.mp4") or f in ("list.txt", "edit.wav"):
+        if re.fullmatch(r"[cs]-[a-f0-9]{16}\.part\.mp4", f) or f in ("list.txt", "edit.wav"):
             os.remove(os.path.join(pdir, f))
     A48, _ = read_wav(os.path.join(a.dir, "a48.wav"))
     write_wav(os.path.join(pdir, "edit.wav"), edit_audio(A48, E["keeps"], FPS), SR)
@@ -707,7 +1067,13 @@ def render(a):
     def piece(kind, path, seek_off, lf, n, total):
         """(command, file) for n frames from local frame lf of path; frames before 0 / past `total` repeat the first / last frame."""
         st = os.stat(path)
-        key = hashlib.sha1(json.dumps([ENC, kind, os.path.abspath(path), st.st_size, int(st.st_mtime), seek_off, lf, n, total, FPS]).encode()).hexdigest()[:16]
+        recipe = [ENC, kind, os.path.abspath(path), st.st_size, st.st_mtime_ns if bound else int(st.st_mtime),
+                  seek_off, lf, n, total, FPS]
+        if bound:
+            revision = S.get("media_stamps", {}).get(path)
+            if revision and len(revision) > 2:
+                recipe.append(revision[2])
+        key = hashlib.sha1(json.dumps(recipe).encode()).hexdigest()[:16]
         out = os.path.join(pdir, f"{kind}-{key}.mp4")
         pre, post = max(0, -lf), max(0, lf + n - total)
         pad = f"tpad=start={pre}:start_mode=clone:stop={post}:stop_mode=clone," if pre or post else ""
@@ -717,44 +1083,78 @@ def render(a):
                  "-vf", f"{pad}setpts=N/({FPS:g}*TB)", "-fps_mode", "passthrough", "-video_track_timescale", "60000",
                  out[:-4] + ".part.mp4"], out)
 
-    def go(job):
+    def go(job, *, direct=True):
         cmd, out = job
-        if os.path.isfile(out) and os.path.getsize(out) > 0:
-            count["reused"] += 1; return 0, ""
+        if os.path.isfile(out) and os.path.getsize(out) > 0 and Path(out).resolve().parent == Path(pdir).resolve():
+            # Only complete pieces with a matching journal can be reused for a V3 cut.
+            previous = cache.get(os.path.basename(out))
+            if not bound or cut_binding.valid_piece(out, previous):
+                count["reused"] += 1
+                return 0, ""
         # CUDA decode sometimes hangs for good on a segment (0-byte file, ffmpeg alive, seen 2026-11-11 on 4K60 camera
         # files): give it four times the segment's length, 90 s at least, then kill it and decode in software.
         n = int(cmd[cmd.index("-frames:v") + 1])
-        if sys.platform == "darwin":                                  # a Mac: decode on VideoToolbox, encode with libx264 at the
-            cmd = list(cmd); cmd[cmd.index("cuda")] = "videotoolbox"  # software route's settings (not yet run on a Mac)
-            start = cmd.index("-c:v"); cmd[start:cmd.index("-vf", start)] = ["-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p"]
+        if sys.platform == "darwin":
+            cmd = list(cmd)
+            cmd[cmd.index("cuda")] = "videotoolbox"
+            start = cmd.index("-c:v")
+            cmd[start:cmd.index("-vf", start)] = ["-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p"]
         try:
-            rc = subprocess.run(cmd, capture_output=True, text=True, timeout=max(90, 4 * n / FPS)).returncode
+            fast = direct_frames(cmd, formats) if direct and sys.platform != "darwin" else None
+            rc = 1
+            if fast:
+                rc = subprocess.run(fast, capture_output=True, text=True, timeout=max(90, 4 * n / FPS)).returncode
+            if rc:
+                rc = subprocess.run(cmd, capture_output=True, text=True, timeout=max(90, 4 * n / FPS)).returncode
         except subprocess.TimeoutExpired:
             print(f"  hardware decode hung on {os.path.basename(out)}; software decode", flush=True)
             rc = 1
         if rc:                                                        # no CUDA decode, or it hung -> software decode
             soft = [c for c in cmd if c not in ("-hwaccel", "cuda", "videotoolbox")]
             r = subprocess.run(soft, capture_output=True, text=True)
-            if r.returncode:                                          # no NVENC either (no NVIDIA card, a Mac): libx264
-                start = soft.index("-c:v"); end = soft.index("-vf", start)
-                soft[start:end] = ["-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p"]
+            if r.returncode:
+                start = soft.index("-c:v")
+                soft[start:soft.index("-vf", start)] = ["-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p"]
                 r = subprocess.run(soft, capture_output=True, text=True)
             if r.returncode:
                 return r.returncode, r.stderr[-300:]
         os.replace(cmd[-1], out); count["made"] += 1                  # a piece only gets its name once it is whole
+        if bound:
+            # The player can interrupt a draft the instant Chase accepts a changed join.
+            with cache_lock:
+                cache[os.path.basename(out)] = cut_binding.record_output(out)
+                save(pdir, "pieces.json", cache)
         return 0, ""
 
-    def build(name, jobs, audio, done=None):
-        if done is None:
-            with ThreadPoolExecutor(2 if a.low else 4) as ex:
-                for k, (rc, err) in enumerate(ex.map(go, jobs)):
-                    if rc:
-                        sys.exit(f"{name} piece {k} failed: {err}")
-        else:                                                         # RAWCUT_OVERLAP_RENDER: the pieces are already queued
-            for k, fu in enumerate(done):
-                rc, err = fu.result()
-                if rc:
-                    sys.exit(f"{name} piece {k} failed: {err}")
+    def packets(path):
+        report = ffprobe(path, "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets")
+        return int(report["streams"][0]["nb_read_packets"])
+
+    def revoke_short_pieces(jobs):
+        # Only inspect individual lengths on failure. Do not keep known-bad
+        # bytes in the journal, even if repair is interrupted or fails again.
+        unique = {out: cmd for cmd, out in jobs}
+        broken = {}
+        for out, cmd in unique.items():
+            try:
+                if packets(out) == int(cmd[cmd.index("-frames:v") + 1]):
+                    continue
+            except (subprocess.CalledProcessError, ValueError, KeyError, IndexError, TypeError):
+                pass
+            broken[out] = cmd
+        if not broken:
+            return []  # mux or destination failure. Keep the good pieces.
+        with cache_lock:
+            for out in broken:
+                cache.pop(os.path.basename(out), None)
+            save(pdir, "pieces.json", cache)
+        return [(cmd, out) for out, cmd in broken.items()]
+
+    def build(name, jobs, audio, done):
+        for k, fu in enumerate(done):
+            rc, err = fu.result()
+            if rc:
+                sys.exit(f"{name} piece {k} failed: {err}")
         used.update(os.path.basename(p) for _, p in jobs)
         lst = os.path.join(pdir, "list.txt")
         with open(lst, "w") as L:
@@ -763,8 +1163,29 @@ def render(a):
             L.writelines(f"file '{os.path.basename(p)}'\nduration {int(c[c.index('-frames:v') + 1]) / FPS:.6f}\n" for c, p in jobs)
         out = os.path.join(a.dir, name); new = out[:-4] + ".new.mp4"
         aud = ["-i", os.path.join(pdir, "edit.wav"), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "320k"] if audio else ["-map", "0:v"]
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, *aud, "-c:v", "copy",
-                        "-movflags", "+faststart", new], check=True)
+        for attempt in range(2):
+            try:
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, *aud,
+                                "-c:v", "copy", "-movflags", "+faststart", new], check=True)
+                got = packets(new)
+                if got != want:
+                    raise ValueError(f"{name} FRAME COUNT MISMATCH: {got} vs {want}. Check this recording.")
+                break
+            except (subprocess.CalledProcessError, ValueError, KeyError, IndexError, TypeError):
+                if not bound:
+                    raise
+                broken = revoke_short_pieces(jobs)
+                if attempt or not broken:
+                    raise
+                cut_binding.validate_cut(a.dir, E, verify=True)
+                print(f"{name} did not join cleanly, retrying {len(broken)} piece(s) with standard decode", flush=True)
+                for job in broken:
+                    rc, err = go(job, direct=False)
+                    if rc:
+                        sys.exit(f"{name} repair failed: {err}")
+        if load(a.dir, "edl.json") != E:
+            raise ValueError("cut changed during render, retry the new revision")
+        cut_binding.validate_cut(a.dir, E, verify=True)
         for k in range(360):                                          # the draft may still be open in a tool that reads it
             try:
                 os.replace(new, out); break
@@ -774,8 +1195,8 @@ def render(a):
                 time.sleep(5)
         else:
             sys.exit(f"{out} stayed open for 30 minutes; the new cut is in {new}")
-        got = int(ffprobe(out, "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets")["streams"][0]["nb_read_packets"])
-        print(f"wrote {out}: {got} frames ({got / FPS:.2f}s), expected {want}" + ("" if got == want else "  <-- FRAME COUNT MISMATCH"), flush=True)
+        outputs[name] = cut_binding.record_output(out) if bound else {}
+        print(f"wrote {out}: {got} frames ({got / FPS:.2f}s), expected {want}", flush=True)
 
     take = lambda s: next(f for f in reversed(S["files"]) if f["start_frame"] <= s)
 
@@ -788,38 +1209,51 @@ def render(a):
     P = [q for s, e in E["keeps"] for q in parts(s, e)]
     # pic_delay (s): how far the picture runs behind the voice in this take (camera capture delay; see `sync`).
     # The words stay on the sound's clock; each frame is taken that much later in the file, so lips meet the sound.
-    if OVERLAP_RENDER:
-        s_jobs = [piece("s", f["path"], f.get("seek_off", 0) + f.get("pic_delay", 0), x - f["start_frame"] + f.get("first", 0), y - x,
-                        f.get("file_frames", f["frames"])) for x, y, f in P]
-        cam_all = all("camera" in f for _, _, f in P)
-        c_jobs = [piece("c", f["camera"]["path"], f["camera"]["seek_off"] + f.get("pic_delay", 0),
-                        x - f["start_frame"] + f.get("first", 0) - f["camera"]["lag"], y - x, f["camera"]["frames"])
-                  for x, y, f in P] if cam_all else []
-        ex = ThreadPoolExecutor(2 if a.low else 4)
-        try:
-            s_done = [ex.submit(go, j) for j in s_jobs]
-            c_done = [ex.submit(go, j) for j in c_jobs]                # start as soon as a worker is free
-            build("cut.mp4", s_jobs, True, s_done)
-            if cam_all:
-                build("cam_cut.mp4", c_jobs, False, c_done)
-            elif any("camera" in f for f in S["files"]):
-                print("NOTE some kept takes have no CAMERA file: cam_cut.mp4 not written (face crops will come from cut.mp4)")
-        finally:
-            ex.shutdown(wait=True, cancel_futures=True)
-    else:
-        build("cut.mp4", [piece("s", f["path"], f.get("seek_off", 0) + f.get("pic_delay", 0), x - f["start_frame"] + f.get("first", 0), y - x,
-                                f.get("file_frames", f["frames"])) for x, y, f in P], True)
-
-        if all("camera" in f for _, _, f in P):                          # clean camera on the same frames (lag per take)
-            build("cam_cut.mp4", [piece("c", f["camera"]["path"], f["camera"]["seek_off"] + f.get("pic_delay", 0),
-                                        x - f["start_frame"] + f.get("first", 0) - f["camera"]["lag"], y - x, f["camera"]["frames"])
-                                  for x, y, f in P], False)
+    s_jobs = [piece("s", f["path"], f.get("seek_off", 0) + f.get("pic_delay", 0),
+                    x - f["start_frame"] + f.get("first", 0), y - x, f.get("file_frames", f["frames"]))
+              for x, y, f in P]
+    cam_all = all("camera" in f for _, _, f in P)
+    c_jobs = [piece("c", f["camera"]["path"], f["camera"]["seek_off"] + f.get("pic_delay", 0),
+                    x - f["start_frame"] + f.get("first", 0) - f["camera"]["lag"], y - x, f["camera"]["frames"])
+              for x, y, f in P] if cam_all else []
+    ex = ThreadPoolExecutor(2 if a.low else 4)
+    try:
+        s_done = queue_pieces(ex, go, s_jobs)
+        c_done = queue_pieces(ex, go, c_jobs) if OVERLAP_RENDER else None
+        build("cut.mp4", s_jobs, True, s_done)
+        if cam_all:
+            if c_done is None:
+                c_done = queue_pieces(ex, go, c_jobs)
+            build("cam_cut.mp4", c_jobs, False, c_done)
         elif any("camera" in f for f in S["files"]):
             print("NOTE some kept takes have no CAMERA file: cam_cut.mp4 not written (face crops will come from cut.mp4)")
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
     for f in os.listdir(pdir):                                        # pieces this cut does not use, and the scratch files
-        if f not in used:
+        if f not in used and (re.fullmatch(r"[cs]-[a-f0-9]{16}\.mp4", f) or f in ("list.txt", "edit.wav")):
             os.remove(os.path.join(pdir, f))
-    save(a.dir, "rendered.json", {"keeps": E["keeps"], "dur": E.get("dur"), "reviewed": bool(E.get("reviewed")), "draft": bool(a.draft)})
+    receipt = {"keeps": E["keeps"], "dur": E.get("dur"),
+               "reviewed": bool(E.get("reviewed")) and not a.draft, "draft": bool(a.draft)}
+    if bound:
+        save(pdir, "pieces.json", {name: cache[name] for name in sorted(used)})
+        with exclusive(Path(a.dir) / ".cut-review.lock"):
+            if load(a.dir, "edl.json") != E:
+                raise ValueError("cut changed during render, retry the new revision")
+            cut_binding.validate_cut(a.dir, E, verify=True)
+            if not a.draft and not cut_binding.approval_matches(E, load(a.dir, "cut_review.json") or {}):
+                raise ValueError("the approval changed during render")
+            if set(outputs) != cut_binding.expected_outputs(S, E["keeps"]):
+                raise ValueError("incomplete screen/camera pair")
+            old_camera = Path(a.dir) / "cam_cut.mp4"
+            if "cam_cut.mp4" not in outputs and old_camera.exists():
+                if old_camera.resolve().parent != Path(a.dir).resolve() or not old_camera.is_file():
+                    raise ValueError("check the previous camera file before continuing")
+                archive = old_camera.with_name(f"cam_cut.superseded-{time.time_ns()}.mp4")
+                old_camera.rename(archive)
+                print(f"kept unused previous camera separately at {archive}")
+            save(a.dir, "rendered.json", dict(receipt, inputs=E["inputs"], outputs=outputs, encoder=ENC))
+    else:
+        save(a.dir, "rendered.json", receipt)
     print(f"{'DRAFT of the machine cut, not yet approved. ' if a.draft and not E.get('reviewed') else ''}"
           f"pieces: {count['made']} rendered, {count['reused']} re-used, {time.time() - t0:.0f} s", flush=True)
 
@@ -862,8 +1296,11 @@ def main():
             p.add_argument("--draft", action="store_true", help="the machine's cut, before his approval: makes the pieces and draft files while he listens")
             p.add_argument("--low", action="store_true", help="below-normal priority and two encodes at once (he is in the cut review page)")
     a = ap.parse_args()
-    {"session": session, "sync": sync, "transcribe": transcribe, "move": move, "cut": cut, "verify": verify, "render": render,
-     "times": times}[a.cmd](a)
+    try:
+        {"session": session, "sync": sync, "transcribe": transcribe, "move": move, "cut": cut, "verify": verify, "render": render,
+         "times": times}[a.cmd](a)
+    except (ValueError, OSError) as exc:
+        ap.error(str(exc))
 
 
 if __name__ == "__main__":

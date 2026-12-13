@@ -6,7 +6,7 @@ Spec: `reports/2026-10-31-moves-plan-page/stage1/CONTRACT.md`. Measured results:
 
 ## Commands
 
-Run from `the project root`.
+Run from the selected editor root containing the project.
 
 ```
 python tools/beat_render/run.py draft  work/<id>/v2/editorial --profile review

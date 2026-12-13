@@ -7,23 +7,20 @@ Layout numbers here and in STYLE.md are at 1080x1920. Double them on the 2160x38
 Restate any frame count in seconds, then snap once to the output grid. [Ours]
 
 ## The product
-- **Raw in, finished edit out, repeatable on a new raw.** Ivory is the baseline. [Chase]
-  Why: he wants dependable output, not a design exploration. Met when: a new raw needs no polish rounds.
+- **Raw in, finished edit out.** New Shorts use the Ivory kit and default to Charcoal. The selected look and actual footage guide the edit. The vertical screen rule is in [LIGHT.md](ivory/LIGHT.md).
+  Explore opening ideas against the footage before choosing components. Present the chosen direction at the existing pilot.
 - **The spine runs once per raw. Each template owns its assets and edit style.** [Chase]
   Why: facts and the cut must match across versions. Met when: a second template re-runs no transcript, cut or audio step.
 - **A template may override pacing.** [Chase] Today it does so by taking listed trims before graphics, one template per output. [Ours]
   "Never re-cut from raw" is a proposal waiting on his yes. Why: a blend is no one version anyone can check. Met when: the run names one template version and its trims.
-- **Publish 1080p30. Review, then finish last.** [Chase, 2026-11-24: no platform plays a short above 1080p; until then this line read "Publish 4K ... 4K30 (2160x3840, 30 fps)"] 4K30 or 4K60 only when he asks; the page is still laid out on the 2160x3840 canvas; review in the player, with notes left at exact seconds; no CapCut draft, because CapCut is not wired. [Ours, 2026-11-11: this line read "Publish 4K60 ... Review an MP4 with chat notes. CapCut draft after approve." until the flow changed]
-  Why: he cannot review what was not rendered, and notes must stay cheap. Met when: no notes round runs through CapCut.
+- **Deliver Shorts at 1080p30 by default.** [Chase, 2026-11-24] Use 4K30 or 4K60 only on request. Keep timestamped notes in the player. No CapCut draft. Sending and publishing require separate instructions.
 
-## Build path, today's tools [Ours]
-Ivory is `editorial` to the tools: spec `styles/editorial/STYLE.md`, flag `--pack editorial`.
-1. Cut with `tools/rawcut.py` (`story.md`), then `python tools/prep_source.py <raw>/cut.mp4 work/<id> --face-top 0.52`.
-2. Plan in `work/<id>/beats.json`: `layout_hint`, `hint_why`, `visual {type, why}`. Before render, each beat's words, layout, asset, fact, hold and join cover must agree. The built `plan.json` gives each anchor and action an immutable `event_id` and carries `cta_start` and beat `proof_span` times.
-3. Picture preview: `python tools/deliver.py work/<id>/v2/editorial <id>_editorial_<vN> --mode picture-preview`. Voice only; never two renders at once.
-4. After picture approval: `tools/workflows/next/sound-cues.js` writes `sound.json`, then `deliver.py --mode final --picture <approved-render>` reuses the bound picture. Missing or stale sheets stop finals. Cue-only notes never call HyperFrames.
-Preview: 1080x1920 at 30 fps. `deliver.py` also accepts `--resolution portrait-4k --fps 60`; preparing the 4K sources is still a hand route, proven only on 3 s, slow and unmeasured on a whole short.
-Stand-ins until built: `work/<id>/raw/corrections.json` (wrong -> right), hand-written `notes.jsonl`, `RUN.md`, and a `raw/cut_words.json` index as word ID.
+## Build path for Shorts
+
+1. Follow [the spine](../.claude/skills/claude-edit/spine.md) for sync, cut verification, the cut listen and draft prep. Use [creative direction](../.claude/skills/claude-edit/creative/direction.md) before opening the kit.
+2. Follow [short build](../.claude/skills/claude-edit/short-build.md) for the needed source sizes and the chosen engine. In `beats.json` keep `layout_hint`, `hint_why` and `visual {type, why}`. Check each beat's words, layout, evidence, hold and join cover. The kit's `plan.json` carries stable event IDs, `cta_start` and `proof_span` times.
+3. Use [short review](../.claude/skills/claude-edit/short-review.md) for the voice-only picture and verified player link. Run one heavy render at a time.
+4. After picture approval use [short finish](../.claude/skills/claude-edit/short-finish.md) for sound, the listening decision and delivery. Keep sound-only notes off the picture path. Sky and Blueprint use their own engines.
 
 ## Non-negotiables
 - **Real footage only.** Crop, scale, move, mask or matte his real pixels. Never generate, stretch, mirror-tile, inpaint or extend him or his background. [Chase]
@@ -39,16 +36,16 @@ Stand-ins until built: `work/<id>/raw/corrections.json` (wrong -> right), hand-w
   Why: this is STYLE's measured area. Met when: measured on the render, on every entrance's first frame and every hold.
 - **Switch on what is said, never on a quota.** Every sound marks an event and rotates. [Chase]
   Why: he rejected hard quotas and repetitive sound. Met when: each switch cites its line, and no sound plays twice in a row.
-- **Images go through `codex exec`. Without Codex, no generated images at all.** [Chase] Why: his standing route, and the skill assumes plain Claude Code. Met when: every image came from `codex exec`, and a run with `codex` false has no scene beats.
+- **Generated illustration.** Follow the [host-specific image route](../.claude/skills/claude-edit/intake.md). Use the built-in image tool in Codex. In Claude Code use Codex for image jobs. Never fabricate evidence or people.
 - **Donor rules may pass in. Donor looks may not:** no near-black grid, 12 fps stepping, bloom, grain, glow, scan lines or CTA components. [Ours]
   Why: copying a donor's process must not change the look. Met when: none of these appear in any composition.
 
-## Popout bottom, any template [Chase]
+## Popout bottom [Chase]
 
-- **Popout is a bottom option every template can offer, not a template of its own.** [Chase] 2026-11-02: "every one of them could have the pop out version of it." Split beats put him in a rounded card that runs off the frame's bottom edge, with his real cut-out rising above the card's top. Full-graphic beats, and full-face beats when `full_face` allows them, don't change.
+- **Popout is a bottom option.** [Chase, 2026-11-02] “every one of them could have the pop out version of it.” Split beats put him in a rounded card that runs off the frame's bottom edge, with his real cut-out rising above the card's top. Full-graphic beats and full-face beats when `full_face` allows them stay unchanged.
   Why: a different look on rules he already trusts, without a new routine. Met when: the template's `template.json` has a `popout` block and `plan.json` records `bottom` and `bottom_source`.
-- **Per edit, `bottom` is `split` unless Chase asks for popout.** His exact words go in `bottom_source`. A note can switch it later, and that re-renders the whole video.
-- **The shared part is `tools/popout.py`.** It measures where his head sits across the whole video, crops the clean camera around it, and makes the cut-out with `tools/matte.py`. It picks the largest size whose highest head position still clears the template's `clear_y`, and puts the card edge 65 px under the top of his head. Every template uses the same tool and math.
+- **Per edit, `bottom` is `split` unless Chase asks for popout.** Keep his words in `RUN.md`. Copy `bottom_source` from intake or use `revision: <request>` on a later switch, which affects the whole video. The kit supports popout with a clean camera. Sky and Blueprint do not currently implement it.
+- **The kit uses `tools/popout.py`.** It measures where his head sits across the video, crops the clean camera and makes the cut-out with `tools/matte.py`. It picks the largest size whose highest head position still clears `clear_y` and puts the card edge 65 px under the top of his head.
 - **A template gives only its own parts.** In its `template.json` `popout` block: `card_x`, `card_w`, `clear_y` (the lowest edge of its seam caption plus a margin, which his head never crosses), `radius` and `card_css` (its card look). Its build kit swaps in `popout.css`, `popout.markup`, `popout.twin` and `popout.roots` when `plan.json` says `bottom: popout`.
 - **Faces stay out of the platforms' caption block.** TikTok and Reels cover roughly the bottom quarter and a right-hand button column. `popout.py` warns when his face centre falls below y 1440. Why: Chase, on the first small popout: "you'd barely be able to see me."
 - **A bad cut-out means split for that video.** A halo, flicker or missing fingers on the edge: use split, never ship the edge. `popout.py` flags cut-out area jumps between sampled frames. Check them by eye.
@@ -81,39 +78,30 @@ Only these are defects:
 - Coverage: a request line or template requirement with no evidence.
 
 ## Review contract
-Runs before Chase sees anything: checks first, then one round, defects only. [Ours]
-- **Required checks end PASS, FAIL or UNVERIFIED. Missing evidence is never green. FAIL blocks handoff.** [Ours]
-  A deviation is a logged waiver, never a sentence in a report. (untested on ivory)
+Check the complete review render before the player handoff. Keep the cut listen and pilot at their usual stages. [Ours]
+- **Required checks end PASS, FAIL or UNVERIFIED. Missing evidence is never green.** Fix failures before delivery. Only Chase can waive a finding in the player. [Ours]
+  A deviation is a logged waiver, never a sentence in a report. [Jason] (untested on ivory)
   Why: green checks can give false confidence. Met when: each result is tied to its inputs and the exact file.
   - Black frames, audio stream, loudness: `tools/gates.py`. Read its findings, not its verdict.
     `black`, `audio`, `loudness` and `true-peak` count. `frozen-band`, `hold`, `freeze` and `layout-run` only warn, and need a 1080x1920 file.
   - Kept words: `rawcut.py verify`, read as `story.md` says. Picture structure and the full_face setting: `tools/motionlint.py <index.html> --pack editorial`.
   - Flash scan: `tools/flash_scan.py`, with every planned switch and card swap as expected cuts.
-  - After picture approval, sound placement, palette, rotation, source-file share, event coverage, CTA/proof spans and revision: `python tools/sound_mix.py check-sheet <project>`.
-  - Separate cue/voice stems: `python tools/sound_mix.py check-mix <project>`; 18-26 LU under speech is required, density over 8 per 30 s only warns ("just has to make sense"). Zero cues passes.
+  - For the editorial kit after picture approval, run `python tools/sound_mix.py check-sheet <project>` for placement, palette, rotation, source-file share, event coverage, CTA/proof spans and revision. For Sky and Blueprint use the [look sound checks](../docs/v3/sound.md).
+  - For kit stems run `python tools/sound_mix.py check-mix <project>`. The range is 10–26 LU under speech. Density above 8 cues per 30 seconds warns. Deliberate silence needs an `empty_reason`.
   - Delivered sound and duration: `python tools/sound_mix.py check-media out/<base>.mp4`, bound by `out/<base>-delivery.json`. `deliver.py` runs all three for finals and preserves the unchanged `finish.py` mastering step.
   - Final-audio re-transcribe, caption checks: UNVERIFIED until built, so step every cut frame by eye. How it sounds: UNVERIFIED until Chase listens.
 - **One discovery round, never a second. Re-checking a repair is not a round.** Unfixed findings go open in the handoff. (untested on ivory)
   Why: a repeat round oscillates. Chase's taste rounds are a separate loop and stay unlimited. Met when: the run logs one round.
-- **Fresh eyes: two reviewers on contact sheets. One Claude, and one Sol through `codex exec` when Codex is installed, otherwise a second Claude with a different reading order.** [Ours] (untested on ivory)
-  Not what the skill runs now: since 2026-11-10 a short gets one fresh reviewer (`short-review.md`, section 5). Two reviewers and the skeptic below were the multi-agent pipeline's round, archived 2026-11-12. [Ours]
-  Sol, prompt on stdin: `codex exec -m gpt-6.1-sol --sandbox read-only --skip-git-repo-check -i <sheet> -`. Fallback model: gpt-5.6-sol.
-  `finish.py`'s sheet stops at 48 s, so cut extra sheets past that. Sheets cover composition and copy, never audio. Step cuts and motion on the render.
-  Why: the builder grading its own work ships flaws. Met when: each reviewer signs off only what it saw, and an unseen stretch reports UNVERIFIED.
-- **A finding carries evidence, and one cheap skeptic tries to refute it. What a check proved is off limits.** (untested on ivory)
-  A frame showing the check wrong becomes a check bug. [Ours] Why: an imagined defect burns a render. Met when: each kept finding has item, frame, expected, actual.
+- **One independent visual review.** Use the [short review procedure](../.claude/skills/claude-edit/short-review.md). If `finish.py` ends its sheet at 48 seconds, cover the rest too. Check motion and joins on the actual render. Label unseen stretches UNVERIFIED. The existing builder checks claims on full-size frames. Each kept finding needs an item, frame, expected and observed state. A frame contradicting a software check is a check bug.
 - **Banned findings, discarded unjudged:** redesigns, "this could be better", another template, different copy phrasing, motion-feel opinions,
   more or fewer graphics unless a required item is missing, and any redesign of the template's own spec. (untested on ivory)
   A spec conflict is not banned: two lines that cannot both hold, or a rule breaking a [Chase] rule, goes out with the exact lines. [Ours]
 
 ## Chase's notes
-- **Log each note in `notes.jsonl` with class, scope, word ID and revision. It re-runs its stage and whatever depends on that stage.** [Ours]
-  Why: seconds shift after a fix, and revision is where the cost sits. Met when: a graphic note re-renders one graphic, and nothing stale ships.
-- **"Slightly" is one notch, about 15 to 20%, on placement or size. "Go back" means the approved version exactly.** (untested on ivory)
+- **Use the player's `notes.jsonl` ledger.** The player records scope, timing and revision. Follow [short notes](../.claude/skills/claude-edit/short-notes.md) on his go-ahead. Recheck affected work and keep the picture stable during sound revisions.
+- **"Slightly" is one notch, about 15 to 20%, on placement or size. "Go back" means the approved version exactly.** [Jason] (untested on ivory)
   Why: a placement note is never a redesign. Met when: a revert is proven identical. A note covers what he named, nothing more. [Ours]
-- **After approve, build the final fresh at publish spec and re-check that file.** Unlocked templates get one new CapCut draft. [Ours]
-  Same cut, audio and plan as approved. A material change goes back to him. Never quit CapCut or restore over his hand edits. [Ours] (untested on ivory)
-  Why: an approval names one exact file. Met when: his diff returns as hand notes plus opened, reviewed and finished status.
+- **Verify the exact approved inputs and delivered file.** A checked candidate can be reused when it still matches. A material change goes back to Chase. Never quit CapCut or restore over his hand edits. [Ours] [Jason]
 
 ## Handoff report
 Short enough to read before watching. Claim only evidence gathered: what changed and the file, each required check as PASS, FAIL or UNVERIFIED for this exact file, and what is still open (unfixed findings, waivers, placeholders, anything a take created). [Ours] Why: he must see what is proven.

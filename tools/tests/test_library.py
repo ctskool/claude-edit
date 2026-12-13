@@ -102,6 +102,37 @@ class Library(unittest.TestCase):
         self.assertIn("frame-00-at-1s.png", (self.output / "post-card.md").read_text(encoding="utf-8"))
         self.assertIn("Used in sample, beats b01", (self.output / "post-card.md").read_text(encoding="utf-8"))
 
+    def test_custom_scene_does_not_need_a_component_to_be_an_example(self):
+        path = self.project / "plan.json"
+        plan = library.load(path)
+        first = plan["beats"][0]
+        for field in ("scene", "component", "why"):
+            first.pop(field)
+        first["anchor"] = {"event_id": "b01.e1", "what": "The strip rolls into a cable"}
+        path.write_text(json.dumps(plan), encoding="utf-8")
+        ownership = self.project / "ownership.json"
+        state = library.load(ownership)
+        state["authoring"]["plan.json"] = library.sha(path)
+        ownership.write_text(json.dumps(state), encoding="utf-8")
+        before = self.bytes_in_video()
+        entries = self.harvest()
+        self.assertEqual(before, self.bytes_in_video())
+        example, = entries["custom"]["variants"]
+        self.assertEqual(example["components"], [first["anchor"]["what"]])
+        self.assertEqual(example["purpose"], example["components"])
+        self.assertEqual(example["beats"], ["b01"])
+        self.assertIn("before-after", entries)
+        index = (self.output / "INDEX.md").read_text(encoding="utf-8")
+        self.assertIn("Choose the idea before browsing", index)
+        self.assertNotIn("before directing", index)
+        self.assertIn("Choose the idea first", (self.output / "custom.md").read_text(encoding="utf-8"))
+
+    def test_unbound_or_empty_anchor_cannot_supply_a_label(self):
+        for anchor in ({}, None, {"what": "example", "event_id": "b02.e1"},
+                       {"what": "  ", "event_id": "b01.e1"}):
+            with self.subTest(anchor=anchor), self.assertRaises(ValueError):
+                library.plan_label({"id": "b01", "anchor": anchor})
+
     def test_dependencies_are_self_contained_without_resetting_scene_list(self):
         regions, _ = library.scene_regions(SCENES)
         self.assertIn('POST = "posts/example.png"', regions["sc-one"])
@@ -146,6 +177,19 @@ class Library(unittest.TestCase):
         third = self.harvest(other)
         self.assertEqual(library.proven(third["post-card"]), 2)
         self.assertEqual(len(third["post-card"]["variants"]), 2)
+
+    def test_approval_withdrawn_during_extraction_leaves_no_examples(self):
+        from unittest.mock import patch
+        active = self.video / "beat/approvals/active.json"
+        original = library.format_index
+
+        def withdraw(entries):
+            active.unlink()
+            return original(entries)
+
+        with patch.object(library, "format_index", withdraw), self.assertRaises(ValueError):
+            self.harvest()
+        self.assertEqual(list(self.output.glob("*.md")), [])
 
     def test_failed_missing_and_stale_approval_refused(self):
         record = self.video / "beat" / "approvals" / ("a" * 16 + ".json")
@@ -210,9 +254,9 @@ class Library(unittest.TestCase):
             self.assertEqual(library.main(["--library-dir", str(self.output), "show", "../escape"]), 2)
 
     def test_fixture_is_only_parsed_never_built(self):
-        project = library.ROOT / "work/beat-fixture/v2/editorial"
-        if not project.exists():
-            self.skipTest("fixture not installed")
+        sys.path.insert(0, str(library.ROOT))
+        from tools.tests.ivory_fixture import source_project
+        project = source_project(self.root / "ivory")
         before = library.fingerprint(project)
         regions, _ = library.scene_regions((project / "tools_local/scenes.py").read_text(encoding="utf-8"))
         blocks = library.timeline_blocks((project / "tools_local/timeline.js").read_text(encoding="utf-8"))
@@ -226,6 +270,13 @@ class Library(unittest.TestCase):
         if not project.exists():
             self.skipTest("approved project not installed")
         before = library.fingerprint(project)
+        if not (project.parents[1] / "beat/approvals/active.json").is_file():
+            # A local source-only copy is not evidence of approval.
+            with self.assertRaisesRegex(ValueError, "approved project required"):
+                self.harvest(project, dry_run=True)
+            self.assertEqual(before, library.fingerprint(project))
+            self.assertFalse(self.output.exists())
+            return
         entries = self.harvest(project, dry_run=True)
         self.assertEqual(sum(len(e["variants"]) for e in entries.values()), 20)
         self.assertTrue(all(library.proven(e) == 1 for e in entries.values()))

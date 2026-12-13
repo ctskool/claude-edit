@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -180,6 +181,91 @@ class SoundReview(SoundProject):
         identity = r.review.sound_view(self.project)['identity']
         return Path(r.review.sound_preview(self.project, self.h, identity))
 
+    def test_preview_cannot_mix_a_transient_sheet_voice_or_sample(self):
+        real_mix = r.sound_mix.mix
+        assets = self.project / 'assets'
+        pcm = assets / 'expected.wav'
+        real_mix(self.project, str(pcm))
+        voice, pop = assets / 'voice.wav', assets / 'pop-2.wav'
+        saved = {p: p.read_bytes() for p in (voice, pop, self.project / 'sound.json')}
+
+        def brief_edit(*args, **kwargs):
+            try:
+                self.sheet['cues'][0]['gain'] = .6
+                self.save_sheet()
+                ff('-f', 'lavfi', '-i', 'sine=frequency=700:duration=2', voice)
+                pop.write_bytes((assets / 'whoosh-a.wav').read_bytes())
+                return real_mix(*args, **kwargs)
+            finally:
+                for path, data in saved.items():
+                    path.write_bytes(data)
+
+        with patch.object(r.sound_mix, 'mix', side_effect=brief_edit) as mix:
+            preview = self.preview()
+            self.assertEqual(self.preview(), preview)
+            mix.assert_called_once()
+        record = r.store.read_json(preview.with_suffix('.json'))
+        self.assertEqual(record['pcm_sha256'], r.sound_mix.file_hash(pcm))
+        self.assertEqual(record['inputs']['voice'], r.sound_mix.file_hash(voice))
+
+    def test_preview_rejects_torn_copy_before_mixing(self):
+        import listening
+        copyfile = listening.shutil.copyfile
+
+        def torn(src, dst, *args, **kwargs):
+            result = copyfile(src, dst, *args, **kwargs)
+            if Path(src).name == 'pop-2.wav':
+                Path(dst).write_bytes(b'partial cue')
+            return result
+
+        with patch.object(listening.shutil, 'copyfile', side_effect=torn), patch.object(r.sound_mix, 'mix') as mix:
+            with self.assertRaisesRegex(ValueError, 'cue changed during listening snapshot'):
+                self.preview()
+            mix.assert_not_called()
+        self.assertEqual(list((self.p.root / 'sound-preview').iterdir()), [])
+
+    def test_live_jobs_require_the_current_voice_picture_and_recipe(self):
+        from tools.beat_review.server import SoundJobs
+        jobs = SoundJobs(self.project, r.review)
+        current = r.review.state(self.project)
+        sheet = current['sound']['identity']
+        voice = self.project / 'assets/voice.wav'
+        saved = voice.read_bytes()
+        ff('-f', 'lavfi', '-i', 'sine=frequency=700:duration=2', voice)
+        stale = r.review.state(self.project)
+        self.assertEqual(sheet, stale['sound']['identity'])
+        self.assertTrue(stale['sound']['stale'])
+        with self.assertRaisesRegex(ValueError, 'Listening inputs'):
+            jobs.start(self.h, sheet, compare=True)
+        self.assertEqual(jobs.jobs, {})
+        voice.write_bytes(saved)
+        jobs.start(self.h, sheet, compare=True)
+        for _ in range(200):
+            pair = [jobs.current(current, dry) for dry in (False, True)]
+            if all(job['state'] != 'running' for job in pair):
+                break
+            time.sleep(.05)
+        for job, role, dry in zip(pair, ('mix', 'voice'), (False, True)):
+            self.assertEqual(job['state'], 'done', job)
+            self.assertEqual(current['sound']['listening'][role], job['binding'])
+            self.assertIn(job['binding'], job['url'])
+            key = Path(job['url']).stem
+            live = Path(jobs.path(key))
+            self.assertEqual(live.stem, job['binding'])
+            if dry:
+                before = live.stat()
+                live.write_bytes(b'x' * before.st_size)
+                os.utime(live, ns=(before.st_atime_ns, before.st_mtime_ns))
+                self.assertIsNone(jobs.path(key))
+                self.assertEqual(jobs.current(current, dry)['state'], 'failed')
+            self.assertIsNone(jobs.current(stale, dry))
+            current['sound']['listening'][role] = 'e' * 64
+            self.assertIsNone(jobs.current(current, dry))
+        wrong = dict(state='running', picture_sha=self.h, sheet_identity=sheet, binding='e' * 64)
+        jobs.run(self.h, sheet, wrong, False)
+        self.assertEqual(wrong['state'], 'failed')
+        self.assertIn('Narration or timing changed', wrong['error'])
+
     def test_preview_is_stream_copy_same_frames_and_never_changes_picture_or_approval(self):
         self.approve()
         self.note()
@@ -189,11 +275,16 @@ class SoundReview(SoundProject):
             preview = self.preview()
         mix.assert_called_once()
         self.assertEqual(preview.parent, self.p.root / 'sound-preview')
-        self.assertEqual(preview.name, f"{self.h[:16]}-{r.review.sound_view(self.project)['identity'][:16]}.mp4")
+        self.assertRegex(preview.name, r"^[a-f0-9]{64}\.mp4$")
+        stamp = preview.with_suffix(".json")
+        record = r.store.read_json(stamp)
+        self.assertEqual(record["output"]["sha256"], r.sound_mix.file_hash(preview))
+        self.assertEqual(record["inputs"]["picture"], self.h)
+        self.assertEqual(record["inputs"]["sound"], r.review.sound_view(self.project)['identity'])
         for rel, data in before.items():
             self.assertEqual((self.p.root / rel).read_bytes(), data, str(rel))
         new_files = set(p.relative_to(self.p.root) for p in self.p.root.rglob('*') if p.is_file()) - set(before)
-        self.assertEqual(new_files, {preview.relative_to(self.p.root)})
+        self.assertEqual(new_files, {preview.relative_to(self.p.root), stamp.relative_to(self.p.root)})
         self.assertEqual(r.review.picture(self.project), pic)
         self.assertEqual(r.review.approve(self.project, self.h)['state'], 'approved')
         def stream(path):
@@ -212,6 +303,51 @@ class SoundReview(SoundProject):
         ff('-f', 'lavfi', '-i', 'sine=frequency=1800:duration=0.15', self.project / 'assets/pop-2.wav')
         self.assertNotEqual(self.preview(), old_sheet_preview)
         self.h = self.p.picture()
+        self.assertNotEqual(self.preview(), preview)
+
+    def test_preview_matches_delivery_audio_and_voice_has_its_own_reusable_master(self):
+        import finish
+        import sound_audition as audition
+        preview = self.preview()
+        picture = r.review.picture(self.project)['file']
+        assets = self.project / 'assets'
+        pcm, raw = assets / 'mix.wav', assets / 'mix.mov'
+        expected = assets / 'expected.mp4'
+        r.sound_mix.mix(self.project, str(pcm))
+        ff('-i', picture, '-i', pcm, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy',
+           '-c:a', 'pcm_s24le', '-t', 2, raw)
+        finish.loudnorm(raw, expected)
+
+        def audio(path):
+            return ff('-i', path, '-map', '0:a:0', '-c', 'copy', '-f', 'adts', '-')
+
+        def voice():
+            identity = r.review.sound_view(self.project)['identity']
+            return Path(r.review.sound_preview(self.project, self.h, identity, voice_only=True))
+
+        dry = voice()
+        self.assertEqual(audio(expected), audio(preview))
+        self.assertNotEqual(audio(dry), audio(preview))
+        for path in (dry, preview):
+            self.assertEqual(finish.picture_clock(path, 60, 30)['duration_samples'], 96000)
+            self.assertEqual(audition.video_fingerprint(path), audition.video_fingerprint(picture))
+            self.assertAlmostEqual(audition.loudness(path)[0], -14, delta=1)
+        self.sheet['cues'][0]['gain'] = .05
+        self.save_sheet()
+        with patch.object(r.sound_mix, 'mix') as mix:
+            self.assertEqual(voice(), dry)
+            mix.assert_not_called()
+
+    def test_preview_does_not_reuse_damaged_bytes_or_a_changed_voice(self):
+        import os
+        preview = self.preview()
+        intact, times = preview.read_bytes(), preview.stat()
+        preview.write_bytes(intact[:-1] + bytes([intact[-1] ^ 1]))
+        os.utime(preview, ns=(times.st_atime_ns, times.st_mtime_ns))
+        with patch.object(r.sound_mix, 'mix', wraps=r.sound_mix.mix) as mix:
+            self.assertEqual(self.preview().read_bytes(), intact)
+            mix.assert_called_once()
+        ff('-f', 'lavfi', '-i', 'sine=frequency=700:duration=2', self.project / 'assets/voice.wav')
         self.assertNotEqual(self.preview(), preview)
 
     def test_preview_rejects_inputs_changed_during_mix(self):

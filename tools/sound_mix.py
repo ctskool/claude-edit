@@ -10,7 +10,7 @@
 The check runs on the cue track itself, so it needs no stem separation. Reference numbers are in
 templates/ivory/sound.md.
 """
-import argparse, hashlib, html, json, math, os, re, subprocess, sys, tempfile
+import argparse, hashlib, html, json, math, os, re, subprocess, sys, tempfile, wave
 from collections import Counter
 from pathlib import Path
 from urllib.parse import unquote
@@ -34,10 +34,16 @@ def db(x):
 
 
 def voice_ref(path):
-    x = decode(path)
+    return voice_reference(decode(path))
+
+
+def voice_reference(x):
+    """Voice reference on decoded samples. Composers share the same read without a global monkey patch."""
     n = int(SR * 0.02)
     k = len(x) // n
     lv = db(np.sqrt((x[: k * n].reshape(k, n) ** 2).mean(1)))
+    if not np.any(lv > -60):
+        raise ValueError("voice is silent or missing")
     return float(np.percentile(lv[lv > -60], 90))
 
 
@@ -56,7 +62,7 @@ def level(x):
 
 
 def lufs(path):
-    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128=framelog=quiet", "-f", "null", "-"], capture_output=True, text=True, check=True).stderr
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "ebur128=framelog=quiet", "-f", "null", "-"], capture_output=True, text=True, check=True).stderr
     return float(re.findall(r"I:\s+(-?(?:[\d.]+|inf)) LUFS", err)[-1])
 
 
@@ -88,7 +94,11 @@ def cue_graph(cues, root, voice=None):
     for i, c in enumerate(cues):
         args += ["-i", os.path.join(root, c["file"])]
         start, dur = c.get("media_start") or 0, c.get("dur") or 30
-        parts.append(f"[{i + off}:a]atrim=start={start}:duration={dur},asetpts=PTS-STARTPTS,aresample={SR},aformat=channel_layouts=stereo,volume={c['gain']},adelay={int(round(c['at'] * 1000))}:all=1[a{i}]")
+        fade = c.get("fade_out", 0)
+        if isinstance(fade, bool) or not isinstance(fade, (float, int)) or not 0 <= fade <= dur:
+            raise ValueError(f"cue {i + 1}: invalid fade_out")
+        taper = f",afade=t=out:st={dur - fade:.6f}:d={fade:.6f}" if fade else ""
+        parts.append(f"[{i + off}:a]atrim=start={start}:duration={dur},asetpts=PTS-STARTPTS,aresample={SR},aformat=channel_layouts=stereo,volume={c['gain']}{taper},adelay={int(round(c['at'] * 1000))}:all=1[a{i}]")
     labels = "".join(f"[a{i}]" for i in range(len(cues)))
     if voice:
         parts.append(f"[0:a]aresample={SR},aformat=channel_layouts=stereo[v]")
@@ -116,14 +126,18 @@ def file_hash(path):
     return h.hexdigest()
 
 
-def sound_identity(root):
+def sound_identity(root, *, sheet_bytes=None):
     """The sheet and every cue's bytes. Missing media is no sound revision, even if its sheet has not changed."""
     root = Path(root).resolve()
     sheet = root / "sound.json"
-    if not sheet.is_file():
-        raise ValueError("missing sound.json")
+    if sheet_bytes is None:
+        if not sheet.is_file():
+            raise ValueError("missing sound.json")
+        sheet_bytes = sheet.read_bytes()
+    # The file can be replaced between two reads. Bind the digest to the
+    # exact bytes that supplied the cue list.
     files = {}
-    for cue in sheet_of(root)["cues"]:
+    for cue in json.loads(sheet_bytes)["cues"]:
         rel = cue["file"]
         path = (root / rel).resolve()
         if not path.is_relative_to(root) or Path(rel).is_absolute() or path == sheet:
@@ -131,7 +145,7 @@ def sound_identity(root):
         if not path.is_file():
             raise ValueError(f"missing cue media: {rel}")
         files[rel] = file_hash(path)
-    return {"sheet_sha256": file_hash(sheet), "cue_files": files}
+    return {"sheet_sha256": hashlib.sha256(sheet_bytes).hexdigest(), "cue_files": files}
 
 
 def attrs(tag):
@@ -277,6 +291,48 @@ def migrate(root):
     print(f"PASS migrated {len(sheet['cues'])} cues to {path}; WARN legacy event anchors are unverified")
 
 
+def graphic_switches(plan):
+    """The same layout changes drive cue selection and later checks."""
+    beats = plan.get("beats", [])
+    for prev, beat in zip(beats, beats[1:]):
+        before, after = prev.get("layout"), beat.get("layout")
+        if ((before == "split" and after == "full-graphic") or
+                (plan.get("allow_full_face") and before == "full-face" and after in ("split", "full-graphic"))):
+            yield beat, f"{before} to {after}"
+
+
+def quiet_events(sheet, plan):
+    """Verify logged omissions separately from audible cues. Never waive an overlap."""
+    notes = sheet.get("silences", [])
+    if not isinstance(notes, list):
+        raise ValueError("silences must be a list of quiet events")
+    if not notes:
+        return []
+    events = events_of(plan)
+    cues = sheet.get("cues", [])
+    used = {c["event_id"] for c in cues}
+    switches = {(beat.get("anchor") or {}).get("event_id") for beat, _ in graphic_switches(plan)}
+    cta = plan.get("cta_start")
+    spans = [b.get("proof_span") for b in plan.get("beats", []) if b.get("proof_span")]
+    spans = [(s["start"], s["end"]) if isinstance(s, dict) else s for s in spans]
+    for note in notes:
+        if not isinstance(note, dict):
+            raise ValueError("invalid silence record")
+        eid, t, reason = note.get("event_id"), note.get("t"), note.get("protect")
+        if (not isinstance(eid, str) or eid not in switches or eid in used or events.get(eid) is None or
+                isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) or
+                t <= 0 or (cta is not None and t >= cta) or abs(events[eid] - t) > .001 or
+                reason not in ("speech", "proof", "spacing") or
+                not isinstance(note.get("why"), str) or not note["why"].strip()):
+            raise ValueError(f"review missing, conflicting or moved quiet event {eid}")
+        if reason == "proof" and not any(a <= t < b for a, b in spans):
+            raise ValueError(f"{eid} no longer falls in a proof span. Review the switch.")
+        if reason == "spacing" and not any(abs(c["t"] - t) < 1.2 - 1e-9 for c in cues):
+            raise ValueError(f"{eid} spacing changed. Review the switch.")
+        used.add(eid)
+    return notes
+
+
 def stale(root):
     if not (Path(root) / "sound.json").exists():
         print("FAIL missing sound.json; run migrate for an old plan or author a sheet")
@@ -284,6 +340,11 @@ def stale(root):
     sheet, p = sheet_of(root), plan_of(root)
     changed = sheet.get("picture_rev") != picture_rev(root)
     print(f"{'FAIL stale' if changed else 'PASS current'} picture_rev")
+    try:
+        quiet_events(sheet, p)
+    except (ValueError, TypeError, KeyError) as exc:
+        print(f"FAIL {exc}")
+        return 1
     events = events_of(p)
     for c in sheet["cues"]:
         eid = c.get("event_id", "missing")
@@ -304,7 +365,9 @@ def rebind(root, why, base_events=None):
     if not str(why or "").strip():
         raise ValueError("rebind needs a reason")
     path = Path(root) / "sound.json"
-    sheet, events = sheet_of(root), events_of(plan_of(root))
+    sheet, plan = sheet_of(root), plan_of(root)
+    events = events_of(plan)
+    quiet_events(sheet, plan)
     cues = [c for c in sheet.get("cues", []) if not str(c.get("event_id")).startswith("legacy.")]  # a legacy cue has no event to move with, and check-sheet warns on it
     def moved_(c):
         now = events.get(c.get("event_id"))
@@ -331,27 +394,59 @@ def probe(path):
     return json.loads(r.stdout)
 
 
-def check_sheet(root):
-    p, sheet = plan_of(root), sheet_of(root)
+def slice_duration(path):
+    """Vetted slices are PCM WAVs. Avoid a process launch per cue, keeping the ffprobe fallback."""
+    try:
+        with wave.open(str(path), "rb") as wav:
+            n = wav.getnframes()
+            if n:
+                wav.setpos(n - 1)
+                if len(wav.readframes(1)) != wav.getnchannels() * wav.getsampwidth():
+                    raise ValueError(f"truncated PCM slice {path}")
+                return n / wav.getframerate()
+    except (EOFError, wave.Error):
+        pass
+    return float(probe(path)["format"]["duration"])
+
+
+def check_sheet(root, *, candidate=None, plan=None):
+    """Validate a sheet before writing it, or the current sheet on disk."""
+    p = plan_of(root) if plan is None else plan
+    sheet = sheet_of(root) if candidate is None else candidate
     cues, sounds, events = sheet.get("cues"), palette()["sounds"], events_of(p)
     failed = False
     def line(status, msg):
         nonlocal failed
         print(f"{status} {msg}")
         failed |= status == "FAIL"
-    modern = (Path(root) / "sound.json").exists()
+    modern = candidate is not None or (Path(root) / "sound.json").exists()
     if sheet.get("version") != 1 or not isinstance(cues, list):
         line("FAIL", "sound sheet requires version 1 and cues array")
         return 1
-    if modern:
+    try:
+        for note in quiet_events(sheet, p):
+            line("WARN", f"{note['event_id']} at {note['t']:.3f}s kept quiet for {note['protect']}. {note['why']}")
+    except (ValueError, TypeError, KeyError) as exc:
+        line("FAIL", str(exc))
+    if plan is not None:
+        # Hand-built looks are checked against the source timeline and later bound by look_player.
+        line("PASS", "using source timeline")
+    elif modern:
         current = sheet.get("picture_rev") == picture_rev(root)
         line("PASS" if current else "FAIL", "picture_rev matches current picture" if current else "stale picture_rev; review sound.json against the current picture")
     else:
         line("WARN", "old plan fallback; picture revision is UNVERIFIED (run migrate)")
     if not events:
         line("WARN", "old plan has no event_id anchors; event coverage is UNVERIFIED")
-    if p.get("cta_start") is None:
+    cta = p.get("cta_start")
+    if "cta_start" not in p:
         line("WARN", "CTA span UNVERIFIED: plan.json has no cta_start")
+    elif cta is None:
+        line("PASS", "no CTA in this plan")
+    elif (isinstance(cta, bool) or not isinstance(cta, (int, float)) or not math.isfinite(cta)
+          or not isinstance(p.get("duration"), (int, float)) or not 0 <= cta <= p["duration"]):
+        line("FAIL", "cta_start must be a time in this plan, or null for no CTA")
+        cta = None
     if not cues:
         line("PASS", "zero cues; explicitly silent cue track")
     sources, slices_used, times, seen = [], [], [], set()
@@ -372,7 +467,13 @@ def check_sheet(root):
         if not 0 <= c["t"] < p["duration"] or c["at"] < 0 or c["gain"] < 0 or c["dur"] <= 0 or not isinstance(c.get("media_start", 0), (int, float)) or not math.isfinite(c.get("media_start", 0)) or c.get("media_start", 0) < 0:
             line("FAIL", f"{label}: invalid cue time, gain or media span")
             continue
+        fade = c.get("fade_out", 0)
+        if isinstance(fade, bool) or not isinstance(fade, (int, float)) or not 0 <= fade <= c["dur"]:
+            line("FAIL", f"{label}: invalid fade_out")
         times.append(c["t"])
+        if not isinstance(c.get("file"), str) or not isinstance(c.get("event_id", ""), str):
+            line("FAIL", f"{label}: file and event_id must be strings")
+            continue
         name = Path(c.get("file", "")).stem
         s = sounds.get(name) if Path(c.get("file", "")).suffix.lower() == ".wav" else None
         if not s:
@@ -383,10 +484,17 @@ def check_sheet(root):
             if s.get("tier") == "special" and not str(c.get("requested_by") or "").strip():
                 line("FAIL", f"{label}: special sound needs requested_by naming Chase's note")
         media = Path(root) / c.get("file", "")
+        if modern and (Path(c["file"]).is_absolute() or not media.resolve().is_relative_to(Path(root).resolve())):
+            line("FAIL", f"{label}: cue media must be inside the project")
+            continue
         if not media.is_file():
             line("FAIL", f"{label}: missing cue media {media}")
             continue
-        media_dur = float(probe(media)["format"]["duration"])
+        try:
+            media_dur = slice_duration(media)
+        except (ValueError, OSError, subprocess.CalledProcessError) as e:
+            line("FAIL", f"{label}: invalid cue media {e}")
+            continue
         start = c.get("media_start", 0)
         if start >= media_dur:
             line("FAIL", f"{label}: media_start is past end of source")
@@ -398,11 +506,14 @@ def check_sheet(root):
             line("FAIL", f"{label}: event_id {eid!r} is missing from plan.json")
         elif events[eid] is None:
             line("FAIL", f"{label}: event_id {eid} has no time in plan.json")
+        elif (isinstance(events[eid], bool) or not isinstance(events[eid], (int, float))
+              or not math.isfinite(events[eid]) or abs(events[eid] - c["t"]) > .001):
+            line("FAIL", f"{label}: event_id {eid} has moved or has an invalid time")
         if eid in seen:
             line("FAIL", f"{label}: more than one cue on event_id {eid}")
         seen.add(eid)
-        if p.get("cta_start") is not None and (c["t"] >= p["cta_start"] or (c["gain"] > 0 and end > p["cta_start"])):
-            line("FAIL", f"{label}: cue in CTA span starting {p['cta_start']}s")
+        if cta is not None and (c["t"] >= cta or (c["gain"] > 0 and end > cta)):
+            line("FAIL", f"{label}: cue in CTA span starting {cta}s")
         if c["gain"] > 0:
             for a, b in spans:
                 if c["at"] < b and end > a:
@@ -434,9 +545,9 @@ def mix(root, out, voice_only=False):
     subprocess.run(["ffmpeg", "-v", "error", "-y", *args, "-filter_complex", fc, "-map", "[m]", "-t", str(p["duration"]), "-c:a", "pcm_s24le", out], check=True)
 
 
-def check_mix(root):
+def check_mix(root, *, candidate=None):
     p = plan_of(root)
-    cues = sheet_of(root)["cues"]
+    cues = (sheet_of(root) if candidate is None else candidate)["cues"]
     if not cues:
         print("PASS zero cues: no cue track; level check not applicable; busiest 30 s: 0 cues")
         return 0
@@ -445,7 +556,12 @@ def check_mix(root):
         args, fc = cue_graph(cues, root)
         subprocess.run(["ffmpeg", "-v", "error", "-y", *args, "-filter_complex", fc, "-map", "[m]", "-t", str(p["duration"]), tmp], check=True)
         under = lufs(voice_of(root)) - lufs(tmp)
-    hits = len(cues) / p["duration"] * 30
+    return report_mix(cues, p["duration"], under)
+
+
+def report_mix(cues, duration, under):
+    """The same guardrails on the measured kit and hand-built stems."""
+    hits = len(cues) / duration * 30
     ok_level = UNDER_MIN <= under <= UNDER_MAX
     ok_rate = hits <= HITS_MAX
     print(f"{'PASS' if ok_level else 'FAIL'} cue track {under:.1f} LU under the voice (band {UNDER_MIN:.0f}-{UNDER_MAX:.0f})")

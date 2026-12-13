@@ -302,11 +302,14 @@ class FrameGap(unittest.TestCase):
         self.assertEqual(self.gaps('show("#a", 2.32);\ntl.fromTo("#a", { x: 0 }, { x: 1, duration: 1 }, A(2.32));'), [])
         self.assertEqual(self.gaps('show("#a", 2.32);\ntl.to("#b", { x: 1, duration: 1 }, 2.32);'), [])
 
-    @unittest.skipUnless((TOOLS.parent / "work/beat-fixture").is_dir(), "needs work/beat-fixture, the author's 107 s test edit, which does not ship")
     def test_the_kit_has_none_of_its_own_and_the_fixture_shows_the_one_that_fired(self):
         root = TOOLS.parent
         self.assertEqual(self.gaps((root / "templates/ivory/build_kit/tools_local/timeline.js").read_text(encoding="utf8")), [])
-        self.assertIn(('"#ho-vit"', "2.32"), self.gaps((root / "work/beat-fixture/v2/editorial/tools_local/timeline.js").read_text(encoding="utf8")))
+        sys.path.insert(0, str(root))
+        from tools.tests.ivory_fixture import source_project
+        with tempfile.TemporaryDirectory() as tmp:
+            project = source_project(Path(tmp))
+            self.assertIn(('"#ho-vit"', "2.32"), self.gaps((project / "tools_local/timeline.js").read_text(encoding="utf8")))
 
 
 class SoundRevision(Base):
@@ -550,6 +553,15 @@ class Derivative(Base):
         moved = json.loads(json.dumps(beat_lock.derive(self.plan, 1.6, 60)))
         moved["beats"][1]["start_frame"] = 40
         self.refused("b2", final.frame_map, self.lock, moved)
+
+    def test_frame_map_takes_a_six_decimal_duration_as_whole_frames(self):
+        plan = {"beats": [{"id": "b1", "start": 0, "end": 20, "layout": "split"}, {"id": "b2", "start": 20, "end": 40.466667, "layout": "split"}]}
+        base, lock = beat_lock.derive(plan, 40.466667, 30), beat_lock.derive(plan, 40.466667, 60)
+        self.assertEqual((base["total_frames"], lock["total_frames"]), (1214, 2428))
+        fmap = final.frame_map(base, lock)
+        self.assertEqual((fmap["review_frames"], fmap["final_frames"]), (1214, 2428))
+        lock["total_frames"] = 2429
+        self.refused("expected 2428", final.frame_map, base, lock)
 
     def test_events_must_stay_at_their_times(self):
         base = {"events": [{"event_id": "a", "t": 1.0, "frame": 30}]}

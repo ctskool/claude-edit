@@ -303,6 +303,12 @@ def emit(project, lock, chains, extra_roots, cap_beats, evidence=None, library=(
                     "files_hash": sha({"files": files, "library": list(library)}), "files": files, "library": list(library), "unused": unused,
                     "unconfined": unconfined, "timing": timing, "media": media},
          "ignored": IGNORED, "owners": owners, "chains": chains_out}
+    # Sound effects stay outside picture keys. A different spoken take or its timing
+    # needs a fresh review even when all video segments remain reusable.
+    from cut_binding import review_sources
+    sources = review_sources(project)
+    if sources is not None:
+        m["review_sources"] = sources
     m["composition_rev"] = sha(m)
     m["authoring"] = authoring
     path = project / NAME
@@ -323,6 +329,13 @@ def load(project):
     body = {k: v for k, v in m.items() if k not in ("composition_rev", "authoring")}
     if m.get("schema") != SCHEMA or m.get("html_sha256") != html_sha256 or m.get("composition_rev") != sha(body):
         return None
+    if "review_sources" in m:
+        from cut_binding import review_sources
+        try:
+            if review_sources(project) != m["review_sources"]:
+                return None
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
     return m
 
 

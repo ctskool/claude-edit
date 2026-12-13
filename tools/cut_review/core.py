@@ -14,6 +14,7 @@ throw away the joins he already fixed elsewhere.
   python tools/cut_review/core.py <raw_dir>          # carry + apply without the page (after a re-cut)
   python tools/cut_review/core.py <raw_dir> --video  # only make the small camera copies the page plays (see videos)
 """
+import argparse
 import datetime
 import json
 import os
@@ -22,11 +23,14 @@ import struct
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import rawcut  # noqa: E402
+import cut_binding  # noqa: E402
+from edit_files import exclusive, write_json, write_text  # noqa: E402
 
 SR = rawcut.SR
 FADE = int(0.008 * SR)                                               # rawcut.edit_audio's fade at every join
@@ -119,15 +123,24 @@ def load_state(d):
     S = rawcut.load(d, "session.json"); E = rawcut.load(d, "edl.json"); R = rawcut.load(d, "cut_review.json")
     if not S or not E:
         sys.exit(f"{d}: needs session.json and edl.json (run rawcut.py session, transcribe and cut first)")
+    cut_binding.validate_cut(d, E)
     carried = 0
+    if (R and E.get("inputs") and not E.get("reviewed")
+            and (R.get("layout") != cut_binding.layout_id(S)
+                 if R.get("layout") else R.get("inputs") != E["inputs"])):
+        # A restored review with a different frame layout must not silently edit this take.
+        R = None
     if E.get("reviewed") and os.path.exists(os.path.join(d, "edl.auto.json")):
-        base = rawcut.load(d, "edl.auto.json")["keeps"]
-        cw, cuts = rawcut.load(d, "cut_words.auto.json", []), rawcut.load(d, "cuts.auto.json", [])
+        if E.get("inputs"):
+            base, cw, cuts = cut_binding.machine_cut(d, E)
+        else:
+            base = rawcut.load(d, "edl.auto.json")["keeps"]
+            cw, cuts = rawcut.load(d, "cut_words.auto.json", []), rawcut.load(d, "cuts.auto.json", [])
         auto = norm(base, S); keeps = norm(R["keeps"], S) if R else norm(E["keeps"], S)
-        approved = R.get("approved") if R and keeps == norm(E["keeps"], S) else None
+        approved = R.get("approved") if R and keeps == norm(E["keeps"], S) and E.get("inputs") == R.get("inputs") else None
     else:
         base = E["keeps"]; cw, cuts = rawcut.load(d, "cut_words.json", []), rawcut.load(d, "cuts.json", [])
-        auto = norm(base, S); keeps, approved = auto, None
+        auto = norm(base, S); keeps, approved = [row[:] for row in auto], None
         if R:
             keeps = carry(norm(R["auto"], S), norm(R["keeps"], S), auto, S)
             carried = int(norm(R["auto"], S) != auto and keeps != auto)
@@ -135,14 +148,23 @@ def load_state(d):
     joins = {}
     if len(cuts) == len(base) - 1:
         joins = {f"{base[k][1]}|{base[k + 1][0]}": c for k, c in enumerate(cuts)}
-    return {"S": S, "fps": S["fps"], "auto": auto, "keeps": keeps, "approved": approved, "carried": carried,
+    return {"S": S, "inputs": E.get("inputs"), "fps": S["fps"], "auto": auto, "keeps": keeps, "approved": approved, "carried": carried,
             "base_words": {w[3]: w[0] for w in cw}, "auto_joins": joins,
+            "approved_chat": (R or {}).get("approved_chat") if approved else None,
             "notes": (R or {}).get("notes", []), "general": (R or {}).get("general", "")}
 
 
 def save_draft(d, st):
-    rawcut.save(d, "cut_review.json", {"fps": st["fps"], "auto": st["auto"], "keeps": st["keeps"], "notes": st["notes"],
-                                       "general": st["general"], "approved": st["approved"]})
+    layout = cut_binding.layout_id(st["S"]) if st.get("inputs") else None
+    if layout:
+        old = rawcut.load(d, "cut_review.json")
+        if old and (old.get("layout") != layout if old.get("layout") else old.get("inputs") != st["inputs"]):
+            rawcut.keep_history(d, ["cut_review.json"])
+    write_json(os.path.join(d, "cut_review.json"), {
+        "fps": st["fps"], "auto": st["auto"], "keeps": st["keeps"], "notes": st["notes"],
+        "general": st["general"], "approved": st["approved"],
+        **({"approved_chat": st["approved_chat"]} if st["approved"] and st.get("approved_chat") else {}),
+        **({"inputs": st["inputs"], "layout": layout} if st.get("inputs") else {})})
 
 
 def kept_words(words, st):
@@ -159,10 +181,15 @@ def kept_words(words, st):
 def apply(d, st):
     """His keeps become the cut: edl.json, cut_words.json, cuts.json and edit.txt, the way `rawcut.py cut` writes them."""
     S, fps, keeps = st["S"], st["fps"], st["keeps"]; words = rawcut.load(d, "words.json")
-    if not rawcut.load(d, "edl.json").get("reviewed"):               # a fresh machine cut: keep it beside ours
+    current = rawcut.load(d, "edl.json")
+    cut_binding.validate_cut(d, current, verify=True)
+    if st.get("inputs") != current.get("inputs"):
+        raise ValueError("this review refers to an older transcript or source")
+    if not current.get("reviewed"):               # a fresh machine cut: keep it beside ours
         for n in ("edl", "cut_words", "cuts"):
             if os.path.exists(os.path.join(d, n + ".json")):
                 shutil.copyfile(os.path.join(d, n + ".json"), os.path.join(d, n + ".auto.json"))
+    machine = rawcut.load(d, "edl.auto.json") if st.get("inputs") else None
     starts, acc = [], 0
     for s, e in keeps:
         starts.append(acc); acc += e - s
@@ -190,16 +217,21 @@ def apply(d, st):
         else:
             j.update(kind="take" if take else "hand", big=bool(take or (q - p) / fps > 0.6))
         joins.append(j)
-    rawcut.save(d, "edl.json", {"keeps": keeps, "fps": fps, "dur": round(total, 3), "reviewed": True})
-    rawcut.save(d, "cut_words.json", cw); rawcut.save(d, "cuts.json", joins)
+    write_json(os.path.join(d, "cut_words.json"), cw)
+    write_json(os.path.join(d, "cuts.json"), joins)
     marks = {next((w[3] for w in cw if w[1] >= j["t"] - 0.02), None) for j in joins if j["big"]}
     lines, start = [], 0
     for i, w in enumerate(cw):
         if i == len(cw) - 1 or w[0][-1:] in ".?!":
             lines.append(f"[{cw[start][1]:7.2f}] " + " ".join(("|| " if y[3] in marks else "") + y[0] for y in cw[start:i + 1]))
             start = i + 1
-    open(os.path.join(d, "edit.txt"), "w", encoding="utf-8").write(
+    write_text(os.path.join(d, "edit.txt"),
         "\n".join(lines) + "\n\nWORDS (cut-timeline start, end, word)\n" + "\n".join(f"{w[1]:8.2f} {w[2]:8.2f}  {w[0]}" for w in cw) + "\n")
+    # Expose the reviewed EDL and approval only after the dependent text files.
+    write_json(os.path.join(d, "edl.json"), {"keeps": keeps, "fps": fps, "dur": round(total, 3), "reviewed": True,
+                                             **({"inputs": st["inputs"], "timings": cut_binding.detail_id(cw, joins),
+                                                 "machine": cut_binding.digest(machine)}
+                                                if st.get("inputs") else {})})
     st["approved"] = datetime.datetime.now().isoformat(timespec="seconds")
     save_draft(d, st)
     return {"dur": round(total, 3), "joins": len(joins), "words": len(cw)}
@@ -238,15 +270,39 @@ def video_path(d, k):
     return os.path.join(d, f"review_cam_{k}.mp4")
 
 
+def video_record(src, out):
+    return {"source": str(Path(src).resolve()), "input": cut_binding.media_revision(src),
+            "output": cut_binding.record_output(out)}
+
+
+def video_current(d, v, *, verify=False):
+    out = video_path(d, v["vid"])
+    try:
+        r = cut_binding.object_at(out + ".json")
+        return (r.get("source") == str(Path(v["src"]).resolve()) and r["input"] == cut_binding.media_revision(v["src"])
+                and r["output"]["stamp"] == cut_binding.stamp(out) and Path(out).stat().st_size > 0
+                and (not verify or cut_binding.valid_piece(out, r["output"])))
+    except (ValueError, OSError, KeyError, TypeError):
+        return False
+
+
 def videos(d, S, done=None):
     """A small copy of each take's camera for the page (540 px high, 30 fps, a keyframe every 8 frames so a jump
     across a join lands fast). About 10x real time on the GPU, so start it right after `session`, in the background:
-    it does not need the cut. A copy newer than its source is kept."""
+    it does not need the cut. Reuse only a verified copy of this recording."""
     srcs = {v["vid"]: v["src"] for v in video_sources(S)}
 
     def one(k):
+        with exclusive(video_path(d, k) + ".lock", timeout=600):
+            encode(k)
+        if done:
+            done(k)
+        return k
+
+    def encode(k):
         src, out = srcs[k], video_path(d, k)
-        if not (os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(src)):
+        if not video_current(d, {"src": src, "vid": k}, verify=True):
+            before = cut_binding.media_revision(src)
             tail = ["-r", "30", "-c:v", "h264_nvenc", "-preset", "p1", "-g", "8", "-bf", "0", "-b:v", "1200k", "-movflags",
                     "+faststart", "-f", "mp4", out + ".part"]
             gpu = ["ffmpeg", "-v", "error", "-y", "-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-i", src, "-an",
@@ -261,10 +317,12 @@ def videos(d, S, done=None):
                     soft = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "8", "-bf", "0"]
                     i, j = cpu.index("-c:v"), cpu.index("-movflags")
                     subprocess.run(cpu[:i] + soft + cpu[j:], check=True)
+            record = video_record(src, out + ".part")
+            if before != record["input"] or not record["output"]["stamp"][0]:
+                raise ValueError("camera changed while preparing the preview")
             os.replace(out + ".part", out)
-        if done:
-            done(k)
-        return k
+            write_json(out + ".json", record)
+
     with ThreadPoolExecutor(2) as ex:
         list(ex.map(one, sorted(srcs)))
 
@@ -273,12 +331,43 @@ def cut_samples(keeps, fps):
     return sum(int(round(e / fps * SR)) - int(round(s / fps * SR)) for s, e in keeps)
 
 
+def approve_chat(d, expected, quote):
+    """Record Chase's explicit chat answer on the matching saved cut. Does not start a renderer."""
+    if not isinstance(quote, str) or not quote.strip():
+        raise ValueError("enter Chase's actual words approving the cut")
+    with exclusive(os.path.join(d, ".cut-review.lock")):
+        st = load_state(d)
+        if st.get("approved"):
+            raise ValueError("the cut is already approved. Check the render.")
+        if not expected or expected != cut_binding.decision_id(d):
+            raise ValueError("the cut changed since the handoff. Check its current revision before continuing.")
+        if not st.get("keeps") or (cut_binding.v3(d) and not st.get("inputs")):
+            raise ValueError("no current cut to accept")
+        st["approved_chat"] = {"quote": quote.strip(), "revision": expected}
+        return apply(d, st)
+
+
 if __name__ == "__main__":
+    if "--approve-chat" in sys.argv:
+        ap = argparse.ArgumentParser(description=approve_chat.__doc__)
+        ap.add_argument("directory")
+        ap.add_argument("--approve-chat", action="store_true", required=True)
+        ap.add_argument("--revision", required=True)
+        ap.add_argument("--quote", required=True)
+        a = ap.parse_args()
+        try:
+            print(approve_chat(a.directory, a.revision, a.quote))
+        except (ValueError, OSError) as exc:
+            ap.error(str(exc))
+        sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[2] == "--video":
         videos(sys.argv[1], rawcut.load(sys.argv[1], "session.json"), lambda k: print(f"camera copy {k + 1} ready", flush=True))
         sys.exit(0)
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    st = load_state(sys.argv[1]); r = apply(sys.argv[1], st)
+    st = load_state(sys.argv[1])
+    if cut_binding.v3(sys.argv[1]) and not st.get("approved"):
+        sys.exit("Updated machine cut. The cut player carries his joins and records his approval.")
+    r = apply(sys.argv[1], st)
     print(f"applied his review to {sys.argv[1]}: cut {r['dur']:.2f}s, {r['joins']} joins, {r['words']} words"
           + ("  (changes carried onto a new machine cut)" if st["carried"] else ""))

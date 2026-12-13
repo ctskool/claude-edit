@@ -17,8 +17,6 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-NEEDS_FIXTURE = unittest.skipUnless((ROOT / "work/beat-fixture/v2/editorial/beats.lock.json").is_file(),
-                                    "needs work/beat-fixture, the author's 107 s test edit, which does not ship")
 sys.path[:0] = [str(ROOT / "tools" / "beat_review"), str(ROOT / "tools" / "beat_check"), str(ROOT / "tools" / "beat_render"), str(ROOT / "tools")]
 import approval
 import autofinal
@@ -107,7 +105,7 @@ class Project:
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # a still may still be decoding
-        self.p = Project(Path(self.dir.name).resolve())
+        self.p = Project(self.dir.name)
         self.project = self.p.project
         self.finals = mock.patch.object(approval.autofinal, "start", return_value={"stage": "waiting"}).start()  # his click starts the final: never a real build here
         self.addCleanup(mock.patch.stopall)
@@ -191,10 +189,90 @@ class Waivers(unittest.TestCase):
             rows = output.waivers_of(project, home / "beat")
         self.assertEqual([(w["check"], w["source"]) for w in rows], [("O5.sample", "waivers.json"), ("O4.double_cut", "fixture.json")])
 
-    @NEEDS_FIXTURE
-    def test_the_fixture_waiver_is_the_agreed_one(self):
-        rows = [w for w in store.read_json(ROOT / "work" / "beat-fixture" / "fixture.json")["waivers"] if w["check"] == "O4.double_cut"]
-        self.assertEqual(rows, [{"check": "O4.double_cut", "frames": [1611, 1612], "why": "Claude looked at frames 1608 to 1615: one card rising smoothly. Test bed only."}])
+    def test_new_project_does_not_inherit_any_example_waivers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            project = home / "v2" / "editorial"
+            project.mkdir(parents=True)
+            self.assertEqual(output.waivers_of(project, home / "beat"), [])
+
+
+class SourceReports(Base):
+    def test_only_a_measured_full_report_clears_earlier_page_and_media_failures(self):
+        tag = self.p.picture()[:16]
+        folder = self.p.root / "checks" / self.p.map["composition_rev"][:16]
+        partial = folder / f"source-aaa111aa-{tag}.json"
+        latest = folder / f"source-{tag}.json"
+        event = dict(event_id="b01.copy", frame=14, kind="copy", status="PASS")
+        failures = [dict(check=check, message=msg, status="FAIL") for check, msg in
+                    [("runtime", "browser error"), ("assets", "image A"), ("assets", "image B")]]
+        store.write_json(partial, dict(scope=["b01"], events=[event], findings=failures + [
+            dict(check="assets", status="PASS", message="image C")]))
+        before = partial.stat().st_mtime - 5
+        os.utime(partial, (before, before))
+        state = review.state(self.project)
+        rows = {f["check"]: f for f in state["findings"]}
+        self.assertFalse(state["approvable"])
+        self.assertIn("image A", rows["source.assets"]["message"])
+        self.assertIn("image B", rows["source.assets"]["message"])
+        self.assertFalse(rows["source.runtime"]["waivable"])
+
+        clean = dict(scope="all", events=[event], findings=[dict(check="render", status="PASS")], status="PASS",
+                     counts={"copy": {"PASS": 1, "FAIL": 0, "UNVERIFIED": 0}})
+        for bad in (dict(events=[], findings=[], scope="all"),
+                    dict(clean, events=[event, event]),
+                    dict(clean, counts={}),
+                    dict(clean, status="FAIL"),
+                    dict(clean, status="UNVERIFIED", findings=[dict(check="measurement", status="UNVERIFIED")])):
+            store.write_json(latest, bad)
+            checks = {f["check"] for f in review.state(self.project)["findings"]}
+            self.assertTrue({"source.report", "source.runtime", "source.assets"} <= checks, bad)
+        store.write_json(latest, clean)
+        self.assertTrue(review.state(self.project)["approvable"])
+        newer = latest.stat().st_mtime + 5
+        os.utime(partial, (newer, newer))
+        self.assertFalse(review.state(self.project)["approvable"])
+
+    def test_broken_source_fields_block_in_the_player_without_crashing(self):
+        tag = self.p.picture()[:16]
+        folder = self.p.root / "checks" / self.p.map["composition_rev"][:16]
+        path = folder / f"source-{tag}.json"
+        event = dict(event_id="b01.copy", frame=14, kind="copy", status="UNVERIFIED")
+        for updates in (dict(problems=None), dict(problems=[1]), dict(frame=True),
+                        dict(frame=-1), dict(frame="4"), dict(kind={}), dict(event_id="")):
+            store.write_json(path, {"events": [dict(event, **updates)], "findings": []})
+            state = review.state(self.project)
+            self.assertFalse(state["approvable"], updates)
+            self.assertTrue(any(f["check"] == "source.report" and not f["waivable"] for f in state["findings"]))
+        store.write_json(path, {"events": [], "findings": [{"status": "FAIL", "check": "assets"}]})
+        self.assertFalse(review.state(self.project)["approvable"])
+        # A valid unbound event uses a null frame. It cannot have a clickable location.
+        store.write_json(path, {"events": [dict(event, frame=None)], "findings": []})
+        state = review.state(self.project)
+        self.assertEqual(state["unverified"]["copy"], 1)
+        self.assertFalse(state["unverified_items"])
+
+    def test_frame_rows_have_no_clicks_and_broken_scope_cannot_revive_an_old_pass(self):
+        digest = self.p.picture()
+        rev = self.p.map["composition_rev"]
+        event = dict(event_id="b01.copy2", kind="copy", frame=14, status="UNVERIFIED", problems=["Image text"])
+        self.p.report(digest, rev, events=[event])
+        state = review.state(self.project)
+        self.assertEqual(state["unverified_items"], [{"id": "b01.copy2", "frame": 14, "message": "Image text"}])
+        self.assertEqual(state["unverified"]["copy"], 1)
+        self.assertTrue(state["approvable"])
+        folder = self.p.root / "checks" / rev[:16]
+        partial = folder / f"source-ffaaffaa-{digest[:16]}.json"
+        partial.write_text('{"events":', encoding="utf8")
+        state = review.state(self.project)
+        self.assertFalse(state["approvable"])
+        self.assertTrue(any(f["check"] == "source.report" and not f["waivable"] for f in state["findings"]))
+        store.write_json(partial, {"render_sha16": "bad", "events": [], "findings": []})
+        self.assertFalse(review.state(self.project)["approvable"])
+        store.write_json(partial, {"scope": ["b01"], "events": [dict(event, status="PASS")], "findings": []})
+        state = review.state(self.project)
+        self.assertTrue(state["approvable"])
+        self.assertFalse(state["unverified_items"])
 
 
 class Notes(Base):
@@ -935,7 +1013,15 @@ class Finish(Base):
         super().setUp()
         self.h = self.p.picture()
 
+    def test_unapproved_picture_is_never_queued_even_with_ready_sound(self):
+        with mock.patch.object(autofinal, "sound_ready", return_value=None), mock.patch.object(autofinal.subprocess, "Popen") as popen:
+            with self.assertRaisesRegex(ValueError, "active matching approval"):
+                REAL_FINISH(self.project, self.h)
+        popen.assert_not_called()
+        self.assertFalse(autofinal.state_file(self.project, self.h).is_file())
+
     def test_with_no_sound_sheet_the_final_waits_for_sound(self):
+        review.approve(self.project, self.h)
         with mock.patch.object(autofinal.subprocess, "Popen") as popen:
             s = REAL_FINISH(self.project, self.h)
         popen.assert_not_called()
@@ -943,6 +1029,7 @@ class Finish(Base):
         self.assertIn("section 9", s["why"])
 
     def test_a_ready_sound_starts_the_final_in_its_own_process(self):
+        review.approve(self.project, self.h)
         with mock.patch.object(autofinal, "sound_ready", return_value=None), mock.patch.object(autofinal.subprocess, "Popen") as popen:
             popen.return_value.pid = 321
             s = REAL_FINISH(self.project, self.h)
@@ -954,6 +1041,7 @@ class Finish(Base):
 
     def test_the_final_is_1080p30_unless_he_asked_for_4k(self):
         """Chase, 2026-11-24: shorts finals are 1080p30; 4K30 only from --spec or work/<id>/final.json."""
+        review.approve(self.project, self.h)
         self.assertEqual(autofinal.spec_of(self.project), "1080p30")
         with mock.patch.object(autofinal, "sound_ready", return_value=None), mock.patch.object(autofinal.subprocess, "Popen") as popen:
             popen.return_value.pid = 321
@@ -970,7 +1058,7 @@ class Finish(Base):
     def test_a_4k_final_without_the_4k_face_says_so(self):
         with mock.patch.object(autofinal.look_player, "marker", return_value=None), mock.patch.object(autofinal, "step") as step, \
                 self.assertRaisesRegex(RuntimeError, "face_half_4k"):
-            autofinal.run(self.project, self.h, "4k30")
+            autofinal._build(self.project, self.h, "4k30", authorized_inputs=None)
         step.assert_not_called()
         self.assertEqual(autofinal.status(self.project, self.h)["stage"], "error")
 

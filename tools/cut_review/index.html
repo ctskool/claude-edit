@@ -21,6 +21,15 @@ button.primary{background:var(--hand);color:#201707;font-weight:600;padding:7px 
 button.primary:hover{background:#ffc878}
 button.primary.done{background:none;color:var(--ok);border-color:#3c6b4b}
 button.primary.bad{background:none;color:var(--warn);border-color:#7a4433}
+button.primary.busy,button.primary.busy:disabled{background:var(--hand);color:#201707;opacity:.7;cursor:progress}
+/* What his Approve click did and what happens next, from the server's state: it stays until the cut changes, a reload included. */
+#decision{font:12.5px var(--mono);color:var(--ok);border:1px solid #3c6b4b;border-radius:6px;padding:5px 10px;max-width:52vw;overflow-wrap:anywhere}
+#decision.bad{color:var(--warn);border-color:#7a4433}
+#decision.work::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-left:8px;vertical-align:1px;background:currentColor;animation:blink 1.2s ease-in-out infinite}
+#decision.flash{animation:landed 1.2s ease-out 1}
+@keyframes blink{50%{opacity:.2}}
+@keyframes landed{from{background:var(--ok);color:#0f1f14}}
+@media (prefers-reduced-motion:reduce){#decision.work::after,#decision.flash{animation:none}}
 header{display:flex;align-items:center;gap:14px;padding:8px 14px;background:var(--panel)}
 header h1{font-size:14px;margin:0;font-weight:600}
 header h1 span{color:var(--dim);font-weight:400}
@@ -53,6 +62,7 @@ footer b{color:var(--dim);font-weight:500}
 <header>
   <h1>Cut review <span id="vidName"></span></h1>
   <div id="stats"></div>
+  <span id="decision" role="status" aria-live="polite" hidden></span>
   <button id="approve" class="primary">Approve cut</button>
 </header>
 <div id="banner"></div>
@@ -81,7 +91,38 @@ const RULER = 24, TRACK = 92, vid = $('#vid');
 
 const fmt = t => { t = Math.max(0, t); const m = Math.floor(t / 60); return m + ':' + (t - m * 60).toFixed(1).padStart(4, '0'); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const post = (u, b) => fetch(u, {method: 'POST', body: JSON.stringify(b)}).then(r => r.json());
+// The server uses the same cut revision for writes and playback. Chain
+// rapid edits so undo, a trim and Approve arrive in the order they happened.
+let writes = Promise.resolve(), sequence = 0, unsaved = false;
+function stopEditing(why) {
+  unsaved = true; halt(); clearTimeout(pollT);
+  $('#banner').style.display = 'block'; $('#banner').textContent = why;
+  $('#approve').disabled = true;
+  document.body.inert = true; window.onkeydown = null;
+}
+async function readReview(route) {
+  const res = await fetch(route), data = await res.json();
+  if (!res.ok) throw Error(data.error || 'Unable to load cut review.');
+  return data;
+}
+function saveReview(route) {
+  const request = ++sequence, snapshot = keeps.map(k => [...k]);
+  writes = writes.then(async () => {
+    if (unsaved) return null;
+    try {
+      const res = await fetch(route, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({v: ver, keeps: snapshot})});
+      const data = await res.json();
+      if (!res.ok) throw Error(data.error || 'Cut could not be saved. Reload to verify.');
+      ver = data.v;
+      return request === sequence ? data : null;
+    } catch (err) {
+      stopEditing(err instanceof TypeError ? 'Lost contact with the cut server. Reload to check your last edit.' : err.message);
+      return null;
+    }
+  });
+  return writes;
+}
 const samp = f => Math.round(f / fps * SR);
 
 /* ---- the cut: kept session-frame ranges, shown as clips laid end to end ---- */
@@ -110,10 +151,10 @@ function recalc() {
 }
 function pushUndo() { undo.push(JSON.stringify(keeps)); if (undo.length > 300) undo.shift(); redo = []; anchor = c2s(cur); }
 async function commit() {
-  keeps = normalise(keeps); recalc(); cur = Math.min(total, s2c(anchor)); approved = null; if (selK >= keeps.length) selK = -1; head();
+  keeps = normalise(keeps); recalc(); cur = Math.min(total, s2c(anchor)); approved = null; clickError = null; if (selK >= keeps.length) selK = -1; head();
   const was = eng.playing; halt();
-  const r = await post('/save', {keeps}); ver = r.v;
-  if (was) start(cur, total);
+  const saved = await saveReview('save');
+  if (saved && was) start(cur, total);
 }
 function step(dir) { const st = dir < 0 ? undo : redo, other = dir < 0 ? redo : undo; if (!st.length) return; other.push(JSON.stringify(keeps)); anchor = c2s(cur); keeps = JSON.parse(st.pop()); selK = -1; commit(); }
 function limits(k, side) {
@@ -140,9 +181,19 @@ async function start(from, to) {
   let next = a, first = true;
   while (g === eng.gen && next < b) {
     if (!first && (next - a) / SR - (eng.ctx.currentTime - eng.t0) > 8) { await sleep(250); continue; }
-    const n = Math.min(first ? SR / 2 : SR * 5, b - next); let buf;
+    await writes;
+    if (g !== eng.gen || unsaved) return;
+    const n = Math.min(first ? SR / 2 : SR * 5, b - next), requestedVersion = ver; let buf;
     try {
-      const r = await fetch(`/pcm?from=${next}&n=${n}&v=${ver}`); if (!r.ok) throw 0;
+      const r = await fetch(`pcm?from=${next}&n=${n}&v=${ver}`);
+      if (!r.ok) {
+        if (g === eng.gen && [409, 410].includes(r.status)) {
+          await writes;
+          if (g === eng.gen && requestedVersion !== ver) continue;
+          if (g === eng.gen) stopEditing('The cut changed. Open the latest review link.');
+        }
+        throw Error('Could not play cut audio.');
+      }
       const d = new Int16Array(await r.arrayBuffer()); buf = eng.ctx.createBuffer(2, n, SR);
       for (let c = 0; c < 2; c++) { const ch = buf.getChannelData(c); for (let i = 0; i < n; i++) ch[i] = d[i * 2 + c] / 32768; }
     } catch { if (g === eng.gen) halt(); return; }
@@ -167,7 +218,7 @@ function syncVideo() {
   const ts = drag && drag.kind === 'trim' ? drag.ses : c2s(Math.max(0, now() - lat)), k = fileOf(ts * fps), v = video[k], msg = $('#vmsg');
   if (!v || !v.ready) { msg.textContent = 'Getting the picture ready. Sound and trimming work already.'; vid.style.visibility = 'hidden'; return; }
   msg.textContent = ''; vid.style.visibility = '';
-  if (vid.dataset.k !== String(v.vid)) { vid.src = '/video/' + v.vid; vid.dataset.k = String(v.vid); }
+  if (vid.dataset.k !== String(v.vid)) { vid.src = 'video/' + v.vid; vid.dataset.k = String(v.vid); }
   const vt = Math.max(0, (ts * fps - ST.files[k].start_frame + v.first - v.lag) / fps + (v.delay || 0)), live = eng.playing && eng.t0 !== Infinity && !drag;
   if (live) {
     if (vid.paused) vid.play().catch(() => {});
@@ -219,22 +270,53 @@ function head() {
   const was = auto.reduce((a, k) => a + k[1] - k[0], 0) / fps, d = total - was, n = keeps.reduce((a, k) => a + !autoIn.has(k[0]) + !autoOut.has(k[1]), 0);
   $('#stats').innerHTML = `<b>${fmt(total)}</b> · ${keeps.length} clips` + (n ? ` · <span class="ch">${n} edge${n > 1 ? 's' : ''} moved, ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)} s</span>` : '');
   $('#undo').disabled = !undo.length; $('#redo').disabled = !redo.length; $('#del').disabled = selK < 0 || keeps.length < 2;
-  const b = $('#approve'); b.className = 'primary'; b.disabled = false; b.title = '';
-  if (!approved) b.textContent = 'Approve cut';
-  else if (render.state === 'running') { b.textContent = `Approved · cutting both files ${fmt(render.secs).slice(0, -2)}`; b.classList.add('done'); }
-  else if (render.state === 'failed') { b.textContent = 'Approved, but the render failed: tell Claude'; b.classList.add('bad'); b.title = render.note || ''; }
-  else if (render.state === 'done') { b.textContent = `Approved · both files cut in ${fmt(render.secs).slice(0, -2)}`; b.classList.add('done'); }
-  else { b.textContent = 'Approved'; b.classList.add('done'); }
+  const b = $('#approve'); b.className = 'primary'; b.disabled = sending || unsaved; b.title = ''; b.setAttribute('aria-busy', String(sending));
+  if (sending) { b.textContent = 'Approving…'; b.classList.add('busy'); }
+  else if (!approved) b.textContent = 'Approve cut';
+  else { b.textContent = 'Cut approved ✓'; b.classList.add('done'); }
+  paintDecision();
+}
+/* His Approve click shows at once on the button, then what the server says it did beside it (#decision) [Chase, 2026-12-01: the review
+   pages gave no sign they got his click]. The time is the cut's own approval stamp, the rest the server's render state. A refused click says why and stays. */
+let sending = false, clickError = null, shownDecision = null;
+function paintDecision() {
+  const el = $('#decision'), t = String(approved || '').slice(11, 16), took = s => fmt(s).slice(0, -2);
+  const d = clickError ? {tone: 'bad', head: '✕ Approve cut not sent', tail: clickError}
+    : !approved ? null
+    : render.state === 'running' ? {tone: 'work', head: `✓ Cut approved ${t}`, tail: `cutting the screen and camera files ${took(render.secs)}`}
+    : render.state === 'failed' ? {tone: 'bad', head: `✓ Cut approved ${t}`, tail: 'the render failed: tell Claude', title: render.note}
+    : render.state === 'done' ? {tone: '', head: `✓ Cut approved ${t}`, tail: `both files cut in ${took(render.secs)}`}
+    : {tone: '', head: `✓ Cut approved ${t}`, tail: ST.auto_render ? '' : 'Claude starts the render'};
+  el.hidden = !d;
+  if (!d) { shownDecision = null; return; }
+  if (shownDecision !== null && shownDecision !== d.head) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }   // it just landed: one pulse
+  shownDecision = d.head;
+  el.className = d.tone + (el.classList.contains('flash') ? ' flash' : '');
+  el.textContent = d.tail ? `${d.head} · ${d.tail}` : d.head;
+  el.title = [el.textContent, d.title].filter(Boolean).join('\n');
 }
 async function poll() {
-  clearTimeout(pollT); const r = await fetch('/status').then(r => r.json()); render = r.render; r.video.forEach((ok, k) => { video[k].ready = ok; }); head();
+  clearTimeout(pollT);
+  let r;
+  try { r = await readReview('status'); }
+  catch (err) { stopEditing(err.message); return; }
+  render = r.render; r.video.forEach((ok, k) => { video[k].ready = ok; }); head();
   if (render.state === 'running' || video.some(v => !v.ready)) pollT = setTimeout(poll, 1500);
 }
 
 /* ---- input ---- */
 $('#play').onclick = toggle; $('#undo').onclick = () => step(-1); $('#redo').onclick = () => step(1); $('#split').onclick = split; $('#del').onclick = del;
 $('#zin').onclick = () => zoom(0.6); $('#zout').onclick = () => zoom(1 / 0.6); $('#zfit').onclick = () => { viewDur = Math.max(30, total * 1.05); viewStart = 0; };
-$('#approve').onclick = async () => { if (approved) return; const b = $('#approve'); b.disabled = true; b.textContent = 'Saving…'; const r = await post('/approve', {keeps}); if (r.error) { b.disabled = false; b.textContent = 'Could not save: ' + r.error; return; } approved = r.approved; await poll(); };
+$('#approve').onclick = async () => {
+  if (approved || sending || unsaved) return;
+  sending = true; clickError = null; head();
+  const r = await saveReview('approve');
+  sending = false;
+  if (!r) { head(); return; }
+  if (!r.approved) { clickError = 'The server did not record an approval.'; head(); return; }
+  approved = r.approved; await poll();
+};
+
 const tl = $('#tl');
 function hit(e) {                                                     // what is under the mouse: a clip edge, a clip, or the ruler
   const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, per = viewDur / r.width, t = viewStart + x * per, out = {x, y, t, per, k: -1, edge: null};
@@ -296,14 +378,14 @@ strack.addEventListener('pointerup', sEnd); strack.addEventListener('pointercanc
 $('#scroll').addEventListener('wheel', e => { e.preventDefault(); viewStart += (e.deltaX || e.deltaY) / 700 * viewDur; clampView(); }, {passive: false});
 
 (async function boot() {
-  ST = await fetch('/state').then(r => r.json()); peaks = new Uint8Array(await fetch('/peaks').then(r => r.arrayBuffer()));
+  ST = await readReview('state'); peaks = new Uint8Array(await fetch('peaks').then(r => r.arrayBuffer()));
   fps = ST.fps; ver = ST.v; keeps = ST.keeps; auto = ST.auto; approved = ST.approved; render = ST.render; video = ST.video;
   autoOut = new Set(auto.map(k => k[1])); autoIn = new Set(auto.map(k => k[0])); aS = auto.map(k => k[0]);
   words = ST.words.map(w => ({t: w[0], s: w[1], e: w[2], base: !!w[3]}));
   $('#vidName').textContent = '· ' + ST.id; document.title = 'Cut review · ' + ST.id;
   if (ST.carried) { $('#banner').style.display = 'block'; $('#banner').textContent = 'The cut was remade since your last review. Your changes were carried onto it: the amber edges are yours, worth one more listen.'; }
   recalc(); viewDur = Math.min(60, Math.max(30, total * 1.05)); head(); poll(); requestAnimationFrame(frame);
-})();
+})().catch(err => stopEditing(err.message));
 </script>
 </body>
 </html>

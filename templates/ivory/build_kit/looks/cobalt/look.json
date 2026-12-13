@@ -1,6 +1,6 @@
 {
   "name": "cobalt",
-  "from": "charcoal recoloured for the IG duplicate test, 2026-11-16 (work/1114-tools/recolor_looks.py)",
+  "from": "Charcoal palette variant, 2026-11-16",
   "remap": {
     "#d97757": "#ffd23f",
     "#c15f3c": "#ffdb5c",

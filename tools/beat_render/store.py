@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 import sound_mix
+from edit_files import exclusive, process_alive, write_json
 from common import sha
 
 SCHEMA = 1
@@ -19,12 +20,6 @@ def root_of(project):
     return Path(project).resolve().parents[1] / "beat"
 
 
-def write_json(path, value):
-    tmp = Path(str(path) + ".tmp")
-    tmp.write_text(json.dumps(value, indent=1, ensure_ascii=False) + "\n", encoding="utf8", newline="\n")
-    os.replace(tmp, path)
-
-
 def read_json(path, default=None):
     try:
         return json.loads(Path(path).read_text(encoding="utf8"))
@@ -32,8 +27,17 @@ def read_json(path, default=None):
         return default
 
 
-def open_store(root):
+def checked_root(root):
+    """Validate the store path for both reads and writes without creating a store."""
     root = Path(root)
+    for path in (root, *(root / name for name in (*ROOTS, "rounds", "approvals"))):
+        if path.resolve() != path.absolute():
+            raise ValueError(f"expected a local beat store, without links: {path}")
+    return root
+
+
+def open_store(root):
+    root = checked_root(root)
     for name in ROOTS:
         (root / name).mkdir(parents=True, exist_ok=True)
     if not (root / "store.json").exists():
@@ -45,19 +49,17 @@ def open_store(root):
 
 
 def alive(pid):
-    if os.name == "nt":
-        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True)
-        return f'"{pid}"' in r.stdout
-    try:
-        os.kill(int(pid), 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+    return process_alive(pid) is not False
 
 
 def lock(root):
+    # Serialize stale-owner takeover as well as normal creation. Without this guard two
+    # contenders can both see a dead pid and the second can remove the first's new lock.
+    with exclusive(Path(root) / ".reserve.lock"):
+        return _lock(root)
+
+
+def _lock(root):
     """One run per store. A lock left by a dead run is taken over, and its tmp/ cleared.
 
     The pid is written first and the lock made by a hard link, which is atomic and fails if the name exists. So a lock file is never empty, and an empty one is never a live run's.
@@ -75,7 +77,11 @@ def lock(root):
                     raise RuntimeError(f"another run holds {path}: pid {held['pid']}")
                 path.unlink(missing_ok=True)
                 continue
-            clear_tmp(root)
+            try:
+                clear_tmp(root)
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
             return path
         raise RuntimeError(f"could not take {path}")
     finally:
@@ -83,11 +89,18 @@ def lock(root):
 
 
 def unlock(root):
-    (Path(root) / "run.lock").unlink(missing_ok=True)
+    path = Path(root) / "run.lock"
+    with exclusive(path.parent / ".reserve.lock"):
+        held = read_json(path, {})
+        if held.get("pid") != os.getpid() and path.exists():
+            raise RuntimeError(f"the render lock belongs to another run: {path}")
+        path.unlink(missing_ok=True)
 
 
 def clear_tmp(root):
     tmp = Path(root) / "tmp"
+    if tmp.resolve() != tmp.absolute():
+        raise ValueError("refusing to clear a linked render directory")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)
 
@@ -105,23 +118,26 @@ def segment_dir(root, profile_hash, key):
     return Path(root) / "segments" / profile_hash[:16] / key
 
 
-def find(root, profile_hash, key):
+def find(root, profile_hash, key, *, touch=True):
     """The record of a complete segment, or None. Reading it counts as use."""
     folder = segment_dir(root, profile_hash, key)
     record = read_json(folder / "segment.json")
-    if not record or record.get("input_key") != key or record.get("profile_hash") != profile_hash:
+    if (not isinstance(record, dict) or record.get("input_key") != key or record.get("profile_hash") != profile_hash
+            or not isinstance(record.get("file"), str) or Path(record["file"]).name != record["file"]
+            or not isinstance(record.get("bytes"), int) or record["bytes"] <= 0):
         return None
     video = folder / record["file"]
     if not video.is_file() or video.stat().st_size != record["bytes"] or not (folder / "segment.framemd5").is_file():
         return None
-    os.utime(folder / "segment.json")
+    if touch:
+        os.utime(folder / "segment.json")
     return record
 
 
-def intact(root, profile_hash, key):
+def intact(root, profile_hash, key, *, touch=True):
     """find, and its bytes and rows still hash to what was published. A flipped byte keeps the size, so find passes it, stitch refuses it, and nothing would ever repair it.
     This hashes the file, so it is for what a run is about to reuse, not for every lookup."""
-    record = find(root, profile_hash, key)
+    record = find(root, profile_hash, key, touch=touch)
     if record is None:
         return None
     folder = segment_dir(root, profile_hash, key)

@@ -66,18 +66,18 @@ A cue's Note button opens scope `sound`. N or Note with Sound selected chooses t
 
 ### Player HTTP API
 
-All routes are local. Media supports byte ranges. Existing picture routes and click-origin requirements are unchanged.
+Use the full URL printed by the review server as the base for every route below. The leading slash in this table denotes that base. Media supports byte ranges. Browser clicks carry the current picture and decision so stale actions can be refused. See [review sessions](../../docs/v3/review-servers.md).
 
 | Route | Request / response |
 |---|---|
 | `GET /api/state` | Existing state plus `sound: {present, identity, cues, stale?, error?}` and `sound_preview: null` or the current job (`running`, `done` with URL, or `failed` with error). Cues include `index`, `name`, `gain_db`, `stale` and the original sheet fields |
 | `POST /api/sound-preview` | `{picture_sha, sheet_identity}` for the newest picture/current sheet. Starts or reuses a background listening job; does no work on the request thread. A failed job may be retried |
 | `GET /media/sound-preview/<picture16>-<identity16>.mp4` | Serves a completed listening job only, never arbitrary paths |
-| `POST /api/notes` | Existing `{text, frame, scope, picture_sha}` plus `cue_index` and `sheet_identity` for `scope: "sound"`. Cue time/name are taken from the identified sheet by the server. A changed sheet refuses the note |
+| `POST /api/notes` | `{text, frame, scope, picture_sha, request_id?}` plus `cue_index` and `sheet_identity` for `scope: "sound"`. Cue time/name are taken from the identified sheet by the server. A changed sheet refuses the note. The browser retries with the same request ID to avoid a duplicate |
 | `POST /api/sound/close` | `{done: [ids], not_done: {id: "why"}}`, equivalent to `close_sound`. Refuses unknown, picture, closed or simultaneously done/undone ids and blank reasons |
 | `POST /api/drop_note` | `{id}`, including a sound note; requires the page's own Origin |
 
-Tests: `python tools/tests/test_beat_sound.py` uses temporary projects, real ffmpeg media, Chrome when available, and a final/delivery integration. For manual testing, use a copy of the fixture on `PORT=4745`; do not use the approved project or its live server.
+Tests: `python tools/tests/test_beat_sound.py` uses temporary projects, real ffmpeg media, Chrome when available, and a final/delivery integration. For manual testing, use a disposable copy of the fixture with `--port 0`.
 
 ## Waivers
 

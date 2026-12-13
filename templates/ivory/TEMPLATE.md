@@ -1,6 +1,6 @@
 # Ivory template
 
-Chase's baseline look: a split-screen short, graphics on an ivory panel above his real face cam. [Chase]
+This describes the Ivory visual treatment available on request. New Shorts use the same editorial kit with a Charcoal default. Keep existing settings on resume. See [the current build card](LIGHT.md).
 To the tools it is `editorial`: spec `styles/editorial/STYLE.md`, flag `--pack editorial`. [Ours]
 Layout numbers in STYLE.md and these rule files are at 1080x1920. Publish is 1080x1920 at 30 fps since 2026-11-24 (4K30 only when he asks; 60 fps only when he asks). [Chase]
 
@@ -18,7 +18,7 @@ Layout numbers in STYLE.md and these rule files are at 1080x1920. Publish is 108
 - **Nothing from a donor's look comes in.** [Ours] Why: `HOUSE.md` lets donor rules pass, not donor looks.
   Met when: its banned list is absent from the composition.
 - **The rebuilt-cards rule stands as written.** [Chase]
-  Whether real captures or rebuilt cards lead is an open decision in `HOUSE.md`. Flag it. Never settle it here.
+  When showing Chase’s screen in a split, the actual recording fills the top edge to edge. Never frame it in a card.
 - **Ivory does not opt in to full-screen face edits.** `templates/ivory/template.json` sets `full_face` false. [Chase]
   Why: he wants them only in certain templates, or when he asks for one on an edit. Met when: a run with no request from him reads false, as `layout.md` sets out.
 

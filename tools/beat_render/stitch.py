@@ -87,19 +87,36 @@ def timestamp_problems(path, fps, total):
     return problems
 
 
+def voice_key(project):
+    voice = sound_mix.file_hash(sound_mix.voice_of(project))
+    key = sha({"voice": voice, "duration": sound_mix.plan_of(project)["duration"], "encoder": BED_ARGS})
+    return voice, key
+
+
+def checked_bed(bed, key):
+    entry = store.read_json(bed.with_suffix(".json"))
+    if (isinstance(entry, dict) and entry.get("key") == key and bed.is_file()
+            and bed.stat().st_size and sound_mix.file_hash(bed) == entry.get("sha256")):
+        return entry["sha256"]
+    return None
+
+
 def audio_bed(project, root):
     """One continuous voice-only bed from our own mix, never HyperFrames' planned audio. The bed is not mastered, because finish.py runs only in delivery."""
-    plan = sound_mix.plan_of(project)
-    key = sha({"voice": sound_mix.file_hash(sound_mix.voice_of(project)), "duration": plan["duration"], "encoder": BED_ARGS})
+    voice, key = voice_key(project)
     bed = Path(root) / "audio" / f"{key[:16]}.m4a"
-    if bed.is_file():
+    if checked_bed(bed, key):
         return bed
     tmp = store.new_tmp(root)
     wav = tmp / "bed.wav"
     sound_mix.mix(project, str(wav), voice_only=True)
     out = tmp / "bed.m4a"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(wav), *BED_ARGS, str(out)], check=True)
+    if voice_key(project) != (voice, key):
+        raise ValueError("the voice changed during audio preparation. Rebuild before stitching.")
+    content = sound_mix.file_hash(out)
     os.replace(out, bed)
+    store.write_json(bed.with_suffix(".json"), {"key": key, "sha256": content, "voice_sha256": voice})
     shutil.rmtree(tmp, ignore_errors=True)
     return bed
 
@@ -107,6 +124,12 @@ def audio_bed(project, root):
 def stitch(root, project, lock, m, profile, profile_hash, engine_hash, keys, bed):
     """Writes stitched/<profile>-<file_sha16>-<rev16>/ and returns its stitch.json. Raises ValueError with every problem, and leaves nothing behind. It does not move current.json: the run does that, after the checks."""
     root = Path(root)
+    reviewed = m.get("review_sources")
+    if reviewed:
+        voice, key = voice_key(project)
+        bed_sha = checked_bed(Path(bed), key)
+        if reviewed.get("voice_sha256") != voice or not bed_sha:
+            raise ValueError("the review voice differs from the build. Check prep and rebuild.")
     records = {b["beat_id"]: store.find(root, profile_hash, keys[b["beat_id"]]) for b in lock["beats"]}
     hashes = {id_: sound_mix.file_hash(store.segment_dir(root, profile_hash, keys[id_]) / r["file"]) for id_, r in records.items() if r}
     problems = check_segments(lock, keys, profile_hash, records, hashes)
@@ -133,6 +156,10 @@ def stitch(root, project, lock, m, profile, profile_hash, engine_hash, keys, bed
     record = {"schema": 1, "file": out.name, "file_sha256": file_sha, "composition_rev": m["composition_rev"], "lock_revision": lock["revision"],
               "profile": profile["name"], "profile_hash": profile_hash, "engine_hash": engine_hash, "bed_sha256": sound_mix.file_hash(bed),
               "beats": [{"beat_id": b["beat_id"], "key": keys[b["beat_id"]], "content_hash": records[b["beat_id"]]["decoded"]["content_hash"], "start_frame": b["start_frame"], "end_frame": b["end_frame"]} for b in lock["beats"]]}
+    if reviewed:
+        if record["bed_sha256"] != bed_sha or voice_key(project) != (voice, key):
+            raise ValueError("the voice changed while stitching. Check prep and rebuild.")
+        record["voice_sha256"] = voice
     store.write_json(work / "stitch.json", record)
     shutil.copy(Path(project) / "ownership.json", work / "ownership.json")
     shutil.copy(Path(project) / "beats.lock.json", work / "beats.lock.json")
@@ -140,6 +167,17 @@ def stitch(root, project, lock, m, profile, profile_hash, engine_hash, keys, bed
     # Two compositions can stitch to the same bytes: a change no pixel shows, or a revert. Each keeps its own records, so the name carries both.
     target = root / "stitched" / f"{profile['name']}-{file_sha[:16]}-{m['composition_rev'][:16]}"
     if target.exists():
+        existing = target / out.name
+        if existing.is_symlink() or target.resolve() != target.absolute():
+            raise ValueError("refusing to replace a redirected stitch")
+        if not existing.is_file() or sound_mix.file_hash(existing) != file_sha:
+            # The reproducible cache entry was interrupted or damaged. Keep the prior bytes for inspection.
+            if existing.exists():
+                if not existing.is_file():
+                    raise ValueError("the previous stitch is not a regular file")
+                import uuid
+                os.replace(existing, target / f"damaged-{uuid.uuid4().hex}-{existing.name}")
+            os.replace(out, existing)
         for name in ("stitch.json", "ownership.json", "beats.lock.json"):
             os.replace(work / name, target / name)
         shutil.rmtree(work, ignore_errors=True)

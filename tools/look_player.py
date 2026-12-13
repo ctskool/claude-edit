@@ -18,6 +18,8 @@ round, so the frames are compared; a kit short compares segment keys).
 
 The spec's own `player` command renders and calls load(); nothing here is run by hand:
   python work/<id>/v2/<look>/short.py player              the whole short (always the first picture)
+  python work/<id>/v2/<look>/short.py sound               SOUND_V3 only, after picture approval. Stream copy the review and master.
+  python work/<id>/v2/<look>/short.py sound --from <full current review SHA-256>   revise a delivered mix or remove the last cue.
   python work/<id>/v2/<look>/short.py player --partial b04 b05      only these beats filmed again (picture() below). EXPERIMENTAL and slower than a
                                                                     whole render as measured 2026-11-22 (each stretch pays about 1 min 50 s of HyperFrames start-up, in
                                                                     software capture, and the stills check a few minutes more): do not use it in a run yet
@@ -33,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "beat_render")]
 from sound_mix import file_hash  # noqa: E402
 import store  # noqa: E402
+import edit_evidence as evidence  # noqa: E402
 
 MARK = "engine.json"
 PROFILE = "review"
@@ -45,12 +48,68 @@ def marker(project):
     return store.read_json(Path(project) / MARK)
 
 
-def composition(project):
+def audio_inputs(project):
+    """An unchanged HTML file alone cannot distinguish a voice-only picture from the sounded revision."""
+    return {rel: file_hash(Path(project) / rel) for rel in ("assets/cues.wav", "assets/voice.m4a", "sound.txt")}
+
+
+def sound_only(spec, build, engine, *, from_sha=None):
+    """Load a new, unapproved audio revision, without a browser render or a change to any frame."""
+    import sound_look
+    return sound_look.publish(spec, build, engine, from_sha=from_sha)
+
+
+def source_map(project):
+    p = Path(project)
+    home = p.parents[1]
+    from cut_binding import review_sources
+    sources = review_sources(p)
+    return {**({"review_sources": sources} if sources is not None else {}),
+            "words": file_hash(home / "words.json"),
+            "beats": file_hash(home / "beats.json") if (home / "beats.json").is_file() else None,
+            "plan": evidence.digest(evidence.object_at(p / "plan.json"))}
+
+
+def visual_revision(media, timing, lock):
+    # An audio-only revision can inherit the original picture-only approval. Only
+    # the cue stem is exempt. The SHA of the new mix still requires its own decision.
+    return evidence.digest({"assets": {k: v for k, v in media.items() if k != "assets/cues.wav"},
+                            "sources": timing, "lock": lock})
+
+
+def valid_timing(project, pic, marker):
+    """Verify the exact rendered frame map and stitch, including identical-byte recuts."""
+    if marker.get("schema") != 3:
+        return True
+    root = Path(project).parents[1] / "beat/stitched"
+    name = pic.get("stitched", "")
+    if not name or Path(name).name != name:
+        return False
+    folder = evidence.inside(root, name)
+    lock = evidence.object_at(folder / "beats.lock.json")
+    stitch = evidence.object_at(folder / "stitch.json")
+    revision = visual_revision(marker["render_inputs"], marker["sources"], lock)
+    return (revision == marker.get("lock_revision") == pic.get("lock_revision")
+            and all(stitch.get(k) == pic[k] for k in evidence.FIELDS)
+            and [(r["beat_id"], r["start_frame"], r["end_frame"]) for r in lock.get("beats", [])]
+            == [(r["beat_id"], r["start_frame"], r["end_frame"]) for r in stitch.get("beats", [])])
+
+
+def composition(project, *, verify=True, editing_sound=False):
     """The marker, if it is the marker of this index.html; None once the project has moved on. What ownership.load is to a kit project."""
     m = marker(project)
     try:
+        if m and "audio_inputs" in m and audio_inputs(project) != m["audio_inputs"]:
+            return None
+        if m and m.get("schema") == 3:
+            if source_map(project) != m["sources"]:
+                return None
+            if verify and render_inputs(project) != m["render_inputs"]:
+                return None
+            if not editing_sound and file_hash(evidence.local_spec(project, m)) != m["spec_sha256"]:
+                return None
         return m if m and file_hash(Path(project) / "index.html") == m["html_sha256"] else None
-    except OSError:
+    except (OSError, KeyError, ValueError):
         return None
 
 
@@ -354,11 +413,17 @@ def promote(spec, out, finish, rev, picture_sha):
     rec = store.read_json(out / "renders" / BIND)
     if not rec or rec.get("schema") != 1:
         raise Refused(f"no {BIND}: the approved picture was not rendered whole with {PROMOTE_ENV}=1")
+    current = marker(out) or {}
+    if ("sound_source" in rec or "audio_inputs" in current) and (
+            not current.get("audio_inputs") or composition(out) is None):
+        raise Refused("the reviewed sound or picture no longer matches the composition")
     if rec["picture_sha256"] != picture_sha:
         raise Refused("the kept whole render is not the approved picture's")
     if file_hash(out / "index.html") != rev or rec["inputs"].get("index.html") != rev:
         raise Refused("index.html is not the approved composition")
-    whole = out / "renders" / rec["whole"]
+    if not isinstance(rec.get("whole"), str) or Path(rec["whole"]).name != rec["whole"]:
+        raise Refused("invalid retained render name")
+    whole = evidence.inside(out / "renders", rec["whole"])
     if not whole.is_file() or file_hash(whole) != rec["whole_sha256"]:
         raise Refused(f"{whole.name} is gone or was written over")
     total = round(spec.END * 30)
@@ -381,7 +446,7 @@ def promote(spec, out, finish, rev, picture_sha):
     return final
 
 
-def load(spec, mp4, engine):
+def load(spec, mp4, engine, *, unchanged_video_of=None):
     project = project_of(spec)
     home, root = project.parents[1], store.open_store(store.root_of(project))
     mp4 = Path(mp4).resolve()
@@ -402,22 +467,62 @@ def load(spec, mp4, engine):
 
     html = file_hash(project / "index.html")
     rev, sha = html, file_hash(mp4)
+    guarded = bool(getattr(spec, "SOUND_V3", False) or evidence.object_at(home / "run.json").get("editor", {}).get("version") == 3)
+    timing = {"schema": 1, "fps": fps, "total_frames": total, "duration": round(total / fps, 3),
+              "beats": [{"beat_id": b["beat_id"], "start_frame": b["start_frame"], "end_frame": b["end_frame"],
+                         "plan_start": round(b["start_frame"] / fps, 3), "plan_end": round(b["end_frame"] / fps, 3),
+                         "layout": "split"} for b in beats]}
+    plan = {"beats": [{"id": b["beat_id"], "say": b["say"]} for b in beats]}
+    lock_revision = rev
+    if guarded:
+        if not getattr(spec, "__file__", None) or Path(spec.__file__).resolve().parent != project:
+            raise Refused("review needs this look's own local spec")
+        if Path(spec.WORDS).resolve() != home / "words.json":
+            raise Refused("use the local words.json in this project's folder")
+        media = render_inputs(project)
+        binding = evidence.object_at(project / "renders" / BIND)
+        if binding.get("picture_sha256") == sha and binding.get("inputs") != media:
+            raise Refused("the sources changed after rendering")
+        sources = source_map(project)
+        sources["plan"] = evidence.digest(plan)
+        lock_revision = visual_revision(media, sources, timing)
+        spec_sha = file_hash(Path(spec.__file__))
     folder = root / "stitched" / f"{PROFILE}-{sha[:16]}"
+    existing = evidence.object_at(folder / "stitch.json")
+    if guarded and existing and existing.get("lock_revision") != lock_revision:
+        # Do not overwrite a previous beat map just because both outputs have identical bytes.
+        folder = folder.with_name(f"{folder.name}-{lock_revision[:16]}")
     before = store.read_json(root / "current.json", {})
     old_name = (before.get(PROFILE) or {}).get("stitched")
     old_folder = root / "stitched" / old_name if old_name and old_name != folder.name else None
-    changed, old_keys = changed_beats(mp4, beats, old_folder)
+    if unchanged_video_of:
+        # Only a verified audio-only derivative can bypass decoding two full pictures.
+        from sound_audition import video_fingerprint
+        if not old_folder or before[PROFILE].get("file_sha256") != unchanged_video_of:
+            raise Refused("review picture changed while mixing")
+        old = store.read_json(old_folder / "stitch.json", {})
+        if [(r["beat_id"], r["start_frame"], r["end_frame"]) for r in old.get("beats", [])] != [
+                (b["beat_id"], b["start_frame"], b["end_frame"]) for b in beats]:
+            raise Refused("beat boundaries changed while mixing")
+        prior = old_folder / "review.mp4"
+        if file_hash(prior) != unchanged_video_of or video_fingerprint(prior) != video_fingerprint(mp4):
+            raise Refused("review video packets or timing changed")
+        changed, old_keys = set(), {r["beat_id"]: r["key"] for r in old["beats"]}
+    else:
+        changed, old_keys = changed_beats(mp4, beats, old_folder)
     for b in beats:
         b["key"] = f"{sha[:16]}-{b['beat_id']}" if b["beat_id"] in changed or b["beat_id"] not in old_keys else old_keys[b["beat_id"]]
 
     folder.mkdir(parents=True, exist_ok=True)
     dst = folder / f"{PROFILE}.mp4"
+    if dst.exists() and file_hash(dst) != sha:
+        raise Refused("the stored picture no longer matches its fingerprint")
     if not dst.exists():
         shutil.copy2(mp4, dst)  # a real copy, never a hard link: the next render writes over the same file in renders/, and a link would take this picture with it
-    store.write_json(folder / "beats.lock.json", {"schema": 1, "fps": fps, "total_frames": total, "duration": round(total / fps, 3),
-        "beats": [{"beat_id": b["beat_id"], "start_frame": b["start_frame"], "end_frame": b["end_frame"], "plan_start": round(b["start_frame"] / fps, 3),
-                   "plan_end": round(b["end_frame"] / fps, 3), "layout": "split"} for b in beats]})
-    store.write_json(folder / "stitch.json", {"file": f"{PROFILE}.mp4", "file_sha256": sha, "composition_rev": rev, "lock_revision": rev,
+    if file_hash(dst) != sha:
+        raise Refused("the encoded preview changed during player setup")
+    store.write_json(folder / "beats.lock.json", timing)
+    store.write_json(folder / "stitch.json", {"file": f"{PROFILE}.mp4", "file_sha256": sha, "composition_rev": rev, "lock_revision": lock_revision,
         "beats": [{k: b[k] for k in ("beat_id", "key", "start_frame", "end_frame")} for b in beats]})
 
     # The one check a whole render can have without a kit build: it is the length the spec says, and it has his voice.
@@ -433,16 +538,23 @@ def load(spec, mp4, engine):
     store.write_json(checks / f"look-{sha[:16]}.json", {"engine": engine, "problems": problems, "cues": cues, "checked": ["length against END", "a sound stream"],
         "not_checked": "everything a kit build checks (motion lint, flashes, copy, geometry): his watch in the player is the check"})
 
-    store.write_json(project / "plan.json", {"beats": [{"id": b["beat_id"], "say": b["say"]} for b in beats]})
+    store.write_json(project / "plan.json", plan)
     spec_file = Path(spec.__file__).resolve() if getattr(spec, "__file__", None) else None
     inside = bool(spec_file and project in spec_file.parents)
-    store.write_json(project / MARK, {"schema": 1, "engine": engine, "name": spec.NAME, "spec": str(spec_file) if spec_file else None,
-                                      "html_sha256": html, "composition_rev": rev})
+    marker_data = {"schema": 1, "engine": engine, "name": spec.NAME, "spec": str(spec_file) if spec_file else None,
+                   "html_sha256": html, "composition_rev": rev}
+    if getattr(spec, "SOUND_V3", False):
+        marker_data["audio_inputs"] = audio_inputs(project)
+    if guarded:
+        if (source_map(project) != sources or file_hash(spec_file) != spec_sha or render_inputs(project) != media):
+            raise Refused("the source files changed while loading the review")
+        marker_data.update(schema=3, spec_sha256=spec_sha, sources=sources, lock_revision=lock_revision, render_inputs=media)
+    store.write_json(project / MARK, marker_data)
     attempts = store.read_json(root / "last_attempt.json", {})
     if attempts.pop(PROFILE, None) is not None:
         store.write_json(root / "last_attempt.json", attempts)
     store.write_json(root / "current.json", {**before, PROFILE: {"stitched": folder.name, "file": str(dst), "file_sha256": sha, "composition_rev": rev,
-                                                                 "lock_revision": rev, "status": "FAIL" if problems else "UNVERIFIED"}})
+                                                                 "lock_revision": lock_revision, "status": "FAIL" if problems else "UNVERIFIED"}})
     print(f"{len(beats)} beats, {total} frames at {fps} fps, picture {sha[:16]}, changed: {', '.join(sorted(changed)) if old_folder else 'first picture'}")
     for p in problems:
         print("FAIL", p)

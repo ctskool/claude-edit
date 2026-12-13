@@ -3,14 +3,13 @@ import argparse
 import os
 import re
 import sys
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 sys.dont_write_bytecode = True
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.beat_review.server import make_handler as live_make_handler
+from tools.beat_review.server import make_handler as live_make_handler, serve as serve_player
 
 CUT = Path(__file__).resolve().parents[1] / 'cut_review'
 sys.path.insert(0, str(CUT))
@@ -53,20 +52,18 @@ def make_handler(project, api=None):
 
 
 def serve(project, api=None, port=None):
-    port = int(os.environ.get('PORT', '4750')) if port is None else port
+    port = int(os.environ.get('PORT', '0')) if port is None else port
     if port in (4744, 4745):
-        raise ValueError('Ports 4744 and 4745 belong to the live player; use 4750.')
-    server = ThreadingHTTPServer(('127.0.0.1', port), make_handler(project, api=api))
-    print(f'http://localhost:{server.server_address[1]} | {Path(project).resolve()}', flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+        raise ValueError('Ports 4744 and 4745 are reserved. Use --port 0 for a free port.')
+    serve_player(project, api=api, port=port, factory=make_handler, version=2)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('project')
-    serve(parser.parse_args().project)
+    parser.add_argument('--port', type=int, help="Default: PORT or a free local port.")
+    args = parser.parse_args()
+    try:
+        serve(args.project, port=args.port)
+    except (ValueError, RuntimeError, OSError) as exc:
+        parser.error(str(exc))

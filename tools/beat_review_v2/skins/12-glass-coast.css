@@ -28,7 +28,7 @@
 }
 
 body {
-  background: var(--bg) url("/skins/12-glass-coast-bg.png") center / cover fixed no-repeat;
+  background: var(--bg) url("12-glass-coast-bg.png") center / cover fixed no-repeat;
   color: var(--ink);
   font-family: var(--body);
 }

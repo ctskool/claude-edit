@@ -1,3 +1,7 @@
+# Claude Edit projects
+
+When working through Claude Edit, use the checkout’s `.claude/skills/claude-edit/SKILL.md` and the current handoff. Follow its direction, build and review path. Skip the generic onboarding, extra confirmations, visual recipes and Studio instructions below. Use the technical HyperFrames references only as needed for the chosen design.
+
 # HyperFrames Composition Project
 
 ## Skills — USE THESE FIRST
@@ -108,10 +112,10 @@ Fix all errors before presenting the result. Warnings should be reviewed before 
 5. Sub-compositions use `data-composition-src="compositions/file.html"` to reference other HTML files
 6. Only deterministic logic — no `Date.now()`, no `Math.random()`, no network fetches
 
-## RULE: split screen only (owner decision 2026-10-23, permanent)
-- Plain split screen: the face cam fills the bottom half (y 960-1920) as recorded, hidden only on full-graphic takeovers.
+## Camera placement
+- Default to a plain split with the recorded face camera filling the bottom half (y 960-1920). A full graphic can take the whole frame. Use full-face beats only with Chase's explicit permission for this edit. Set `allow_full_face` to true and record his exact words in `allow_full_face_source`.
   Face media: `assets/face_half.mp4` (bottom half) and `assets/face_full.mp4` (full-face beats only, when plan.json has allow_full_face true, data-media-start = data-start).
-- No person cut-out, no head breaking out of a plate, no crowns / domes / mattes, no synthesized headroom.
+- Use a cutout only if Chase requested popout and the camera and matte pass the checks in `templates/HOUSE.md`. If the edge flickers, halos or loses detail, use split and record why. No crowns, domes or synthesized headroom.
 
 ## Build
 `index.html` is GENERATED, and so are `beats.lock.json`, `ownership.json` and `events.json`. Edit `plan.json` and `tools_local/` (owners.py, scenes.py, timeline.js, style.css) and run `python tools_local/build.py`. A `BUILD STOPPED` or `WHOLE RENDER` line is explained in `templates/ivory/build_kit/README.md`.

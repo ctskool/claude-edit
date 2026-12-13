@@ -33,6 +33,7 @@ import stitch as stitcher
 import store
 import tied
 from common import sha
+from edit_files import exclusive, media_revision
 
 PIN = "0.9.13"  # also fixed in hf.mjs. An upgrade is a re-qualification.
 RENDER = HERE / "render.mjs"
@@ -111,8 +112,18 @@ def stale_files(project, m):
 def project_stamp(project, m):
     """Changes if anything a render read moved under it."""
     project = Path(project)
-    read = m.get("shared", {}).get("files", {})  # an ignored path the page names is in the shared files
-    files = [(rel, (project / rel).stat().st_size, (project / rel).stat().st_mtime_ns) for rel in ownership.project_files(project) if not ownership.is_ignored(rel) or rel in read]
+    # The lock, events, map and narration are read by this run even though
+    # they are intentionally absent from the page's visual dependencies.
+    read = {"beats.lock.json", "ownership.json", "events.json", "assets/voice.m4a"}
+    shared = m.get("shared", {})
+    read.update(shared.get("files", {}))
+    read.update(r["src"] for r in shared.get("media", []))
+    read.update(ownership.asset_hashes(m))
+    try:
+        files = [(rel, media_revision(project / rel)) for rel in ownership.project_files(project)
+                 if rel in read or not ownership.is_ignored(rel)]
+    except OSError as exc:
+        raise Refused(f"could not verify a render input: {exc}") from exc
     return sha({"composition_rev": m["composition_rev"], "files": files})
 
 
@@ -186,16 +197,21 @@ class Run:
     def __init__(self, args):
         check_version()
         self.project = Path(args.project).resolve()
+        self.map = ownership.load(self.project)
+        if self.map is None:
+            raise Refused("no valid ownership.json for this index.html: run the build")
+        self.stamp = project_stamp(self.project, self.map)
+        self.captured_refs = set()
         try:
             self.lock = beat_lock.load(self.project)
         except (OSError, ValueError) as e:
             raise Refused(f"no valid beats.lock.json: {e}")
-        self.map = ownership.load(self.project)
-        if self.map is None:
-            raise Refused("no valid ownership.json for this index.html: run the build")
         if self.map["lock_revision"] != self.lock["revision"]:
             raise Refused("ownership.json is not of this beats.lock.json: run the build")
-        stale = stale_files(self.project, self.map)
+        try:
+            stale = stale_files(self.project, self.map)
+        except OSError as exc:
+            raise Refused(f"could not verify the build inputs: {exc}") from exc
         if stale:
             raise Refused(f"the build is stale for: {', '.join(stale[:8])}")
         self.profile, self.profile_hash, self.workers = load_profile(args.profile, args.workers)
@@ -210,7 +226,21 @@ class Run:
         self.events = events.get("events", []) if events.get("composition_rev") == self.map["composition_rev"] else []
         self.frame_size = (self.profile["width"], self.profile["height"])
         self.region_top = self.profile["height"] // 2
-        self.stamp = project_stamp(self.project, self.map)
+
+    def require_snapshot(self, when):
+        try:
+            current = ownership.load(self.project)
+            if current is not None and project_stamp(self.project, current) == self.stamp:
+                return
+        except (OSError, Refused) as exc:
+            reason = str(exc)
+        else:
+            reason = "rebuild before retrying"
+        # Refs are written in place under the old keys. Only invalidate
+        # receipts started here, so a retry captures its own references.
+        for receipt in getattr(self, "captured_refs", ()):
+            receipt.unlink(missing_ok=True)
+        raise Refused(f"the project changed {when}: {reason}")
 
     def beside(self, fn, *args):
         """Starts fn in a thread of its own. Its result, or its exception, comes from .result(). drain() waits for every one."""
@@ -255,6 +285,7 @@ class Run:
             command = ["node", str(WORKER), "plan", str(self.project), str(building), str(self.profile["fps"]), "standard", "0", self.profile["extraction"]]
             if tied.spawn(command, cwd=ROOT, stdout=subprocess.DEVNULL).wait():
                 raise Refused("the media plan did not build")
+            self.require_snapshot("while planning the media")
             building.replace(self.plan)
             store.prune_plans(self.root)
         self.timed("plan", started)
@@ -294,6 +325,7 @@ class Run:
     def start_refs(self, tmp, jobs, name):
         if not jobs:
             return None
+        self.captured_refs.update(Path(str(j["out"]) + ".json") for j in jobs)
         job = self.job(tmp, name, frames=jobs, page_frames=REF_PAGE_FRAMES)
         return node(REFS, None, job, tmp / f"{name}.log")
 
@@ -400,8 +432,7 @@ class Run:
                 failures[i] = {"why": f"no valid reference for frames {verdicts[i]['unverified'][:6]}", "started": True, "references_missing": verdicts[i]["unverified"]}
             else:
                 passed.append(i)
-        if passed and project_stamp(self.project, ownership.load(self.project) or {"composition_rev": None}) != self.stamp:
-            raise Refused("the project changed during this render: nothing from it was published")
+        self.require_snapshot("during capture")
         started = time.perf_counter()
         for i in passed:
             self.build_record(self.beats[i], folders[i], seen[i], verdicts[i], number)
@@ -461,8 +492,7 @@ class Run:
             started = time.perf_counter()
             bed = stitcher.audio_bed(self.project, self.root)
             self.timed("audio_bed", started)
-        if ownership.load(self.project) is None or project_stamp(self.project, self.map) != self.stamp:
-            raise Refused("the project changed during this render: nothing was stitched")
+        self.require_snapshot("before stitching")
         started = time.perf_counter()
         record, folder = stitcher.stitch(self.root, self.project, self.lock, self.map, self.profile, self.profile_hash, self.engine, self.keys, bed)
         self.timed("stitch", started)
@@ -483,8 +513,20 @@ class Run:
         self.recheck_references(change, record, folder / record["file"], tmp)
         self.timed("checks", started)
         status = "FAIL" if failed else worst([change["sentinel_at_render"]["status"], *change["checks"].values()])
-        change["current_moved"] = store.set_current(self.root, self.profile["name"], stitcher.current_entry(record, folder), status, not change["checks_unfinished"])
-        clear_approval(self.root, record["file_sha256"])
+        profile = self.profile["name"]
+        # Serialize only the switch with player clicks and deep decisions.
+        # Another profile has its own pointer and cannot retire the review.
+        with contextlib.ExitStack() as locks:
+            if profile == "review":
+                locks.enter_context(exclusive(self.root / "sound.lock"))
+                locks.enter_context(exclusive(self.root / "approvals/.deep.lock"))
+            if sound_mix.file_hash(folder / record["file"]) != record["file_sha256"]:
+                raise Refused("the stitched picture changed during checks")
+            self.require_snapshot("during checks")
+            change["current_moved"] = store.set_current(self.root, profile, stitcher.current_entry(record, folder), status, not change["checks_unfinished"])
+            if profile == "review":
+                # A failed attempt is still the newest review shown by the player.
+                clear_approval(self.root, record["file_sha256"])
         change["store"] = store.evict(self.root)
         return status
 
@@ -560,7 +602,7 @@ def clear_approval(root, file_sha):
     """Any picture change clears approval. beat_review reads this file, and a store with none has nothing to clear."""
     approved = Path(root) / "approvals" / "active.json"
     if store.read_json(approved, {}).get("file_sha256", file_sha) != file_sha:
-        approved.unlink()
+        approved.unlink(missing_ok=True)
 
 
 def damaged(run, todo):
@@ -629,7 +671,7 @@ def render_and_finish(run, change, tmp, todo, started, stitch_after=True, failed
         return run.close(change, "FAIL" if failed else status, time.perf_counter() - started)
     try:
         status = run.finish(change, tmp, failed)
-    except (ValueError, RuntimeError, subprocess.CalledProcessError) as e:
+    except (Refused, OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as e:
         change["refused"] = str(e)[:2000]
         print("REFUSED:", change["refused"], flush=True)
         return run.close(change, "FAIL", time.perf_counter() - started)
@@ -650,7 +692,9 @@ def refs_cmd(run, args, tmp, started):
     beats = list(run.beats.values())
     jobs = run.ref_jobs(beats)
     wall = time.perf_counter()
-    if (finish_all([run.start_refs(tmp, jobs, "refs")], 300 + 6 * len(jobs)) if jobs else [0]) != [0]:
+    codes = finish_all([run.start_refs(tmp, jobs, "refs")], 300 + 6 * len(jobs)) if jobs else [0]
+    run.require_snapshot("while capturing references")
+    if codes != [0]:
         print((tmp / "refs.log").read_text(encoding="utf8", errors="replace")[-1500:])
         return run.close({"kind": "refs", "captured": len(jobs)}, "FAIL", time.perf_counter() - started)
     run.timed("refs", wall)
@@ -694,23 +738,22 @@ def main(argv=None):
 
 
 def locked_main(run, args, started):
+    # Acquire in order and register cleanup immediately. A failed scratch
+    # allocation or worker startup must still release this store for a retry.
     try:
-        store.lock(run.root)
-    except RuntimeError as e:
+        with contextlib.ExitStack() as cleanup:
+            store.lock(run.root)
+            cleanup.callback(store.unlock, run.root)
+            run.require_snapshot("while queued")
+            tmp = store.new_tmp(run.root)
+            cleanup.callback(store.clear_tmp, run.root)
+            cleanup.callback(qos_watch.start())
+            cleanup.callback(run.drain)
+            command = {"draft": draft, "change": change_cmd, "stitch": stitch_cmd, "refs": refs_cmd}[args.command]
+            return command(run, args, tmp, started)
+    except (Refused, OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as e:
         print("REFUSED:", e)
         return 2
-    tmp = store.new_tmp(run.root)
-    unthrottle = qos_watch.start()  # Windows 11 parks a background app's Chrome workers on the efficiency cores (2-3x slower, measured 2026-11-11)
-    try:
-        return {"draft": draft, "change": change_cmd, "stitch": stitch_cmd, "refs": refs_cmd}[args.command](run, args, tmp, started)
-    except (Refused, ValueError, subprocess.CalledProcessError) as e:
-        print("REFUSED:", e)
-        return 2
-    finally:
-        run.drain()
-        unthrottle()
-        store.clear_tmp(run.root)
-        store.unlock(run.root)
 
 
 if __name__ == "__main__":

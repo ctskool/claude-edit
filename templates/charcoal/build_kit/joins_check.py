@@ -1,50 +1,164 @@
 #!/usr/bin/env python3
-"""Checks that every BIG join of the cut sits on a scene change (CARD.md: within 0.3 s), after `node tools/build.mjs`.
+"""Check Charcoal joins against built scene starts, before rendering.
 
-  python templates/charcoal/build_kit/joins_check.py work/<id>
+python -B templates/charcoal/build_kit/joins_check.py work/<id> [--partial | --writer A]
 
-Reads the BIG joins from `tools/rawcut.py times work/<id>/raw` and the scene starts from full/tools/slices.json.
-Prints each join that no scene change covers, with the nearest one, and exits 1 if there is any. It also lists every
-join (big or small) with a scene that starts 1 to 12 frames AFTER it: for those frames the old shot shows the new
-footage (1113-nod: six frames of his desktop under the wrong shot). Start such a scene with at(), which snaps to the join. It needs no rendered
-picture, so it runs on a --quick project while Chase is still listening to the cut. A join inside a stretch of his
-full-frame face or one screen shot is fixed by starting a new shot there (a new entry in shots()).
+A BIG join needs a scene change within 0.3 s. A scene arriving 1 to 12 frames
+late on any join can expose the new screen under the previous shot. Prefer at()
+or joinNear(). Pass --partial for just the contiguous pilot that was built.
+Pass --writer A for the selected sections in work/<id>/full-A. Only their
+actual frames count. The complete assembly still checks all seams.
+The cut and slices already use the current clock. Never apply pauses twice.
 """
-import json, re, subprocess, sys
+import argparse
+from fractions import Fraction
+import math
 from pathlib import Path
+import re
+import sys
 
-SHORTS = Path(__file__).resolve().parents[3]
+from chapter_scope import is_selection, selection
+from writers import CLOCK, compare_assignment
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from edit_evidence import object_at, read
+from cut_binding import detail_id
 
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    H = Path(sys.argv[1]).resolve()
-    out = subprocess.run([sys.executable, str(SHORTS / "tools" / "rawcut.py"), "times", str(H / "raw")], capture_output=True, text=True).stdout
-    big = [(float(m.group(1)), m.group(2)) for m in re.finditer(r"^\s*([\d.]+)\s+BIG\s+\S+\s+removed\s+[\d.]+s\s+(.*)$", out, re.M)]
-    f = H / "full" / "tools" / "slices.json"
-    if not f.is_file():
-        sys.exit(f"{f} is missing: run node tools/build.mjs in {H / 'full'} first (a full build, not --sections)")
-    sl = json.loads(f.read_text(encoding="utf8"))
-    starts = sorted(s["frame0"] / 30 for s in (sl["slices"] if isinstance(sl, dict) else sl))
-    bad = [(t, x) for t, x in big if min(abs(t - s) for s in starts) > 0.3]
-    print(f"{len(big)} BIG joins, {len(bad)} not on a scene change")
-    for t, x in bad:
-        print(f"  {t:8.2f}  {x[:70]}   nearest scene change {min(starts, key=lambda s: abs(s - t)):.2f}")
-    edl = json.loads((H / "raw" / "edl.json").read_text(encoding="utf8"))
-    f0 = sorted(s["frame0"] for s in (sl["slices"] if isinstance(sl, dict) else sl))
-    late, t = [], 0.0
-    for a, b in edl["keeps"][:-1]:
-        t += (b - a) / edl["fps"]
-        jf = -int(-(t * 30 - 1e-6) // 1)                             # the first project frame that shows footage after the join
-        nxt = [g for g in f0 if 0 < g - jf <= 12]
-        if jf not in f0 and nxt:
-            late.append((t, jf, nxt[0]))
-    print(f"{len(edl['keeps']) - 1} joins, {len(late)} with a scene that starts a few frames late")
-    for t, jf, g in late:
-        print(f"  {t:8.2f}  join on frame {jf}, scene starts on frame {g} ({g - jf} frames late): use at() or joinNear()")
-    sys.exit(1 if bad or late else 0)
+def writer_slices(home, writer):
+    if not isinstance(writer, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", writer):
+        raise ValueError("use the writer suffix, e.g. --writer A")
+    project = home / f"full-{writer}"
+    if project.resolve() != home.resolve() / project.name:
+        raise ValueError("writer copy must be a project folder")
+    data = selection(project)
+    compare_assignment(project, data)
+    for rel in CLOCK:
+        left, right = project / rel, home / "full" / rel
+        if left.is_file() != right.is_file() or (left.is_file() and read(left) != read(right)):
+            raise ValueError(f"writer copy has different {rel}. Sync timing from full and rebuild --sections.")
+    for rel in ("tools/local.mjs", "tools/kit.mjs", "tools/build.mjs"):
+        left, right = project / rel, home / "full" / rel
+        if left.is_file() != right.is_file() or (left.is_file() and left.read_bytes() != right.read_bytes()):
+            raise ValueError(f"writer copy has different {rel}. Sync shared tools and rebuild --sections.")
+    return data["slices"]
+
+
+def check(home, partial=False, writer=None):
+    home = Path(home)
+    raw = home / "raw"
+    edl = object_at(raw / "edl.json")
+    cuts = read(raw / "cuts.json")
+    words = read(raw / "cut_words.json")
+    keeps = edl.get("keeps")
+    if not isinstance(keeps, list) or not keeps:
+        raise ValueError("missing cut ranges in raw/edl.json")
+    if not isinstance(cuts, list) or len(cuts) != len(keeps) - 1:
+        raise ValueError("raw/cuts.json must describe exactly one join between each pair of keeps")
+    if not isinstance(words, list) or any(not isinstance(w, list) or len(w) < 3
+            or not isinstance(w[0], str) or type(w[1]) not in (float, int) or not math.isfinite(w[1]) for w in words):
+        raise ValueError("missing or invalid raw/cut_words.json")
+    if "timings" in edl and edl["timings"] != detail_id(words, cuts):
+        raise ValueError("word and join records differ from this cut. Reconcile the cut first.")
+    fps = Fraction(str(edl.get("fps")))
+    if fps <= 0:
+        raise ValueError("invalid cut frame rate")
+    scoped = writer is not None
+    if scoped:
+        if partial:
+            raise ValueError("choose a pilot or a writer copy")
+        slices = writer_slices(home, writer)
+        if read(home / "full/assets/words.json") != words:
+            raise ValueError("draft words differ from the current cut. Refresh the project before checking joins.")
+    else:
+        if is_selection(home / "full"):
+            raise ValueError("selected sections cannot stand in for a pilot or full build. Rebuild from full/.")
+        data = read(home / "full/tools/slices.json")
+        slices = data.get("slices") if isinstance(data, dict) else data
+    if not isinstance(slices, list) or not slices:
+        raise ValueError("no slices. Run node tools/build.mjs from full/ first.")
+    start, limit, windows = [], 0, []
+    for scene in slices:
+        if (not isinstance(scene, dict) or type(scene.get("frame0")) is not int or scene["frame0"] < limit
+                or (not scoped and scene["frame0"] != limit)
+                or type(scene.get("frames")) is not int or scene["frames"] < 1):
+            if scoped:
+                raise ValueError("invalid or overlapping chapter frames. Rebuild --sections.")
+            raise ValueError("need contiguous slices starting at frame zero. Build the pilot or full timeline.")
+        first = scene["frame0"]
+        start.append(first)
+        if not windows or first > limit:
+            windows.append([first, first])
+        limit = first + scene["frames"]
+        windows[-1][1] = limit
+
+    elapsed, last = 0, 0
+    joins, big, bad, late = 0, 0, [], []
+    for i, (a, b) in enumerate(keeps):
+        if type(a) is not int or type(b) is not int or not last <= a < b:
+            raise ValueError(f"invalid cut range {i + 1}")
+        elapsed += b - a
+        last = b
+        if i == len(cuts):
+            break
+        t = elapsed / fps
+        c = cuts[i]
+        if (not isinstance(c, dict) or type(c.get("big")) is not bool
+                or type(c.get("t")) not in (float, int) or not math.isfinite(c["t"])
+                or abs(c["t"] - float(t)) > .000501):
+            raise ValueError(f"raw/cuts.json join {i + 1} does not match the cut timeline")
+        jf = math.ceil(t * 30)
+        if partial and jf >= limit:
+            continue
+        if scoped and not any(a <= jf < b for a, b in windows):
+            continue
+        joins += 1
+        if c["big"]:
+            big += 1
+            nearest = min(start, key=lambda f: abs(t * 30 - f))
+            if abs(t * 30 - nearest) > 9:
+                k = next((i for i, w in enumerate(words) if w[1] >= float(t) - .02), len(words))
+                around = " ".join(w[0] for w in words[max(0, k - 3):k + 3])
+                bad.append((float(t), around, nearest))
+        nxt = next((g for g in start if 0 < g - jf <= 12), None)
+        if jf not in start and nxt is not None:
+            late.append((float(t), jf, nxt))
+    total = math.floor(elapsed / fps * 30 + Fraction(1, 2))
+    if scoped:
+        if limit > total + 1:
+            raise ValueError(f"writer scenes extend beyond the {total}-frame cut")
+        return dict(big=big, bad=bad, late=late, joins=joins, frames=sum(b - a for a, b in windows),
+                    outside=len(cuts) - joins, windows=windows)
+    if limit > total + 1 or not partial and limit < total - 1:
+        raise ValueError(f"built {limit} frames for a {total}-frame cut. Check the build or use --partial for a pilot.")
+    return dict(big=big, bad=bad, late=late, joins=joins, frames=limit, outside=len(cuts) - joins)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("home", type=Path)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--partial", action="store_true", help="check only the built pilot frames")
+    scope.add_argument("--writer", help="check active selections in full-X, e.g. --writer A")
+    args = parser.parse_args(argv)
+    try:
+        r = check(args.home, args.partial, args.writer)
+    except (ValueError, TypeError, KeyError, OSError, ArithmeticError) as error:
+        print(f"Cannot check joins. {error}", file=sys.stderr)
+        return 2
+    if args.writer:
+        print(f"Writer {args.writer}, frames " + ", ".join(f"{a} to {b - 1}" for a, b in r["windows"]) +
+              f". {r['outside']} joins outside these scenes. Check all joins again on assembly.")
+    if args.partial:
+        print(f"Pilot frames 0 to {r['frames'] - 1}. {r['outside']} joins outside the pilot.")
+    print(f"{r['big']} BIG joins, {len(r['bad'])} not on a scene change")
+    for t, text, nearest in r["bad"]:
+        print(f"  {t:8.2f}  {text[:70]}   nearest scene change {nearest / 30:.2f}")
+    print(f"{r['joins']} joins, {len(r['late'])} with a scene that starts a few frames late")
+    for t, jf, g in r["late"]:
+        print(f"  {t:8.2f}  join on frame {jf}, scene starts on frame {g} ({g - jf} frames late). Use at() or joinNear().")
+    return 1 if r["bad"] or r["late"] else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

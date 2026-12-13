@@ -1,19 +1,20 @@
-"""Beat review player for one project: python tools/beat_review/server.py work/<id>/v2/editorial. PORT defaults to 4744.
+"""Beat review player for one project: python tools/beat_review/server.py work/<id>/v2/editorial. Share the full verified URL.
 
 The page is the only thing that clicks waive, approve and go back, so those routes need the page's own Origin.
 Everything about notes, rounds and approval lives in review.py. This file only serves it and the media.
 """
 import argparse
-import os
+import json
 import re
 import sys
 import threading
 import time
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.review_server import discard_rejected_post, launch
+from tools.edit_files import media_revision
 from tools.plan_page.common import read
 from tools.plan_page.http_utils import RangeHandler
 
@@ -54,7 +55,24 @@ def approval_view(project, state):
     if view.get('state') == 'running' and view.get('stage') == 'rendering':
         fresh = Path(project).resolve().parents[1] / 'beat-fresh' / picture['file_sha256'][:16] / 'segments'
         view.update(done=sum(1 for _ in fresh.glob('*/*/segment.json')), total=len(state.get('beats') or []))
+    view['clicks'] = picture_clicks(project, picture.get('file_sha256'))
     return view
+
+
+def picture_clicks(project, sha):
+    """His clicks on this picture, from clicks.py's log (read only), so the page can say which click it got and when, after a reload too."""
+    events = Path(project).resolve().parents[1] / 'beat' / 'approvals' / 'events.jsonl'
+    if not sha or not events.is_file():
+        return []
+    rows = []
+    for line in events.read_text(encoding='utf8', errors='replace').splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get('picture') == sha[:16]:
+            rows.append({'event': row.get('event'), 't': row.get('t')})
+    return rows
 
 
 def open_notes(state):
@@ -105,47 +123,85 @@ class SoundJobs:
     def __init__(self, project, api):
         self.project, self.api, self.jobs, self.lock = project, api, {}, threading.Lock()
 
-    def key(self, picture_sha, identity):
-        return f'{picture_sha[:16]}-{identity[:16]}'
+    def key(self, picture_sha, identity, dry=False, binding=None):
+        suffix = '-' + binding if binding else ''
+        return f'{picture_sha[:16]}-{identity[:16]}' + suffix + ('-voice' if dry else '')
 
-    def start(self, picture_sha, identity):
+    @staticmethod
+    def available(sound):
+        return sound.get('identity') and not any(sound.get(k) for k in ('stale', 'error', 'baked'))
+
+    @staticmethod
+    def stamp(file):
+        try:
+            path = Path(file)
+            return media_revision(path) if path.is_file() and not path.is_symlink() else None
+        except (OSError, TypeError):
+            return None
+
+    def usable(self, job):
+        return job and (job['state'] != 'done' or self.stamp(job.get('path')) == job['stamp'])
+
+    def start(self, picture_sha, identity, *, compare=False):
         state = self.api.state(self.project)
         if not identity or identity != (state.get('sound') or {}).get('identity') or picture_sha != (state.get('picture') or {}).get('file_sha256'):
             raise ValueError('picture or sound sheet changed; reload before listening')
-        key = self.key(picture_sha, identity)
+        sound = state['sound']
+        if not self.available(sound):
+            raise ValueError('Listening inputs have changed or are unavailable. Check the current sheet.')
+        bindings = sound.get('listening') or {}
         with self.lock:
-            job = self.jobs.get(key)
-            if not job or job['state'] == 'failed':
-                job = self.jobs[key] = {'state': 'running', 'picture_sha': picture_sha, 'sheet_identity': identity}
-                threading.Thread(target=self.run, args=(picture_sha, identity, job), daemon=True).start()
-        return self.view(job)
+            main = self.request(picture_sha, identity, binding=bindings.get('mix'))
+            if compare and sound.get('cues'):
+                self.request(picture_sha, identity, dry=True, binding=bindings.get('voice'))
+            return self.view(main)
 
-    def run(self, picture_sha, identity, job):
+    def request(self, picture_sha, identity, dry=False, binding=None):
+        key = self.key(picture_sha, identity, dry, binding)
+        job = self.jobs.get(key)
+        if (not self.usable(job) or job['state'] == 'failed'
+                or job['picture_sha'] != picture_sha or job['sheet_identity'] != identity):
+            job = self.jobs[key] = {'state': 'running', 'picture_sha': picture_sha,
+                                    'sheet_identity': identity, 'binding': binding}
+            threading.Thread(target=self.run, args=(picture_sha, identity, job, dry), daemon=True).start()
+        return job
+
+    def run(self, picture_sha, identity, job, dry):
         try:
-            job['path'] = self.api.sound_preview(self.project, picture_sha, identity)
-            job['state'] = 'done'
+            flags = {'voice_only': True} if dry else {}
+            path = self.api.sound_preview(self.project, picture_sha, identity, **flags)
+            if job['binding'] and Path(path).stem != job['binding']:
+                raise ValueError('Narration or timing changed during preview. Retry Sound.')
+            stamp = self.stamp(path)
+            if not stamp:
+                raise ValueError('Listening preview is missing. Retry Sound.')
+            job.update(path=path, stamp=stamp, state='done')
         except Exception as e:
             job['error'], job['state'] = str(e), 'failed'
 
-    def view(self, job):
-        result = job.copy()
-        result.pop('path', None)
+    def view(self, job, dry=False):
+        result = {k: v for k, v in job.copy().items() if k not in ('path', 'stamp')}
         if result['state'] == 'done':
-            result['url'] = f"/media/sound-preview/{self.key(result['picture_sha'], result['sheet_identity'])}.mp4"
+            result['url'] = f"/media/sound-preview/{self.key(result['picture_sha'], result['sheet_identity'], dry, result.get('binding'))}.mp4"
         return result
 
-    def current(self, state):
+    def current(self, state, dry=False):
         pic, sound = state.get('picture') or {}, state.get('sound') or {}
-        if not pic.get('file_sha256') or not sound.get('identity'):
+        if not pic.get('file_sha256') or not self.available(sound):
             return None
-        job = self.jobs.get(self.key(pic['file_sha256'], sound['identity']))
-        return self.view(job) if job else None
+        binding = (sound.get('listening') or {}).get('voice' if dry else 'mix')
+        job = self.jobs.get(self.key(pic['file_sha256'], sound['identity'], dry, binding))
+        if not job or job['picture_sha'] != pic['file_sha256'] or job['sheet_identity'] != sound['identity']:
+            return None
+        if not self.usable(job):
+            return self.view({**job, 'state': 'failed', 'error': 'Preview file changed. Retry Sound.'}, dry)
+        return self.view(job, dry)
 
     def path(self, key):
-        if not re.fullmatch(r'[0-9a-f]{16}-[0-9a-f]{16}', key):
+        if not re.fullmatch(r'[0-9a-f]{16}-[0-9a-f]{16}(?:-[0-9a-f]{64})?(?:-voice)?', key):
             return None
         job = self.jobs.get(key) or {}
-        return job.get('path') if job.get('state') == 'done' else None
+        return job.get('path') if job.get('state') == 'done' and self.usable(job) else None
 
 
 def make_handler(project, api=None):
@@ -158,6 +214,7 @@ def make_handler(project, api=None):
     sound = SoundJobs(project, api)
     stills = {}
     kicks = {"at": 0.0, "busy": False}
+    actions = threading.Lock()
 
     def kick_prefinal():
         """With tools/beat_review/prefinal.py's switch on, keeps a final candidate for the picture he is watching, at most every 20 s, off the request thread. Off: nothing."""
@@ -181,19 +238,29 @@ def make_handler(project, api=None):
                 kicks["busy"] = False
         threading.Thread(target=go, daemon=True).start()
 
-    def payload():
+    def media_link(row, prefix):
+        if row and row.get('url'):
+            return {**row, 'url': prefix + row['url']}
+        return row
+
+    def payload(prefix):
         kick_prefinal()
         state = api.state(project)
         sha = (state.get('picture') or {}).get('file_sha256')
         stills.update({str(n.get('id')): n['still'] for n in state.get('notes') or [] if n.get('still')})
-        return {**state, 'project': project.parents[1].name, 'native': native.all(), 'before': before_picture(project, state), 'approval': approval_view(project, state),
-                'sound_preview': sound.current(state), 'video': f'/media/picture/{sha[:16]}.mp4' if sha else None}
+        return {**state, 'project': project.parents[1].name,
+                'native': {key: media_link(row, prefix) for key, row in native.all().items()},
+                'before': media_link(before_picture(project, state), prefix), 'approval': approval_view(project, state),
+                'voice_preview': media_link(sound.current(state, dry=True), prefix),
+                'sound_preview': media_link(sound.current(state), prefix), 'video': f'{prefix}/media/picture/{sha[:16]}.mp4' if sha else None}
 
     def region_image(index):
         rows = api.approval_status(project).get('regions') or []
         return rows[index].get('image') if index < len(rows) else None
 
     class Handler(RangeHandler):
+        review_prefix = ""  # overridden on a live, project-scoped server
+
         def log_message(self, *args):
             pass
 
@@ -211,7 +278,10 @@ def make_handler(project, api=None):
                 if route == '/favicon.ico':
                     self.send_response(204); self.end_headers(); return
                 if route == '/api/state':
-                    return self.json(payload())
+                    state = payload(self.review_prefix)
+                    if self.review_prefix:
+                        state["review_workspace"] = self.review_workspace
+                    return self.json(state)
                 if route == '/api/approval':
                     return self.json(api.approval_status(project))
                 name = route.rsplit('/', 1)[-1]
@@ -236,61 +306,103 @@ def make_handler(project, api=None):
             if self.headers.get('Origin') != 'http://' + self.headers.get('Host', ''):
                 raise PermissionError('This needs a click on the page.')
 
+        def check_page(self, body):
+            """An old tab cannot act on the replacement of its picture or button."""
+            state = api.state(project)
+            current = (state.get("picture") or {}).get("file_sha256")
+            if not current or self.headers.get("X-Review-Picture") != current:
+                raise RuntimeError("The picture changed. Load the current picture before continuing.")
+            if self.path in ("/api/approve", "/api/reconcile", "/api/sound/close"):
+                sound = (state.get("sound") or {}).get("identity") or ""
+                mix = ((state.get("sound") or {}).get("listening") or {}).get("mix", "")
+                if self.headers.get("X-Review-Sound") != sound or self.headers.get("X-Review-Mix", "") != mix:
+                    raise RuntimeError("The sound changed. Listen to the latest preview before continuing.")
+            if self.path in ("/api/approve", "/api/reconcile"):
+                approval = state.get("approval") or {}
+                decision = (approval.get("state") or "none") + "/" + (approval.get("next") or "")
+                if body.get("picture_sha") != current or self.headers.get("X-Review-Decision") != decision:
+                    # In particular a second picture_ok click may never mean no_sound.
+                    raise RuntimeError("This decision changed. Check the current approval button.")
+                if (self.path == "/api/approve" and approval.get("kind") == "kit"
+                        and approval.get("next") == "sound_ok" and not mix):
+                    raise RuntimeError("The current listening mix is unavailable. Refresh the sound preview.")
+                if self.path == "/api/approve" and approval.get("state") in ("running", "error", "blocked", "failed", "reconcile"):
+                    raise RuntimeError("Check the current review before approving.")
+                if open_notes(state):
+                    raise ValueError(f"{len(open_notes(state))} note(s) still open")
+
         def do_POST(self):
             try:
                 if self.headers.get('Host', '').rpartition(':')[0] not in LOCAL:
+                    discard_rejected_post(self)
                     raise PermissionError('Local only.')
                 body = self.body_json()
                 if not isinstance(body, dict):
                     raise ValueError('body must be object')
-                if self.path == '/api/notes':
-                    note = {k: body.get(k) for k in ('text', 'frame', 'scope', 'picture_sha', 'cue_index', 'sheet_identity')}
-                    return self.json(api.add_note(project, note))
-                if self.path == '/api/sound-preview':
-                    return self.json(sound.start(body.get('picture_sha'), body.get('sheet_identity')))
-                if self.path == '/api/sound/close':
-                    return self.json(api.close_sound(project, done=body.get('done', []), not_done=body.get('not_done', {})))
-                if self.path == '/api/native':
-                    if not BEAT_ID.fullmatch(str(body.get('beat_id'))):
-                        raise ValueError('beat_id required')
-                    return self.json(native.start(body['beat_id']))
-                if self.path not in ('/api/waive', '/api/approve', '/api/reconcile', '/api/go_back', '/api/drop_note'):
-                    return self.send_error(404)
-                self.clicked()
-                if self.path == '/api/waive':
-                    return self.json(api.waive(project, body['finding_id'], body['why']) or {})
-                if self.path == '/api/drop_note':
-                    return self.json(api.drop_note(project, body['id']) or {})
-                if self.path == '/api/go_back':
-                    return self.json(api.go_back(project, body['n']) or {})
-                left = len(open_notes(api.state(project)))
-                if left:
-                    raise ValueError(f'{left} note(s) still open')
-                if self.path == '/api/approve':
-                    return self.json(api.approve(project, body['picture_sha']) or {})
-                return self.json(api.reconcile(project, body['picture_sha'], body['why']) or {})
+                if self.path in ('/api/waive', '/api/approve', '/api/reconcile', '/api/go_back', '/api/drop_note'):
+                    self.clicked()
+                # Keep the decision check and write together. Notes can intentionally
+                # target older pictures. Their SHA and preview identity are checked by
+                # review.add_note and SoundJobs.start, including a browser's outbox.
+                with actions:
+                    if self.review_prefix and self.path not in ("/api/notes", "/api/sound-preview"):
+                        self.check_page(body)
+                    return self.dispatch(body)
             except PermissionError as e:
                 return self.json({'error': str(e)}, 403)
             except RuntimeError as e:  # the store's run lock: a render is going
                 return self.json({'error': str(e)}, 409)
             except (ValueError, OSError, KeyError, TypeError) as e:
                 return self.json({'error': str(e)}, 400)
+
+        def dispatch(self, body):
+            if self.path == '/api/notes':
+                note = {k: body.get(k) for k in ('text', 'frame', 'scope', 'picture_sha', 'cue_index', 'sheet_identity')}
+                if "request_id" in body:
+                    note["request_id"] = body["request_id"]
+                return self.json(api.add_note(project, note))
+            if self.path == '/api/sound-preview':
+                job = sound.start(body.get('picture_sha'), body.get('sheet_identity'), compare=body.get('compare') is True)
+                return self.json(media_link(job, self.review_prefix))
+            if self.path == '/api/sound/close':
+                return self.json(api.close_sound(project, done=body.get('done', []), not_done=body.get('not_done', {})))
+            if self.path == '/api/native':
+                if not BEAT_ID.fullmatch(str(body.get('beat_id'))):
+                    raise ValueError('beat_id required')
+                return self.json(media_link(native.start(body['beat_id']), self.review_prefix))
+            if self.path not in ('/api/waive', '/api/approve', '/api/reconcile', '/api/go_back', '/api/drop_note'):
+                return self.send_error(404)
+            if self.path == '/api/waive':
+                return self.json(api.waive(project, body['finding_id'], body['why']) or {})
+            if self.path == '/api/drop_note':
+                return self.json(api.drop_note(project, body['id']) or {})
+            if self.path == '/api/go_back':
+                return self.json(api.go_back(project, body['n']) or {})
+            if not self.review_prefix:
+                left = len(open_notes(api.state(project)))
+                if left:
+                    raise ValueError(f'{left} note(s) still open')
+            if self.path == '/api/approve':
+                heard = {"expected_sound": self.headers["X-Review-Sound"]} if self.review_prefix else {}
+                if self.review_prefix and self.headers.get("X-Review-Mix"):
+                    heard["expected_mix"] = self.headers["X-Review-Mix"]
+                return self.json(api.approve(project, body['picture_sha'], **heard) or {})
+            return self.json(api.reconcile(project, body['picture_sha'], body['why']) or {})
     return Handler
 
 
-def serve(project, api=None, port=None):
-    port = int(os.environ.get('PORT', '4744')) if port is None else port
-    server = ThreadingHTTPServer(('127.0.0.1', port), make_handler(project, api))
-    print(f'http://localhost:{server.server_address[1]} | {Path(project).resolve()}', flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+def serve(project, api=None, port=None, *, factory=make_handler, version=1):
+    with launch("player", project, lambda: factory(project, api=api), port, {"version": version}) as session:
+        print(f'{session.url} | {Path(project).resolve()}', flush=True)
+        session.wait()
 
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('project')
-    serve(ap.parse_args().project)
+    ap.add_argument('--port', type=int, help="Default: PORT or a free local port.")
+    args = ap.parse_args()
+    try:
+        serve(args.project, port=args.port)
+    except (ValueError, RuntimeError, OSError) as exc:
+        ap.error(str(exc))

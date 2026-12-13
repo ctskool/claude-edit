@@ -1,10 +1,22 @@
-// A real page captured as a still. Run from the repo root (set CHROME to use another Chrome than the Windows default below):
+// A real page captured as a still. Run from the selected editor root.
 //   node templates/charcoal/build_kit/capture_page.mjs <url> <out.png> [--w 1440] [--h 900] [--dsf 3] [--full] [--light] [--wait 1500] [--scroll 0] [--clip x,y,w,h]
 // dsf 3 at width 1440 gives 4320 px: enough for a full-frame still in the 4K final. Public pages only.
 import puppeteer from "puppeteer-core";
+import { existsSync } from "node:fs";
 const a = process.argv.slice(2), opt = (k, d) => { const i = a.indexOf("--" + k); return i < 0 ? d : a[i + 1]; };
 const [url, out] = a; if (!url || !out) { console.error("usage: capture_page.mjs <url> <out.png> [...]"); process.exit(1); }
-const CHROME = process.env.CHROME || "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const CHROME = [
+  process.env.CHROME, process.env.CHROME_PATH, process.env.CHROME_BIN,
+  process.env.PUPPETEER_EXECUTABLE_PATH, process.env.HYPERFRAMES_BROWSER_PATH,
+  "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+  "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+].find(file => file && existsSync(file));
+if (!CHROME) throw Error("Set CHROME_PATH to your Chrome or Edge executable.");
 const b = await puppeteer.launch({ executablePath: CHROME, headless: "new", args: ["--hide-scrollbars"] });
 const p = await b.newPage();
 await p.setViewport({ width: +opt("w", 1440), height: +opt("h", 900), deviceScaleFactor: +opt("dsf", 3) });

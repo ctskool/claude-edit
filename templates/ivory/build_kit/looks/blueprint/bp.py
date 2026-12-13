@@ -215,6 +215,10 @@ def rms_db(x): return 20 * np.log10(max(1e-9, float(np.sqrt(np.mean(x ** 2)))))
 
 def mix(spec, dst):
     """Few sounds, on his actions: vetted slices set by job against the voice (templates/ivory/sound.md levels) -> one cue track."""
+    if getattr(spec, "SOUND_V3", False) and spec.SOUNDS:
+        sys.path.insert(0, str(REPO / "tools"))
+        import sound_design
+        return sound_design.look_stem(spec, dst)
     END = spec.END; voice = dst.parent / "_voice_probe.wav"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(spec.VOICE), "-t", str(END), "-ac", "1", "-ar", str(SR), str(voice)], check=True)
     v = rd(voice); voice.unlink(); cues = np.zeros(int(SR * END) + SR * 4); rep = []
@@ -231,6 +235,44 @@ def mix(spec, dst):
     return rep
 
 
+def write_report(out, lines):
+    """Rebuilding to promote the same master should not make the player mark its cues stale."""
+    path = out / "sound.txt"
+    body = "\n".join(lines)
+    if not path.exists() or path.read_text(encoding="utf8") != body:
+        path.write_text(body, encoding="utf8")
+
+
+def sync_input(source, destination):
+    """Copy only changed bytes. A retake often has the same name and size as the old take."""
+    import hashlib, tempfile
+    src, dst = pathlib.Path(source), pathlib.Path(destination)
+    if dst.resolve() != dst.absolute():
+        raise ValueError("custom media must be local to the project")
+
+    def content(file):
+        with file.open("rb") as fh:
+            h = hashlib.sha256()
+            for block in iter(lambda: fh.read(1024 * 512), b""):
+                h.update(block)
+            return h.digest()
+
+    if not src.is_file() or not src.stat().st_size:
+        raise ValueError(f"missing or empty look input: {src}")
+    if dst.is_file() and dst.samefile(src):
+        return
+    h = content(src)
+    if dst.is_file() and dst.stat().st_size == src.stat().st_size and h == content(dst):
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dst.parent) as stage:
+        work = pathlib.Path(stage) / dst.name
+        shutil.copyfile(src, work)
+        if h != content(work):
+            raise ValueError(f"custom inputs changed during the copy: {src}")
+        os.replace(work, dst)
+
+
 def build(spec):
     """Write the HyperFrames project: <OUT>/index.html + assets (fonts, gsap, images, face, voice, cues)."""
     out = pathlib.Path(spec.OUT); a = out / "assets"
@@ -240,11 +282,11 @@ def build(spec):
     shutil.copy(kit / "assets/vendor/gsap.min.js", a / "vendor")
     for f in ("package.json", "hyperframes.json"): shutil.copy(kit / "project" / f, out / f)
     for f in pathlib.Path(spec.IMG).iterdir():
-        if f.is_file() and not (a / "img" / f.name).is_file(): shutil.copy(f, a / "img")
+        if f.is_file(): sync_input(f, a / "img" / f.name)
     face = getattr(spec, "FACE4K", None) or spec.FACE                 # the 4K face when there is one: a 4K render supersamples it
-    if not (a / "face.mp4").is_file() or (a / "face.mp4").stat().st_size != pathlib.Path(face).stat().st_size: shutil.copy(face, a / "face.mp4")
-    shutil.copy(spec.VOICE, a / "voice.m4a")
-    rep = mix(spec, a / "cues.wav"); (out / "sound.txt").write_text("\n".join(rep), encoding="utf-8")
+    sync_input(face, a / "face.mp4")
+    sync_input(spec.VOICE, a / "voice.m4a")
+    write_report(out, mix(spec, a / "cues.wav"))
     (out / "index.html").write_text(page(spec), encoding="utf-8")
     return out
 
@@ -276,11 +318,27 @@ def run(spec, argv, build, engine):
     """The commands every hand-built look shares (sky calls this with its own build):
       check | stills 3.9 8.2 ... | render [4k]     as before: <OUT>/<NAME>[_4k30].mp4
       player                                       review render at 1080, loaded into the beat review player (tools/look_player.py)
+      sound [--from <picture_sha>]                 SOUND_V3 only. Pin the full current review hash to revise a delivered mix or remove all cues.
       player --partial b04 b05                     experimental, slower than `player` today: only those beats filmed again (look_player.picture)
       final <composition_rev> [4k]                 the final of the approved composition, 1080p30 (4K30 with `4k`); his Approve click runs this (autofinal.py)
       promote <composition_rev> <picture_sha>      LOOK_PROMOTE=1 only: that 1080p30 final from the kept review render, no second render (look_player.promote)"""
-    out = build(spec)
     cmd = argv[0]
+    # A copied short may still name an old OUT. Check before build() writes any asset or page.
+    if getattr(spec, "__file__", None) and getattr(spec, "OUT", None):
+        source = pathlib.Path(spec.__file__).resolve().parent
+        target = pathlib.Path(spec.OUT).resolve()
+        if source.parent.name == "v2" and (source != target or source.parents[2] != REPO.resolve() / "work"):
+            sys.exit("copied spec points outside this composition, set OUT to its local folder before building")
+    if cmd == "sound":
+        sys.path.insert(0, str(REPO / "tools"))
+        import look_player
+        if len(argv) != 1 and (len(argv) != 3 or argv[1] != "--from"):
+            sys.exit("usage: short.py sound [--from <full current review SHA-256>]")
+        try:
+            return look_player.sound_only(spec, build, engine, from_sha=argv[2] if len(argv) == 3 else None)
+        except (look_player.Refused, OSError, ValueError, subprocess.CalledProcessError) as e:
+            sys.exit(f"sound-only refused: {e}")
+    out = build(spec)
     if cmd == "check":
         sys.exit(hf("check", out))
     elif cmd == "stills":
@@ -310,6 +368,8 @@ def run(spec, argv, build, engine):
                     mp4 = look_player.picture(spec, out, hf, finish, argv[2:])
             look_player.load(spec, mp4, engine)
         else:
+            if (look_player.marker(out) or {}).get("audio_inputs") and look_player.composition(out) is None:
+                sys.exit("the approved picture or sound changed: load it in the player for review")
             if look_player.file_hash(out / "index.html") != argv[1]:
                 sys.exit("the spec no longer builds the approved composition: load it again with `player` and have him approve that")
             k4 = argv[2:3] == ["4k"]
@@ -328,7 +388,7 @@ def run(spec, argv, build, engine):
         except look_player.Refused as e:
             sys.exit(f"promote refused: {e}")
     else:
-        sys.exit(f"unknown command {cmd}: check | stills | render [4k] | player | final <rev> [4k]")
+        sys.exit(f"unknown command {cmd}: check | stills | render [4k] | player | sound | final <rev> [4k]")
 
 
 def main(spec, argv):

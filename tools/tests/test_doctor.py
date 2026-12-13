@@ -73,6 +73,19 @@ class Imports(unittest.TestCase):
         self.assertIn("from demucs.hf import get_hf_model", doctor.IMPORT_PROBES["demucs"])
 
 
+    def test_slow_offline_model_import_gets_time_and_a_retry(self):
+        with mock.patch.object(doctor, "inventory", return_value=({}, [])), \
+                mock.patch.object(doctor, "run", return_value=(1, "command timed out after 60 seconds")) as probe:
+            rows = {r.name: r for r in doctor.check_packages(Path("."))}
+        probes = {call.args[0][-1]: call.kwargs["timeout"] for call in probe.call_args_list}
+        self.assertEqual(probes.pop(doctor.IMPORT_PROBES["transformers"]), 60)
+        self.assertEqual(set(probes.values()), {20})
+        self.assertEqual(rows["package transformers"].status, "WARN")
+        self.assertEqual(rows["package numpy"].status, "FAIL")
+        self.assertIn("doctor.py", rows["package transformers"].windows)
+        self.assertNotIn("install", rows["package transformers"].macos)
+
+
 class Probes(unittest.TestCase):
     def test_python_floor(self):
         self.assertEqual(doctor.check_python((3, 9, 9)).status, "FAIL")

@@ -1,7 +1,11 @@
 """Prepare a split-screen recording for a motion-graphics recut.
 
-Usage: python prep_source.py <video> <work_dir> [--face-top 0.575] [--no-transcribe] [--no-retime] [--wait-draft]
-       python prep_source.py --wait half|4k|all <work_dir>
+Usage: python prep_source.py <video> <work_dir> [--face-top 0.575] [--no-transcribe] [--no-retime] [--wait-draft] [--needed STAGE]
+       python prep_source.py --wait half|4k|full|wide|all <work_dir>
+
+--needed half prepares just the kit face, voice, metadata and words. Other stages add to half. Use 4k for
+Sky/Blueprint or a 4K swap, full for full-face beats, wide for a camera-wide layout, or combine e.g. 4k,full.
+Default all still makes every available output. Repeat with another stage to extend the exact same cut.
 
 Writes into <work_dir>/assets:
   face_half.mp4  face cam (bottom region of the source), 1280 wide, 30fps, no audio
@@ -10,8 +14,7 @@ Writes into <work_dir>/assets:
   voice.m4a      source audio
 and <work_dir>/metadata.json, <work_dir>/transcript.json (word timestamps), <work_dir>/face_map.json (retime map).
 
-Order and re-runs [Chase, 2026-11-30: "Yes, fix both"; on one short the review render waited 9 min for four face files
-and needed two of them]: metadata, voice and words come first, then face_half (a kit build needs nothing more), then
+Order and re-runs. Metadata, voice and words come first, then face_half (a kit build needs nothing more), then
 face_half_4k (sky and blueprint read it), then face_full and face_wide. assets/prep.json records what each file was made
 from (sha256 of the cut files, crops, sizes). A second run on the same files makes nothing again and says so, which is
 what lets prep run on the cut page's draft while he listens:
@@ -21,10 +24,11 @@ what lets prep run on the cut page's draft while he listens:
                  second, or "the cut changed" and makes the face files again.
   --wait STAGE   make nothing: return when that stage is ready for the files on disk now (half = face_half, 4k = also
                  face_half_4k, all = every file). Exit 2 = no prep is running, 3 = what is there was made from another cut.
-One prep per work folder: a second run on the same files waits for the first, a run on new files stops the older one.
-The camera is read from a private copy (<work_dir>/_prep/<pid>/), so his Approve in the cut page never waits for prep
+A per-work-folder lock serializes writers. Replaced source files cancel publication at the next stage boundary.
+The camera is read from a private copy under <work_dir>, so his Approve in the cut page never waits for prep
 to let go of cam_cut.mp4. A face or voice file new_project.py hard-linked into <work_dir>/v2/*/assets is linked again
-after it is made again. Written and tested on Windows; the process-group stop for macOS and Linux has not been run.
+after it is made again.
+For a rawcut cut.mp4 the words come from the spine's cut_words.json beside it (no second transcription); --transcribe forces one.
 
 The face clips go through face_retime.py by default: Chase's 60 fps exports carry an irregular ~30 fps camera cadence, and a
 plain fps=30 filter sometimes shows one camera frame twice and skips the next, so the face judders. face_retime picks a
@@ -39,27 +43,68 @@ the same frames. The face clips then come from it instead of the split's bottom 
 camera image by template matching one frame, and face_half / face_full keep that crop's centre and aspect but extend to the
 camera's top edge (all the headroom OBS cut off) at native 4K sharpness. Also writes face_wide.mp4 (the whole 16:9 camera,
 1920x1080) for cut-out and wide layouts. --no-camera forces the old split-crop path.
+When the take's face region is empty (camera hidden in OBS, rawcut synced it by the mic audio), there is nothing to match:
+the crop is then centred on his face found in the camera itself (OpenCV Haar), full camera height, same aspect.
 """
 import argparse
-import glob
 import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
+
+import cut_binding
+from paths import runtime_python
+from edit_evidence import object_at
+from edit_files import exclusive, process_alive, write_json
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Words Whisper reliably mishears in Chase's niche; fed as the initial prompt.
 GLOSSARY = ("Claude, Claude Code, Claude Motion, Anthropic, Opus, Sonnet, Codex, HyperFrames, Remotion, "
-            "Huashu Motion, GitHub, Kling, Seedance, MCP, GSAP, JavaScript, Kimi, Moonshot, ElevenLabs, OpenAI, "
+            "Huashu Motion, GitHub, Kling, Seedance, Higgsfield, MCP, GSAP, JavaScript, Kimi, Moonshot, ElevenLabs, OpenAI, "
             "Chase AI Plus.")
 
 
 def run(cmd):
     print(" ".join(cmd), file=sys.stderr)
     subprocess.run(cmd, check=True)
+
+
+def spine_words(video, meta, out):
+    """A rawcut cut.mp4 already has its words: cut_words.json beside it ([text, start, end, session_i] on the cut's
+    timeline, large-v3 + Qwen aligned in the spine, and the file his cut-review Approve writes). Write them as
+    transcribe.py's transcript.json instead of transcribing and aligning the cut a second time. Returns False (so the
+    caller transcribes) when the file is missing or does not belong to this render of the cut."""
+    d = os.path.dirname(os.path.abspath(video))
+    cw_p, edl_p = os.path.join(d, "cut_words.json"), os.path.join(d, "edl.json")
+    if os.path.basename(video) != "cut.mp4" or not (os.path.isfile(cw_p) and os.path.isfile(edl_p)):
+        return False
+    why = None
+    if os.path.getmtime(cw_p) > os.path.getmtime(video) + 1:
+        why = "cut_words.json is newer than cut.mp4 (a re-cut not rendered yet?)"
+    else:
+        dur = json.load(open(edl_p, encoding="utf-8")).get("dur")
+        if dur is None or abs(dur - meta["duration"]) > 0.15:
+            why = f"edl.json says {dur} s but cut.mp4 is {meta['duration']:.2f} s"
+    cw = json.load(open(cw_p, encoding="utf-8"))
+    if not why and not cw:
+        why = "cut_words.json is empty"
+    if why:
+        print(f"!!! not using the spine's words: {why}; transcribing cut.mp4 instead", file=sys.stderr)
+        return False
+    words = [{"start": round(s, 3), "end": round(e, 3), "word": t} for t, s, e, *_ in cw]
+    words[0]["word"] = words[0]["word"][:1].upper() + words[0]["word"][1:]   # the cut can start mid-sentence in the session
+    text = " ".join(w["word"] for w in words)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump({"language": "en", "duration": meta["duration"], "source": "raw/cut_words.json (spine words, not re-transcribed)",
+                   "segments": [{"start": words[0]["start"], "end": words[-1]["end"], "text": text, "words": words}],
+                   "text": text}, f, indent=1, ensure_ascii=False)
+    print(f"words: {len(words)} from {cw_p} (no second transcription; --transcribe forces one)", file=sys.stderr)
+    return True
 
 
 def probe(path):
@@ -165,9 +210,25 @@ def camera_crops(rect, aspect, Wc, Hc):
     return box(aspect), box(9 / 16), f"{Wc}:{Hc}:0:0"
 
 
-# ------------------------------------------------------------------------------- one prep per folder, nothing made twice
-STAGES = {"half": ("face_half.mp4",), "4k": ("face_half.mp4", "face_half_4k.mp4")}   # "all" = every file of the run ("plan")
-READY = {"face_half.mp4": "a kit build can start", "face_half_4k.mp4": "sky and blueprint can render"}
+# ---- the full plan is independent of a particular request
+HALF, FOUR, FULL, WIDE = "face_half.mp4", "face_half_4k.mp4", "face_full.mp4", "face_wide.mp4"
+VOICE = "voice.m4a"
+STAGES = {"half": (HALF,), "4k": (HALF, FOUR), "full": (HALF, FULL), "wide": (HALF, WIDE)}
+READY = {HALF: "a kit build can start", FOUR: "sky and blueprint can render"}
+SCHEMA = 2
+
+
+def requested(stage, camera):
+    """Preserve the historical job order. All always means the full set available from the source."""
+    plan = [HALF, FOUR, FULL] + ([WIDE] if camera else [])
+    if stage == "all":
+        return plan
+    keys = stage.split(",")
+    if not all(k in STAGES for k in keys):
+        raise ValueError("choose half, 4k, full, wide, a comma-separated combination, or all")
+    if "wide" in keys and not camera:
+        raise ValueError("wide needs a clean camera")
+    return [n for n in plan if any(n in STAGES[k] for k in keys)]
 
 
 def sha256_file(path, copy_to=None):
@@ -185,84 +246,215 @@ def sha256_file(path, copy_to=None):
     return h.hexdigest()
 
 
-def alive(pid):
-    if not pid:
-        return False
-    if os.name == "nt":
-        return str(pid) in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
-
-
-def stop_tree(pid):
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-    else:                                                             # main() made the prep its own process group
-        try:
-            os.killpg(pid, 15)
-        except OSError:
-            try:
-                os.kill(pid, 15)
-            except OSError:
-                pass
-    for _ in range(50):
-        if not alive(pid):
-            return
-        time.sleep(0.2)
-
-
 def load_state(work):
     try:
-        with open(os.path.join(work, "assets", "prep.json"), encoding="utf-8") as f:
-            return json.load(f)
+        return object_at(Path(work) / "assets" / "prep.json")
     except (OSError, ValueError):
         return {}
 
 
 def save_state(work, st):
-    path = os.path.join(work, "assets", "prep.json")
-    with open(path + ".part", "w", encoding="utf-8") as f:
-        json.dump(st, f, indent=1)
-    for k in range(50):                                               # a --wait may be reading it this instant (Windows)
-        try:
-            os.replace(path + ".part", path)
-            return
-        except PermissionError:
-            time.sleep(0.1)
-    os.replace(path + ".part", path)
+    write_json(Path(work) / "assets" / "prep.json", st)
+
+
+def identity(inputs, args):
+    return hashlib.sha256(json.dumps([inputs, args], sort_keys=True).encode()).hexdigest()
+
+
+def record(st, path, **extra):
+    size = path.stat().st_size
+    if not size:
+        raise ValueError(f"empty prep output {path.name}")
+    return dict(bytes=size, sha256=sha256_file(path), input_id=st["input_id"], **extra)
+
+
+def matches(st, path, rec):
+    if not isinstance(rec, dict) or not path.is_file() or not rec.get("bytes") or path.stat().st_size != rec["bytes"]:
+        return False
+    if st.get("schema") is None:   # legacy --wait on a pre-V3 prep
+        return True
+    return (st.get("schema") == SCHEMA and rec.get("input_id") == st.get("input_id")
+            and path.resolve() == path and sha256_file(path) == rec.get("sha256"))
 
 
 def made(work, st, names):
-    """True when every named file is on disk at the size prep.json recorded for it."""
-    for n in names:
-        rec, path = st.get("outputs", {}).get(n), os.path.join(work, "assets", n)
-        if not rec or not os.path.isfile(path) or os.path.getsize(path) != rec["bytes"]:
-            return False
+    return all(matches(st, Path(work) / "assets" / n, st.get("outputs", {}).get(n))
+               and not st.get("relink", {}).get(n) for n in names)
+
+
+def auxiliary(st, work, name):
+    return matches(st, work / name, st.get("support", {}).get(name))
+
+
+def support_ready(work, st):
+    return (auxiliary(st, work, "metadata.json")
+            and (not st.get("want_words", True) or auxiliary(st, work, "transcript.json"))
+            and (st["args"]["no_retime"] or auxiliary(st, work, "face_map.json")))
+
+
+def cut_current(video, inputs):
+    """A completed file alone cannot validate a changed EDL or an interrupted cut/camera pair."""
+    raw = video.parent
+    if video.name != "cut.mp4":
+        return True
+    edl = object_at(raw / "edl.json")
+    if not (raw / "rendered.json").exists() and "inputs" not in edl:
+        # A standalone import is fine. Never mistake an interrupted V3 session for an import.
+        return not (cut_binding.v3(raw) and any((raw / file).exists() for file in
+                                                ("session.json", "cut_review.json", "edl.json", "words.json")))
+    rendered = object_at(raw / "rendered.json")
+    if not cut_binding.current_render(raw, edl, rendered):
+        return False
+    # New cut records include content hashes. Check our hashes even on a same-size, same-time replacement.
+    if "inputs" in edl:
+        for name in ("cut.mp4", "cam_cut.mp4"):
+            path = str(raw / name)
+            if path in inputs and rendered["outputs"].get(name, {}).get("sha256") != inputs[path]:
+                return False
     return True
 
 
-def unlink_in_projects(work, name):
-    """The copies of assets/<name> that new_project.py hard-linked into <work>/v2/*/assets: removed (face_retime refuses to
-    replace a file other names point at, and a replace would leave them on the old cut). Returns them for link_again."""
-    src = os.path.join(work, "assets", name); gone = []
-    if os.path.isfile(src) and os.stat(src).st_nlink > 1:
-        for p in glob.glob(os.path.join(work, "v2", "*", "assets", name)):
-            if os.path.samefile(p, src):
-                os.remove(p); gone.append(p)
-    return gone
+def input_paths(video, camera):
+    words = video.with_name("cut_words.json")
+    return list(dict.fromkeys([video, camera or video] + ([words] if words.is_file() else [])))
 
 
-def link_again(work, name, paths):
-    src = os.path.join(work, "assets", name)
-    for p in paths:
-        if not os.path.exists(p) and os.path.isfile(src):
-            try:
-                os.link(src, p)
-            except OSError:
-                shutil.copy2(src, p)
+def current_inputs(st):
+    inputs = st.get("inputs", {})
+    if not inputs or not all(Path(p).is_file() and sha256_file(p) == h for p, h in inputs.items()):
+        return False
+    if st.get("schema") is None:
+        return True
+    video = Path(st["video"])
+    if st.get("auto_camera") and video.with_name("cam_cut.mp4").is_file() != st["args"]["camera"]:
+        return False
+    if video.with_name("cut_words.json").is_file() != (str(video.with_name("cut_words.json")) in inputs):
+        return False
+    return st["input_id"] == identity(inputs, st["args"]) and cut_current(video, inputs)
+
+
+def writer_active(work, st):
+    """A reused PID from an interrupted prep does not prove anyone still owns this job."""
+    if not process_alive(st.get("pid")):
+        return False
+    if st.get("schema") is None and not st.get("pending"):
+        return True  # pre-V3 writer, before the per-work lock
+    lock = work / ".prep.lock"
+    if not lock.is_file() or lock.resolve() != lock:
+        return False
+    try:
+        with exclusive(lock, timeout=0):
+            return False
+    except TimeoutError:
+        return True
+
+
+def wait_stage(stage, work):
+    """Only report ready after verifying current input, dependencies and the exact requested artifacts."""
+    work = Path(work).absolute()
+    requested(stage, True)  # reject typos even if no prep has started
+    said = False
+    while True:
+        st = load_state(work)
+        busy = writer_active(work, st)
+        if st.get("schema") and st.get("work") != str(work):
+            print("prep: this prep record belongs to another work folder", file=sys.stderr)
+            return 3
+        names = (st.get("plan") if stage == "all" else requested(stage, True)) or []
+        if stage == "all" and st.get("schema") == SCHEMA:
+            names = requested("all", st.get("args", {}).get("camera", True))
+        if busy and st.get("pending"):
+            names = []
+        ready = False
+        try:
+            if names and made(work, st, [VOICE, *names]):
+                ready = (st.get("schema") is None or support_ready(work, st)) and current_inputs(st)
+                if ready and load_state(work) == st:
+                    print(f"prep: {', '.join(names)} ready, made from the cut on disk"
+                          + (" (later files still being made)" if busy else ""), file=sys.stderr)
+                    return 0
+                if ready:
+                    continue  # the writer published another stage during verification
+            if not busy:
+                if st.get("inputs") and not current_inputs(st):
+                    print("prep: the cut has changed. Run prep_source.py again.", file=sys.stderr)
+                    return 3
+                print(f"prep: '{stage}' is unavailable or incomplete. Run prep_source.py with --needed {stage}.", file=sys.stderr)
+                return 2
+        except (OSError, ValueError, KeyError):
+            if not busy:
+                print("prep: unable to verify the current cut and outputs", file=sys.stderr)
+                return 3
+        if not said:
+            print(f"prep: waiting for '{stage}' in {work}", file=sys.stderr, flush=True)
+            said = True
+        time.sleep(.5)
+
+
+def project_paths(work, name):
+    for path in (work / "v2").glob(f"*/assets/{name}"):
+        if path.resolve() == path and path.is_file():
+            yield path
+
+
+def link_again(work, st, name):
+    """Never follow a stored absolute link into a different project or through a junction."""
+    src = work / "assets" / name
+    if not src.is_file():
+        return
+    for raw in st.get("relink", {}).get(name, []):
+        dst = work / raw
+        if (dst.resolve() != dst or not dst.is_relative_to(work / "v2")
+                or len(dst.relative_to(work).parts) != 4 or dst.parent.name != "assets" or dst.name != name):
+            raise ValueError(f"refusing a foreign project link for {name}")
+        if not dst.parent.is_dir() or dst.exists():
+            continue
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+    st["relink"].pop(name, None)
+
+
+def detach(work, st, name):
+    """Journal the affected links before replacing the asset. Preserve independent hand edits."""
+    src = work / "assets" / name
+    if not src.is_file():
+        return
+    # new_project.setup falls back to a copy when links are unavailable. Refresh a copy only
+    # when every byte still matches. A custom derivative with the same name stays untouched.
+    todo = [p for p in project_paths(work, name) if p.samefile(src) or
+            (p.stat().st_size == src.stat().st_size and sha256_file(p) == sha256_file(src))]
+    if todo:
+        links = st["relink"].setdefault(name, [])
+        links.extend(str(p.relative_to(work)) for p in todo)
+        save_state(work, st)
+        for p in todo:
+            p.unlink()
+
+
+def publish(work, st, name, new, **extra):
+    path = work / "assets" / name
+    info = record(st, new, **extra)
+    detach(work, st, name)
+    os.replace(new, path)
+    st["outputs"][name] = info
+    link_again(work, st, name)
+    save_state(work, st)
+
+
+def retire(work, st, names):
+    """Deferred derivatives from another cut must not be found by tools that only test file presence."""
+    archive = None
+    for name in names:
+        path = work / "assets" / name
+        if path.is_file():
+            if archive is None:
+                archive = Path(tempfile.mkdtemp(prefix="previous-prep-", dir=work))
+            detach(work, st, name)
+            os.replace(path, archive / name)
+            print(f"prep: old {name} retained in {archive.name} until a fresh one is requested", file=sys.stderr)
+    save_state(work, st)
 
 
 def wait_for_draft(video, limit=1800):
@@ -275,7 +467,7 @@ def wait_for_draft(video, limit=1800):
                 R = json.load(f)
             with open(os.path.join(d, "edl.json"), encoding="utf-8") as f:
                 E = json.load(f)
-            if R.get("keeps") == E.get("keeps") and os.path.isfile(video):
+            if os.path.isfile(video) and cut_binding.current_render(Path(d), E, R):
                 return "approved" if R.get("reviewed") else "draft"
         except (OSError, ValueError):
             pass
@@ -287,35 +479,231 @@ def wait_for_draft(video, limit=1800):
         time.sleep(2)
 
 
-def wait_stage(stage, work):
-    """--wait: nothing is made here. 0 = the stage's files are on disk and were made from the cut files as they are now."""
-    work = os.path.abspath(work); said = False; checked = None
-    while True:
-        st = load_state(work); busy = alive(st.get("pid"))
-        names = STAGES.get(stage) or tuple(st.get("plan") or ())
-        if names and made(work, st, names) and st.get("inputs"):
-            key = json.dumps([st["inputs"], st.get("outputs")], sort_keys=True)
-            if key != checked:                                        # hash the cut files once per state, not every 2 s
-                current = all(os.path.isfile(p) and sha256_file(p) == h for p, h in st["inputs"].items()); checked = key
-            if current:
-                print(f"prep: {', '.join(names)} ready, made from the cut on disk" + (" (later files still being made)" if busy else ""), file=sys.stderr)
-                return 0
-            if not busy:
-                print("prep: the face files on disk were made from another cut (his cut changed since the draft?). Run prep_source.py <video> <work_dir> again.", file=sys.stderr)
-                return 3
-        elif not busy:
-            print(f"prep: nothing is preparing {work} and '{stage}' is not there. Run prep_source.py <video> <work_dir> in a background task first.", file=sys.stderr)
-            return 2
-        if not said:
-            print(f"prep: waiting for '{stage}' in {work}", file=sys.stderr, flush=True); said = True
-        time.sleep(2)
+def analyze(a, camera):
+    meta = probe(a.video)
+    w, h = meta["width"], meta["height"]
+    top = int(h * a.face_top) // 2 * 2
+    face_h = (int(h * a.face_bottom) // 2 * 2) - top
+    if not (0 <= top < top + face_h <= h and face_h >= 4):
+        raise ValueError("invalid face region, check --face-top and --face-bottom")
+    meta.update({"source": os.path.abspath(a.video), "face_top_px": top, "face_region": [w, face_h]})
+    if getattr(a, "full_source", False):
+        if camera or w * 16 != h * 9 or w % 2 or h % 2:
+            raise ValueError("--full-source requires an even 9:16 portrait camera take. Check its framing.")
+        meta["full_frame_source"] = True
+
+    if camera:
+        cmeta = probe(a.camera)
+        # The face window's shape when it comes from the camera alone. A vertical split take gives it (w / face_h, ~1.17);
+        # a landscape screen-only take (1920x1080) would give 3.7:1, a strip that cuts his face at the nose.
+        # Then use the shorts' face area, 1080 x 922 (sky/blueprint/charcoal bottom half).
+        face_aspect = w / face_h if w / face_h < 2 else 1080 / 922
+        if region_empty(a.video, meta, top, top + face_h):        # camera hidden in the take: find his face in the camera
+            rect, g = face_crop_from_camera(a.camera, cmeta, face_aspect); score, how = None, "face"
+            half_c, full_c, wide_c = camera_crops(rect, face_aspect, cmeta["width"], cmeta["height"])
+            print(f"camera: the take's face region is empty (camera hidden in OBS); crop centred on his face in the camera "
+                  f"(centre x {g['cx']}, face in {g['frames']} of 9 frames{'  <-- FEW, check face_half.mp4 by eye' if g['frames'] < 6 else ''}); "
+                  f"half {half_c}, full {full_c}", file=sys.stderr)
+        else:
+            rect, score = locate_face_crop(a.video, a.camera, meta, cmeta, top); how = "split"
+            if score < 0.5:
+                # Screen pixels can fill the lower half even when the camera overlay is hidden.
+                # A weak match there can cut off the face. In that case use the camera itself.
+                print(f"camera: split match {score:.2f} is too weak to trust (no face in the take?); centring on his face "
+                      f"in the camera instead", file=sys.stderr)
+                rect, g = face_crop_from_camera(a.camera, cmeta, face_aspect); how = "face"
+            half_c, full_c, wide_c = camera_crops(rect, face_aspect if how == "face" else w / face_h, cmeta["width"], cmeta["height"])
+            print(f"camera: face crop at x {rect[0]:.0f} y {rect[1]:.0f} {rect[2]:.0f}x{rect[3]:.0f} camera px "
+                  f"(from {how}, split match {score:.2f}); half {half_c}, full {full_c}", file=sys.stderr)
+        meta.update({"camera": os.path.abspath(a.camera), "camera_size": [cmeta["width"], cmeta["height"]],
+                     "split_crop_in_camera": [round(v) for v in rect], "camera_crop_from": how,
+                     "camera_match": None if score is None else round(score, 3),
+                     "camera_crops": {"half": half_c, "full": full_c, "wide": wide_c}})
+    meta["face_retime"] = None if a.no_retime else "face_map.json"
+    return meta
 
 
-def main():
-    if len(sys.argv) == 4 and sys.argv[1] == "--wait":
-        if sys.argv[2] not in ("half", "4k", "all"):
-            sys.exit("--wait takes half, 4k or all")
-        sys.exit(wait_stage(sys.argv[2], sys.argv[3]))
+def face_jobs(meta):
+    if "camera_crops" in meta:
+        c = meta["camera_crops"]
+        half, full, wide = c["half"], c["full"], c["wide"]
+    else:
+        w, h = meta["face_region"]
+        top = meta["face_top_px"]
+        full_w = int(h * 9 / 16) // 2 * 2
+        half = f"{w}:{h}:0:{top}"
+        full = (f"{meta['width']}:{meta['height']}:0:0" if meta.get("full_frame_source")
+                else f"{full_w}:{h}:{(w - full_w) // 2}:{top}")
+        wide = None
+    jobs = [(HALF, half, "1280x-2"), (FOUR, half, f"{half.split(':')[0]}x-2"), (FULL, full, "1080x1920")]
+    if wide:
+        jobs.append((WIDE, wide, "1920x1080"))
+    return jobs
+
+
+def transcript(a, meta, tmp):
+    if not a.transcribe and spine_words(a.video, meta, str(tmp / "transcript.json")):
+        return
+    if not a.no_transcribe:
+        wav = os.path.join(str(tmp), "audio16k.wav")
+        run(["ffmpeg", "-v", "error", "-y", "-i", a.video, "-vn", "-ac", "1", "-ar", "16000", wav])
+        run([sys.executable, os.path.join(HERE, "transcribe.py"), wav,
+             os.path.join(str(tmp), "transcript.json"), "large-v3", GLOSSARY])
+        matte = runtime_python(os.path.dirname(HERE), "matte")
+        if subprocess.run([matte, os.path.join(HERE, "align_words.py"), wav,
+                           os.path.join(str(tmp), "transcript.json")]).returncode:
+            print("!!! alignment failed; keeping Whisper's word times", file=sys.stderr)
+
+
+def require_current(st):
+    if not current_inputs(st):
+        raise ValueError("the cut changed during prep. Wait for a complete cut and run prep_source.py again.")
+
+
+def encode_faces(a, work, st, tmp, jobs, todo, face_src):
+    """Publish one stage at a time. Neither the old asset nor its project links are touched by an encoder."""
+    def done(job):
+        name, crop, scale = job
+        if name == HALF:
+            st["made"] = time.strftime("%H:%M")
+        publish(work, st, name, tmp / name, crop=crop, scale=scale)
+        if name in READY:
+            print(f"prep: {name} ready: {READY[name]}", file=sys.stderr, flush=True)
+
+    if a.no_retime:
+        for job in todo:
+            name, crop, scale = job
+            resize = "" if name == FOUR else ",scale=" + scale.replace("x", ":")
+            run(["ffmpeg", "-v", "error", "-y", "-i", a.video, "-an", "-vf", f"crop={crop}{resize},fps=30",
+                 "-c:v", "libx264", "-crf", "14" if name == FOUR else "16", "-g", "15", "-preset", "medium",
+                 "-pix_fmt", "yuv420p", str(tmp / name)])
+            require_current(st)
+            done(job)
+        return
+
+    # Keep the cut page free to replace its camera during approval. --reuse alone checks only
+    # the source name and size. Our binding also checks the cut, settings and exact map bytes.
+    src = tmp / "source" / face_src.name
+    src.parent.mkdir()
+    if sha256_file(face_src, copy_to=src) != st["inputs"][str(face_src)]:
+        raise ValueError(f"{face_src} was replaced while prep copied it")
+    fmap = tmp / "face_map.json"
+    reuse = auxiliary(st, work, fmap.name)
+    if reuse:
+        shutil.copy2(work / fmap.name, fmap)
+    base = [sys.executable, os.path.join(HERE, "face_retime.py"), str(src), "--map", str(fmap),
+            "--proxy-crop", jobs[0][1]]
+    batches = [todo] if os.environ.get("FACE_RETIME_SHARED_DECODE") == "1" else [[job] for job in todo]
+    for group in batches:
+        args = [v for name, crop, scale in group for v in ("--crop", crop, "--scale", scale, "--out", str(tmp / name))]
+        run(base + (["--reuse"] if reuse else []) + args)
+        require_current(st)
+        if not reuse:
+            data = object_at(fmap)
+            data["src"] = str(face_src)
+            out = tmp / "source-map.json"
+            out.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(out, work / fmap.name)
+            st["support"][fmap.name] = record(st, work / fmap.name)
+            shutil.copy2(work / fmap.name, fmap)
+            reuse = True
+        elif sha256_file(fmap) != st["support"][fmap.name]["sha256"]:
+            raise ValueError("the frame map changed during extension. Verify the retime settings.")
+        for job in group:
+            done(job)
+
+
+def prepare(a, work, prev, tmp):
+    cut_is = wait_for_draft(a.video) if a.wait_draft else None
+    video = Path(a.video).absolute()
+    auto_camera = not a.camera and not a.no_camera and video.name == "cut.mp4"
+    if auto_camera and video.with_name("cam_cut.mp4").is_file():
+        a.camera = str(video.with_name("cam_cut.mp4"))
+    camera = bool(a.camera and not a.no_camera)
+    if camera and a.no_retime:
+        raise ValueError("--no-retime is not supported with --camera")
+    names = requested(a.needed or "all", camera)
+    face_src = Path(a.camera).absolute() if camera else video
+    inputs = {str(p): sha256_file(p) for p in input_paths(video, face_src)}
+    if not cut_current(video, inputs):
+        raise ValueError("the cut render is incomplete or stale. Finish the cut before preparing it.")
+    args = {"face_top": a.face_top, "face_bottom": a.face_bottom, "camera": camera, "no_retime": a.no_retime}
+    if getattr(a, "full_source", False):
+        args["full_source"] = True
+    same = prev.get("inputs") == inputs and prev.get("args") == args
+    key = identity(inputs, args)
+    if same and prev.get("schema") is None and not a.needed and not a.transcribe:
+        # Preserve existing complete V2 prep on a legacy rerun. An explicit V3 request starts a
+        # verified generation; size-only legacy records cannot attest to a same-size replacement.
+        if (made(work, prev, [VOICE, *names]) and (work / "metadata.json").is_file()
+                and (a.no_transcribe or (work / "transcript.json").is_file())):
+            print("prep: same cut, all legacy files present. Nothing made again.", file=sys.stderr)
+            return
+    # Reject a mistaken portrait request before superseding verified crop records.
+    portrait = analyze(a, camera) if getattr(a, "full_source", False) and not same else None
+    verified = same and prev.get("schema") == SCHEMA and prev.get("input_id") == key
+    st = prev if verified else {"outputs": {}, "support": {}, "relink": prev.get("relink", {})}
+    st.update(schema=SCHEMA, pid=os.getpid(), work=str(work), video=str(video), auto_camera=auto_camera,
+              inputs=inputs, input_id=key, args=args, plan=requested("all", camera), requested=names,
+              want_words=not a.no_transcribe, cut=cut_is or ("draft" if _is_draft(a.video) else "approved"))
+    save_state(work, st)
+    if prev.get("inputs") and not same:
+        print("prep: THE CUT CHANGED. Run make_words.py again and re-time the beats.", file=sys.stderr, flush=True)
+    # Retry interrupted link publication without encoding known-good bytes again.
+    for name in (VOICE, *requested("all", True)):
+        if st["relink"].get(name) and matches(st, work / "assets" / name, st["outputs"].get(name)):
+            link_again(work, st, name)
+    # Never leave a deferred 4K swap from another cut at a path autofinal can find. This
+    # also covers a power interruption just after the new input identity was written.
+    retire(work, st, [n for n in requested("all", True) if n not in names and n not in st["outputs"]
+                      and (a.needed or n in prev.get("outputs", {}))])
+    if not a.transcribe and support_ready(work, st) and made(work, st, [VOICE, *names]):
+        print(f"prep: same cut as the one prepared at {st.get('made', '?')}: nothing made again. "
+              "Everything built on it stands.", file=sys.stderr)
+        return
+
+    if auxiliary(st, work, "metadata.json"):
+        meta = object_at(work / "metadata.json")
+        print("prep: reusing verified crop geometry", file=sys.stderr)
+    else:
+        meta = portrait or analyze(a, camera)
+        require_current(st)
+        write_json(work / "metadata.json", meta)
+        st["support"]["metadata.json"] = record(st, work / "metadata.json")
+    jobs = face_jobs(meta)
+    if not made(work, st, [VOICE]):
+        run(["ffmpeg", "-v", "error", "-y", "-i", a.video, "-vn", "-c:a", "aac", "-b:a", "192k", str(tmp / VOICE)])
+        require_current(st)
+        publish(work, st, VOICE, tmp / VOICE)
+
+    if not a.no_transcribe and (a.transcribe or not auxiliary(st, work, "transcript.json")):
+        transcript(a, meta, tmp)
+        require_current(st)
+        os.replace(tmp / "transcript.json", work / "transcript.json")
+        st["support"]["transcript.json"] = record(st, work / "transcript.json")
+        if (tmp / "audio16k.wav").is_file():
+            os.replace(tmp / "audio16k.wav", work / "audio16k.wav")
+    save_state(work, st)
+
+    has_map = a.no_retime or auxiliary(st, work, "face_map.json")
+    todo = []
+    for job in jobs:
+        name, crop, scale = job
+        if name not in names:
+            continue
+        rec = st["outputs"].get(name, {})
+        if (not has_map or rec.get("crop") != crop or rec.get("scale") != scale
+                or not made(work, st, [name])):
+            todo.append(job)
+    if todo:
+        encode_faces(a, work, st, tmp, jobs, todo, face_src)
+    print("prep: ready " + ", ".join(names), file=sys.stderr)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) == 3 and argv[0] == "--wait":
+        return wait_stage(argv[1], argv[2])
     ap = argparse.ArgumentParser()
     ap.add_argument("video")
     ap.add_argument("work_dir")
@@ -324,189 +712,46 @@ def main():
                     help="where the face region ends, as a fraction of source height (default the bottom edge). For a "
                          "full-frame face take with no split, pick a head-and-shoulders window, e.g. --face-top 0.15 --face-bottom 0.63")
     ap.add_argument("--no-transcribe", action="store_true")
+    ap.add_argument("--transcribe", action="store_true",
+                    help="transcribe and align <video> again even when the spine's cut_words.json sits beside it")
     ap.add_argument("--no-retime", action="store_true",
                     help="encode the face clips with a plain fps=30 filter (old path; can judder on 60 fps exports)")
     ap.add_argument("--camera", help="clean camera file cut on the same frames as <video> (default: cam_cut.mp4 beside a cut.mp4)")
+    ap.add_argument("--full-source", action="store_true",
+                    help="portrait camera-only take. Use the whole 9:16 source for the full derivative, "
+                         "retaining the chosen window for half. Implies --no-camera. Does not authorize its use.")
     ap.add_argument("--no-camera", action="store_true", help="always crop the face from the split, even if cam_cut.mp4 exists")
     ap.add_argument("--wait-draft", action="store_true",
                     help="during his cut listen: wait for the cut page's draft render, then prepare it")
-    a = ap.parse_args()
-    cut_is = None
-    if a.wait_draft:
-        cut_is = wait_for_draft(a.video)
-    if not a.camera and not a.no_camera and os.path.basename(a.video) == "cut.mp4":
-        guess = os.path.join(os.path.dirname(a.video), "cam_cut.mp4")
-        a.camera = guess if os.path.exists(guess) else None
-    camera = bool(a.camera and not a.no_camera)
-    if camera and a.no_retime:
-        sys.exit("--no-retime is not supported with --camera")
-
-    work, me = os.path.abspath(a.work_dir), os.getpid()
-    if os.name != "nt":                                               # so a later prep can stop this one and its ffmpeg children
+    ap.add_argument("--needed", metavar="STAGES", help="half, 4k, full, wide, e.g. 4k,full, or all (default)")
+    a = ap.parse_args(argv)
+    if a.full_source:
+        if a.camera:
+            ap.error("--full-source takes the portrait source directly, without --camera")
+        a.no_camera = True
+    requested(a.needed or "all", True)
+    work = Path(a.work_dir).absolute()
+    assets = work / "assets"
+    owned = [work, assets, work / ".prep.lock", assets / "prep.json",
+             *(assets / n for n in (VOICE, *requested("all", True))),
+             *(work / n for n in ("metadata.json", "face_map.json", "transcript.json", "audio16k.wav"))]
+    if any(p.resolve() != p for p in owned):
+        raise ValueError("use a local work folder and asset directory, without links")
+    assets.mkdir(parents=True, exist_ok=True)
+    with exclusive(work / ".prep.lock", timeout=3600):
+        # An unreadable journal may hold links awaiting restoration. Never overwrite it as a blank job.
+        prev = object_at(assets / "prep.json")
+        save_state(work, {**prev, "pid": os.getpid(), "pending": True})
         try:
-            os.setpgrp()
-        except OSError:
-            pass
-    assets = os.path.join(a.work_dir, "assets")
-    os.makedirs(assets, exist_ok=True)
-    for d in glob.glob(os.path.join(work, "_prep", "*")):             # the private camera copy of a prep that is gone
-        if not alive(int(os.path.basename(d)) if os.path.basename(d).isdigit() else 0):
-            shutil.rmtree(d, ignore_errors=True)
-
-    # ---- which cut is this, and is another prep at work in this folder
-    st = load_state(work)
-    other = st.get("pid") if st.get("pid") != me and alive(st.get("pid")) else None
-    if not other:
-        st["pid"] = me; save_state(work, st)                          # a --wait started now sees a prep at work
-    face_src = a.camera if camera else a.video
-    inputs = {os.path.abspath(p): sha256_file(p) for p in dict.fromkeys([a.video, face_src])}
-    args = {"face_top": a.face_top, "face_bottom": a.face_bottom, "camera": camera, "no_retime": a.no_retime}
-    same = st.get("inputs") == inputs and st.get("args") == args
-    if other and same:
-        print(f"prep: another prep of this same cut is running (pid {other}); waiting for it", file=sys.stderr, flush=True)
-        while alive(other):
-            time.sleep(1)
-        st = load_state(work)
-    elif other:
-        stop_tree(other)
-        print(f"prep: stopped the prep of an older cut (pid {other})", file=sys.stderr)
-        st = load_state(work)
-    relink = st.get("relink", {})                                     # links a stopped run removed and never put back
-    if same and st.get("plan") and made(work, st, st["plan"] + ["voice.m4a"]) \
-            and os.path.isfile(os.path.join(a.work_dir, "metadata.json")) \
-            and (a.no_transcribe or os.path.isfile(os.path.join(a.work_dir, "transcript.json"))):
-        for n, paths in relink.items():
-            link_again(work, n, paths)
-        st.update({"pid": None, "relink": {}}); save_state(work, st)
-        print(f"prep: same cut as the one prepared at {st.get('made', '?')}"
-              f"{' on the draft, while he listened' if st.get('cut') == 'draft' else ''}: nothing made again. "
-              "Everything built on it stands.", file=sys.stderr)
-        return
-    if st.get("inputs") and not same:
-        print("prep: THE CUT CHANGED since the last prep. Every face file is made again; words.json and every time read "
-              "from the old cut are stale: run make_words.py again and re-time the beats.", file=sys.stderr, flush=True)
-    if not same:
-        st = {"outputs": {}}
-    st.update({"pid": me, "inputs": inputs, "args": args, "relink": relink,
-               "cut": cut_is or ("draft" if _is_draft(a.video) else "approved")})
-    save_state(work, st)
-
-    meta = probe(a.video)
-    w, h = meta["width"], meta["height"]
-    top = int(h * a.face_top) // 2 * 2
-    face_h = (int(h * a.face_bottom) // 2 * 2) - top
-    meta.update({"source": os.path.abspath(a.video), "face_top_px": top, "face_region": [w, face_h]})
-
-    # Half-panel face cam: full width of the face region, 1280 wide.
-    half_crop = f"{w}:{face_h}:0:{top}"
-    # Full-frame face cam: 9:16 center crop of the face region, 1080x1920.
-    full_w = int(face_h * 9 / 16) // 2 * 2
-    full_crop = f"{full_w}:{face_h}:{(w - full_w) // 2}:{top}"
-    if camera:
-        cmeta = probe(a.camera)
-        rect, score = locate_face_crop(a.video, a.camera, meta, cmeta, top)
-        half_c, full_c, wide_c = camera_crops(rect, w / face_h, cmeta["width"], cmeta["height"])
-        print(f"camera: split face crop found at x {rect[0]:.0f} y {rect[1]:.0f} {rect[2]:.0f}x{rect[3]:.0f} camera px "
-              f"(match {score:.2f}{'  <-- WEAK, check face_half.mp4 by eye' if score < 0.6 else ''}); "
-              f"half {half_c}, full {full_c}", file=sys.stderr)
-        meta.update({"camera": os.path.abspath(a.camera), "camera_size": [cmeta["width"], cmeta["height"]],
-                     "split_crop_in_camera": [round(v) for v in rect], "camera_match": round(score, 3),
-                     "camera_crops": {"half": half_c, "full": full_c, "wide": wide_c}})
-        # unique-frame detection on the face area only: over the whole room the face's motion is diluted and real camera
-        # frames read as duplicates (the clip then holds frames and drifts off the cut by a tick here and there)
-        proxy = half_c
-        jobs = [("face_half.mp4", half_c, "1280x-2"), ("face_half_4k.mp4", half_c, f"{half_c.split(':')[0]}x-2"),
-                ("face_full.mp4", full_c, "1080x1920"), ("face_wide.mp4", wide_c, "1920x1080")]
-    else:
-        proxy = half_crop                                             # the bounding box of both crops, as one call for all gave it
-        jobs = [("face_half.mp4", half_crop, "1280x-2"), ("face_half_4k.mp4", half_crop, f"{w}x-2"),
-                ("face_full.mp4", full_crop, "1080x1920")]
-    meta["face_retime"] = None if a.no_retime else "face_map.json"
-    st["plan"] = [n for n, _, _ in jobs]
-
-    # ---- the small files first: a build can start as soon as face_half is there
-    with open(os.path.join(a.work_dir, "metadata.json"), "w") as f:
-        json.dump(meta, f, indent=1)
-    voice = os.path.join(assets, "voice.m4a")
-    if not (same and made(work, st, ["voice.m4a"])):
-        relink.setdefault("voice.m4a", []).extend(unlink_in_projects(work, "voice.m4a")); save_state(work, st)
-        run(["ffmpeg", "-v", "error", "-y", "-i", a.video, "-vn", "-c:a", "aac", "-b:a", "192k", voice])
-        st["outputs"]["voice.m4a"] = {"bytes": os.path.getsize(voice)}
-    link_again(work, "voice.m4a", relink.pop("voice.m4a", [])); save_state(work, st)
-
-    if not a.no_transcribe:
-        wav = os.path.join(a.work_dir, "audio16k.wav")
-        run(["ffmpeg", "-v", "error", "-y", "-i", a.video, "-vn", "-ac", "1", "-ar", "16000", wav])
-        run([sys.executable, os.path.join(HERE, "transcribe.py"), wav,
-             os.path.join(a.work_dir, "transcript.json"), "large-v3", GLOSSARY])
-        matte = sys.executable
-        if subprocess.run([matte, os.path.join(HERE, "align_words.py"), wav,
-                           os.path.join(a.work_dir, "transcript.json")]).returncode:
-            print("!!! alignment failed; keeping Whisper's word times", file=sys.stderr)
-
-    # ---- the face files, one at a time in the order they are needed; a file already made from this cut is kept
-    def fresh(job):
-        n, crop, scale = job
-        return made(work, st, [n]) and st["outputs"][n].get("crop") == crop and st["outputs"][n].get("scale") == scale
-
-    def done(job):
-        n, crop, scale = job
-        st["outputs"][n] = {"crop": crop, "scale": scale, "bytes": os.path.getsize(os.path.join(assets, n))}
-        if n == "face_half.mp4":
-            st["made"] = time.strftime("%H:%M")
-        link_again(work, n, relink.pop(n, [])); save_state(work, st)
-        if n in READY:
-            print(f"prep: {n} ready: {READY[n]}", file=sys.stderr, flush=True)
-
-    todo = [j for j in jobs if not fresh(j)]
-    for j in jobs:
-        if j not in todo:
-            link_again(work, j[0], relink.pop(j[0], []))
-    priv_dir = os.path.join(work, "_prep", str(me))
-    try:
-        if todo and a.no_retime:
-            enc = lambda vf, crf, out: run(["ffmpeg", "-v", "error", "-y", "-i", a.video, "-an", "-vf", vf, "-c:v", "libx264", "-crf", crf,
-                                            "-g", "15", "-preset", "medium", "-pix_fmt", "yuv420p", out])
-            for j, (vf, crf) in zip(jobs, ((f"crop={half_crop},scale=1280:-2,fps=30", "16"), (f"crop={half_crop},fps=30", "14"),
-                                           (f"crop={full_crop},scale=1080:1920,fps=30", "16"))):
-                if j in todo:
-                    relink.setdefault(j[0], []).extend(unlink_in_projects(work, j[0])); save_state(work, st)
-                    enc(vf, crf, os.path.join(assets, j[0])); done(j)
-        elif todo:
-            # the camera through a private copy: his Approve replaces cam_cut.mp4, and Windows makes that wait for any reader
-            os.makedirs(priv_dir, exist_ok=True)
-            src = os.path.join(priv_dir, os.path.basename(face_src))
-            if sha256_file(face_src, copy_to=src) != inputs[os.path.abspath(face_src)]:
-                sys.exit(f"prep: {face_src} was replaced while prep was reading it. Run prep_source.py again.")
-            fmap = os.path.join(a.work_dir, "face_map.json")
-            base = [sys.executable, os.path.join(HERE, "face_retime.py"), src, "--map", fmap, "--proxy-crop", proxy]
-            group = lambda j: ["--crop", j[1], "--scale", j[2], "--out", os.path.join(assets, j[0])]
-            for j in todo:
-                relink.setdefault(j[0], []).extend(unlink_in_projects(work, j[0]))
-            save_state(work, st)
-            if os.environ.get("FACE_RETIME_SHARED_DECODE") == "1":    # one decode for every file: they all land together
-                run(base + (["--reuse"] if same else []) + [x for j in todo for x in group(j)])
-                for j in todo:
-                    done(j)
-            else:
-                for k, j in enumerate(todo):                          # the first call of a new cut solves the frame map, the rest reuse it
-                    run(base + (["--reuse"] if same or k else []) + group(j)); done(j)
-            if os.path.isfile(fmap):                                  # the map names the cut's own file, not the private copy
-                with open(fmap) as f:
-                    d = json.load(f)
-                if d.get("src") != os.path.abspath(face_src):
-                    d["src"] = os.path.abspath(face_src)
-                    with open(fmap + ".part", "w") as f:
-                        json.dump(d, f)
-                    os.replace(fmap + ".part", fmap)
-    finally:
-        shutil.rmtree(priv_dir, ignore_errors=True)
-        try:
-            os.rmdir(os.path.join(work, "_prep"))
-        except OSError:
-            pass
-    st.update({"pid": None, "relink": relink}); save_state(work, st)
-    print("prep: all face files ready", file=sys.stderr)
+            with tempfile.TemporaryDirectory(prefix=".preparing-", dir=work) as private:
+                prepare(a, work, prev, Path(private))
+        finally:
+            state = load_state(work)
+            if state.get("pid") == os.getpid():
+                state.pop("pending", None)
+                state["pid"] = None
+                save_state(work, state)
+    return 0
 
 
 def _is_draft(video):
@@ -518,4 +763,7 @@ def _is_draft(video):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+        sys.exit(f"prep: {e}")

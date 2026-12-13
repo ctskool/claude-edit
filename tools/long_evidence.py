@@ -1,0 +1,484 @@
+"""Bind a charcoal review to its render, then its full approval to one final.
+
+No GPU work or web server here. The player writes its ordinary, immutable approval.
+Only for an explicit answer in chat on the current full cut:
+  python -B tools/long_evidence.py approve-chat work/<id> --picture <full SHA256> --quote "<Chase's words>"
+"""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import time
+import uuid
+
+if __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from edit_evidence import (FIELDS, REVISION, approval_of, binds, digest, inside, latest, long_build_sources, long_sources, object_at,
+                           output_record, read, sha)
+from edit_files import exclusive, media_revision, process_alive, write_json
+from cut_binding import require_review, v3
+
+FINAL = re.compile("final" + REVISION)
+MARKER = "v2/editorial/longform.json"
+FORMAT = {"width": 3840, "height": 2160, "fps": 30}
+SPECS = ("width", "height", "fps", "frames")
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def run_dir(run):
+    home = Path(run).absolute()
+    if home.resolve() != home or not (home / "full/tools/video.json").is_file() or (home / "bundle.json").exists():
+        raise ValueError("use a local, working charcoal project")
+    for rel in ("beat/approvals", "beat/stitched", "v2/editorial", "slices", "out", "full/tools", "full/assets"):
+        inside(home, rel)
+    return home
+
+
+def revision(rev):
+    if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", rev):
+        raise ValueError("use a revision name, not a path")
+    if rev.lower().startswith("final") and not FINAL.fullmatch(rev):
+        raise ValueError("use --rev final or a new revision such as --rev final_r2")
+    return rev
+
+
+def probe(mp4):
+    """One main video and one audio track. Count actual packets rather than trusting the container duration."""
+    from fractions import Fraction
+    import subprocess
+    data = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-show_entries",
+                           "stream=codec_type,width,height,nb_read_packets,r_frame_rate,avg_frame_rate,duration",
+                           "-of", "json", str(mp4)], check=True, text=True, capture_output=True)
+    streams = json.loads(data.stdout)["streams"]
+    video = [s for s in streams if s["codec_type"] == "video"]
+    audio = [s for s in streams if s["codec_type"] == "audio"]
+    if len(video) != 1 or len(audio) != 1 or int(audio[0]["nb_read_packets"]) < 1:
+        raise ValueError("the render needs one video track and one voice track")
+    v = video[0]
+    rate = Fraction(v["r_frame_rate"])
+    frames = int(v["nb_read_packets"])
+    if rate.denominator != 1 or rate <= 0 or Fraction(v["avg_frame_rate"]) != rate:
+        raise ValueError("review and delivery need a constant whole frame rate")
+    if abs(float(audio[0]["duration"]) - frames / rate) > .12:
+        raise ValueError("the voice and picture do not span the same cut")
+    return {"width": v["width"], "height": v["height"], "fps": int(rate), "frames": frames}
+
+
+def timeline(home):
+    """Same end, retime and whole-frame rounding as kit.mjs / build.mjs."""
+    tools = home / "full/tools"
+    cfg = object_at(tools / "video.json")
+    end = cfg["end0"]
+    fps = cfg.get("fps", 30)
+    end = end + sum(add for at, add in read(tools / "retime.json", []) if end > at + 1e-6)
+    return math.floor(end * fps + .5), fps
+
+
+def slice_frames(slices):
+    total = 0
+    for s in slices:
+        if (s.get("frame0", total) != total or type(s["frames"]) is not int or s["frames"] <= 0
+                or not re.fullmatch(r"[a-zA-Z0-9_-]+", s["key"])
+                or not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", s["id"])):
+            raise ValueError(f"unsafe or discontinuous slice at frame {total}")
+        total += s["frames"]
+    if not total:
+        raise ValueError("no slices in this build")
+    return total
+
+
+def media(home, cached=None):
+    """The cut and authored assets. Generated clips change resolution on a 4K warm-up.
+    Rehash a changed file even on quick checks. With no cache, read every input byte.
+    """
+    files = [home / "raw" / name for name in (
+        "cut.mp4", "cam_cut.mp4", "cut_words.json", "rendered.json", "edit.txt", "edl.json")]
+    assets = home / "full/assets"
+    if v3(home / "raw"):
+        # Only live cards belong to the current cut. The kit keeps earlier card pages too.
+        for row in read(home / "full/tools/slices.json", []):
+            card = (row.get("ff") or {}).get("card")
+            if card:
+                page = inside(home / "full", card["html"])
+                if not page.is_file():
+                    raise ValueError("missing layout for a footage card")
+                files.append(page)
+    files.extend(p for p in assets.rglob("*") if not p.is_relative_to(assets / "clips")
+                 and ".before-" not in p.name and p.name != "face.cut.mp4")
+    records = {}
+    rendered = object_at(home / "raw/rendered.json").get("outputs") or {}
+    for path in files:
+        if not path.is_file():
+            continue
+        rel = path.relative_to(home).as_posix()
+        inside(home, rel)
+        old = (cached or {}).get(rel) or {}
+        size, modified, revision = media_revision(path)
+        cut = (rendered.get(path.name) or {}) if path.parent == home / "raw" else {}
+        if (cached is not None and cut.get("stamp") == [size, modified]
+                and cut.get("revision") == revision and cut.get("sha256")):
+            records[rel] = {"name": path.name, "size": size, "mtime_ns": modified,
+                            "revision": revision, "sha256": cut["sha256"]}
+        elif (old.get("size") == size and old.get("mtime_ns") == modified
+              and old.get("revision") == revision and old.get("sha256")):
+            records[rel] = old
+        else:
+            record = output_record(path)
+            if media_revision(path) != [size, modified, revision]:
+                raise ValueError(f"Media changed while checking {rel}")
+            records[rel] = dict(record, revision=revision)
+    return records
+
+
+def media_hashes(records):
+    return {rel: r["sha256"] for rel, r in records.items()}
+
+
+def media_hash(records):
+    return digest(media_hashes(records))
+
+
+def raw_time(t, holds):
+    """Project clock to source clock, as in the generated clip recipe."""
+    adjustment = 0
+    for at, change in sorted(holds):
+        if t >= at + adjustment + change - 1e-6:
+            adjustment += change
+        elif t > at + adjustment + min(change, 0):
+            return at
+        else:
+            break
+    return t - adjustment
+
+
+def bind_cache(home, records, slices):
+    """Scope V3's cache to the bytes behind a filename as well as the build's recipe.
+    Editorial text and voice changes have no effect on standalone footage or browser backgrounds.
+    """
+    if not v3(home / "raw"):
+        return {}
+    hashes = media_hashes(records)
+    raw = {key: hashes.get("raw/" + name) for key, name in (("screen", "cut.mp4"), ("cam", "cam_cut.mp4"))}
+    face = hashes.get("full/assets/face.mp4")
+    artwork = {p: h for p, h in hashes.items() if p.startswith("full/assets/")
+               and p not in ("full/assets/face.mp4", "full/assets/voice.m4a", "full/assets/words.json")}
+    art = digest(artwork) if artwork else None
+    tools = home / "full/tools"
+    clips = read(tools / "clips.json", [])
+    holds = read(tools / "holds.json", [])
+    framing = object_at(tools / "video.json").get("face", {})
+    stage = {name: sha(tools / name) for name in ("build.mjs", "kit.mjs") if (tools / name).is_file()}
+    for s in slices:
+        ff = s.get("ff") or {}
+        pg = s.get("pg") or {}
+        sources = []
+        if ff:
+            # Same HTML and duration can point at a different moment in the same camera file.
+            sources.append([ff.get("src"), raw.get(ff.get("src")), raw_time(ff.get("t0", 0), holds),
+                            ff.get("crop"), ff.get("h")])
+        if not ff or ff.get("card"):
+            sources.append(art)
+            if pg:
+                sources.append(stage)
+            for clip in clips:
+                if clip["id"].startswith(s["id"] + "-"):
+                    sources.append([clip, raw.get(clip["src"]), raw_time(clip["start"], holds),
+                                    raw_time(clip["end"], holds)])
+            card = ff.get("card")
+            if card:
+                card["assets"] = art or ""
+                sources.append([card, hashes.get("full/" + card["html"])])
+        if pg.get("pkey") and any(sources):
+            pg["pkey"] = digest([pg["pkey"], sources])[:16]
+        # A camera move requires a new composite, but the browser's background remains reusable.
+        if ff.get("win") or pg.get("win") or pg.get("moves"):
+            sources.append([face, s.get("frame0"), ff.get("win") or pg.get("win"),
+                            framing.get("radius"), framing.get("ring")])
+        elif not (pg or ff):
+            sources.append(face)
+        if any(sources):
+            s["key"] = digest([s["key"], sources])[:16]
+    return {k: v for k, v in raw.items() if v}
+
+
+def source_issue(home, record, verify=False):
+    if not record.get("sources") or record["sources"] != long_sources(home):
+        return "Chapter, document, timing or voice inputs changed since rendering"
+    assets = record.get("media") or {}
+    if not assets or media_hash(assets) != media_hash(media(home, None if verify else assets)):
+        return "Cut, footage or authored assets changed since rendering"
+    return None
+
+
+def binding(marker):
+    """The scope and beat map matter even when every video and audio packet matches."""
+    return digest({k: marker[k] for k in (
+        "scope", "composition_rev", "sources", "render_sha256", "plan_sha256", "beats_sha256", *SPECS)}
+        | {"media": media_hash(marker["media"])})
+
+
+def review_issue(home, pic, marker, verify=False):
+    if marker.get("schema") != 3:
+        return "Legacy review has no bound scope or render inputs. Preserve its history and review a fresh render."
+    if not binds(marker, pic, active=True) or marker.get("scope") not in ("pilot", "full"):
+        return "Player load does not match this review"
+    if marker["lock_revision"] != binding(marker):
+        return "Player scope or review identity changed"
+    if marker["scope"] == "full" and (marker["frames"], marker["fps"]) != timeline(home):
+        return "Full review does not cover today's cut"
+    folder = inside(home / "beat/stitched", pic["stitched"])
+    for path, expected in ((folder / "beats.lock.json", marker["beats_sha256"]),
+                           (home / "v2/editorial/plan.json", marker["plan_sha256"])):
+        if not path.is_file() or digest(read(path)) != expected:
+            return "Player beat map or plan changed"
+    stitch = object_at(folder / "stitch.json")
+    if not binds(stitch, pic, active=True) or stitch.get("file") != "review.mp4":
+        return "Player stitch no longer matches this review"
+    beats = object_at(folder / "beats.lock.json")["beats"]
+    expected = [{k: b[k] for k in ("beat_id", "start_frame", "end_frame")}
+                | {"key": f"{pic['composition_rev']}-{b['beat_id']}"} for b in beats]
+    if stitch.get("beats") != expected:
+        return "Player stitch timing differs from the review lock"
+    return source_issue(home, marker, verify)
+
+
+def full_review(home, verify=False):
+    """Called before chat acceptance, before a final build and again at publication."""
+    pic = latest(home)
+    marker = object_at(home / MARKER)
+    if not pic or pic["source"] != "current" or pic["status"] == "FAIL" or marker.get("scope") != "full":
+        raise ValueError("a current, full review is required. A pilot or an old unscoped load cannot authorize a final")
+    require_review(home, verify=True)
+    if (marker.get("width"), marker.get("height"), marker.get("fps")) != (1920, 1080, 30):
+        raise ValueError("a 4K30 final needs the matching 1080p30 review")
+    issue = review_issue(home, pic, marker, verify)
+    if issue:
+        raise ValueError(issue)
+    video = inside(home / "beat/stitched", pic["stitched"]) / "review.mp4"
+    if not video.is_file() or (verify and sha(video) != pic["file_sha256"]):
+        raise ValueError("current review media missing or changed")
+    from project import cut_state, open_items
+    if cut_state(home) in ("changed", "waiting", "approved_waiting_render"):
+        raise ValueError("cut changed or still awaiting approval/render")
+    notes = open_items(home, pic)
+    if any(notes[k] for k in ("picture", "sound", "frozen")):
+        raise ValueError("current review has open notes")
+    return pic, marker
+
+
+def consent(home, pic):
+    tag = pic["file_sha256"][:16]
+    approval = home / f"beat/approvals/{tag}.json"
+    record = object_at(approval)
+    if approval_of(home, pic) != "approved" or record.get("result") != "APPROVED":
+        raise ValueError("this full review needs Chase's active player click or explicit chat approval")
+    return sha(approval)
+
+
+def approve_chat(home, picture, quote):
+    """Manual transcription only. Never infer approval from a transcript, event or timing state."""
+    if not quote.strip():
+        raise ValueError("record Chase's actual words approving this full picture")
+    with exclusive(home / "beat/.long.lock"):
+        pic, marker = full_review(home, verify=True)
+        if pic["file_sha256"] != picture:
+            raise ValueError("provide the current full picture SHA-256")
+        folder = home / "beat/approvals"
+        folder.mkdir(exist_ok=True)
+        path = folder / f"{picture[:16]}.json"
+        if path.exists():
+            consent(home, pic)  # No replacement or silent reactivation of a historical decision.
+            return
+        record = {"approved_file_sha256": picture, "composition_rev": pic["composition_rev"],
+                  "lock_revision": pic["lock_revision"], "result": "APPROVED", "created": now(),
+                  "scope": "full", "method": {"how": "Chase approved this full picture in chat", "quote": quote}}
+        if (pic, marker) != full_review(home):
+            raise ValueError("review changed while recording approval")
+        with tempfile.TemporaryDirectory(dir=folder) as staging:
+            tmp = Path(staging) / path.name
+            write_json(tmp, record)
+            os.link(tmp, path)  # immutable, also safe against a concurrent click
+        write_json(folder / "active.json", {k: pic[k] for k in FIELDS} | {"approved": now()})
+
+
+def final_issue(home, pic, final, verify=False):
+    """Return a status consumed by project.current_output. It separately checks the output file hash."""
+    rev = final.get("revision", "")
+    expected = f"out/{home.name}-{rev}.mp4"
+    output = final.get("output") or {}
+    ident = final.get("inputs") or {}
+    marker = object_at(home / MARKER)
+    if (final.get("schema") != 3 or not FINAL.fullmatch(rev) or final.get("file") != expected or final.get("spec") != "4k30"
+            or any(output.get(k) != v for k, v in FORMAT.items()) or output.get("frames") != marker.get("frames")
+            or not binds(ident, pic, active=True) or ident.get("scope") != "full"
+            or ident.get("style") != "editorial" or ident.get("spec") != "4k30"):
+        return "wrong_output"
+    try:
+        accepted = consent(home, pic)
+    except ValueError:
+        return "historical"
+    if (marker.get("scope") != "full" or final.get("sources") != marker.get("sources")
+            or review_issue(home, pic, marker, verify)):
+        return "stale_sources"
+    if (ident.get("approval_sha256") != accepted or ident.get("media") != media_hashes(marker["media"])
+            or ident.get("slices_sha256") != digest(final.get("slices"))):
+        return "stale_inputs"
+    chapters = home / "out" / f"{home.name}-{rev}-chapters.txt"
+    if not chapters.is_file() or sha(chapters) != final.get("chapters_sha256"):
+        return "changed"
+    return None
+
+
+class Render:
+    """One foreground render or speculative cache fill. A final is a separate, guarded publish."""
+
+    def __init__(self, home, args, backend):
+        self.home = home
+        self.rev = revision(args.rev)
+        self.final = bool(FINAL.fullmatch(self.rev))
+        self.partial = args.partial
+        self.dry = args.dry
+        self.backend = backend
+        self.res = args.res
+        self.out = home / "out" / f"{home.name}-{self.rev}.mp4"
+        self.chapters = self.out.with_name(self.out.stem + "-chapters.txt")
+        self.sidecar = self.out.with_name(self.out.stem + "-render.json")
+        self.receipt = None
+        self.workers = []
+        if self.final and (self.res != "4k" or self.partial):
+            raise ValueError("a final must cover the whole cut at --res 4k")
+
+    def __enter__(self):
+        self.authored = long_build_sources(self.home)
+        if self.dry:
+            return self
+        if any(p.exists() for p in (self.out, self.chapters, self.sidecar)):
+            suffix = "use a new --rev"
+            if self.final:
+                n = 2
+                while any(self.out.parent.glob(f"{self.home.name}-final_r{n}.*")) or any(
+                        self.out.parent.glob(f"{self.home.name}-final_r{n}-*")):
+                    n += 1
+                suffix = f"use --rev final_r{n} --res 4k"
+            raise FileExistsError(f"preserving existing {self.rev} output or sidecar, {suffix}")
+        if self.final:
+            self.pic, self.marker = full_review(self.home)
+            self.approved = consent(self.home, self.pic)
+            self._check_approval(verify=True)
+            tag = self.pic["file_sha256"][:16]
+            self.receipt = self.home / f"beat/approvals/final-{tag}.json"
+            self.state = {"schema": 3, "stage": "rendering", "pid": os.getpid(), "started": now(),
+                          "revision": self.rev, "spec": "4k30", "renderer": self.backend,
+                          "file": self.out.relative_to(self.home).as_posix(), "sources": self.marker["sources"],
+                          "inputs": {k: self.pic[k] for k in FIELDS} | {
+                              "scope": "full", "spec": "4k30", "style": "editorial",
+                              "approval_sha256": self.approved, "media": media_hashes(self.marker["media"])}}
+            with exclusive(self.home / "beat/.long.lock"):
+                if self.receipt.exists():
+                    last = object_at(self.receipt)
+                    if last.get("stage") not in ("done", "error") and process_alive(last.get("pid")) is not False:
+                        raise ValueError("another final is still rendering. Check project status")
+                    archive = self.receipt.parent / "archive"
+                    archive.mkdir(exist_ok=True)
+                    os.link(self.receipt, archive / f"final-{tag}-{uuid.uuid4().hex}.json")
+                write_json(self.receipt, self.state)
+        return self
+
+    def worker(self, number):
+        # Keep the project-relative ../raw and ../docs paths without reusing or deleting a user's w1/ folder.
+        folder = tempfile.TemporaryDirectory(prefix=f".worker-{number}-", dir=self.home, ignore_cleanup_errors=True)
+        self.workers.append(folder)
+        return Path(folder.name)
+
+    def __exit__(self, exc_type, exc, tb):
+        for folder in self.workers:
+            folder.cleanup()
+        if self.receipt is not None and self.state["stage"] != "done":
+            write_json(self.receipt, self.state | {"stage": "error", "finished": now(),
+                                                   "why": str(exc or "render stopped before publication")})
+
+    def prepare(self, slices, fps):
+        """After build, before expensive capture. Partial, draft and pre-render passes are never finals."""
+        total = slice_frames(slices)
+        if self.res not in ("", "4k"):
+            raise ValueError("use 1080p (default) or --res 4k")
+        if not self.partial and (total, fps) != timeline(self.home):
+            raise ValueError("slices do not cover today's cut. Use --partial only for a pilot")
+        if self.final and not self.dry:
+            self._check_approval()
+        previous = object_at(self.home / MARKER)
+        self.record = {"schema": 3, "revision": self.rev, "renderer": self.backend,
+                       "scope": "pilot" if self.partial or self.rev.lower().startswith("pilot") else "full",
+                       "frames": total, "fps": fps, "width": 3840 if self.res else 1920,
+                       "height": 2160 if self.res else 1080, "sources": long_sources(self.home, before=self.authored),
+                       "media": media(self.home, previous.get("media") or {})}
+        self.raw = bind_cache(self.home, self.record["media"], slices)
+        if self.final and not self.dry and total != self.marker["frames"]:
+            raise ValueError("the final and review frame counts differ")
+
+    def clip_env(self, scale):
+        return {**os.environ, "CLIP_SCALE": str(scale), "CLAUDE_EDIT_RAW_HASHES": json.dumps(self.raw)}
+
+    def _check_approval(self, verify=False):
+        if (self.pic, self.marker) != full_review(self.home, verify) or consent(self.home, self.pic) != self.approved:
+            raise ValueError("full review or approval changed during the render")
+
+    def publish(self, video, chapters, measured, slices, loudness):
+        """Publish only a checked join, with no replacing rename and a receipt written last."""
+        if any(measured[k] != self.record[k] for k in SPECS):
+            raise ValueError(f"joined video has the wrong size, rate or frame count: {measured}")
+        output = output_record(video) | measured
+        receipt = self.record | {"file_sha256": output["sha256"]}
+        if self.final:
+            self.state["inputs"]["slices_sha256"] = digest(slices)
+            done = self.state | {"stage": "done", "finished": now(), "output": output, "slices": slices,
+                                 "chapters_sha256": sha(chapters), "loudness": loudness}
+        else:
+            write_json(video.parent / self.sidecar.name, receipt)
+        with exclusive(self.home / "beat/.long.lock"):
+            issue = source_issue(self.home, self.record)
+            if issue:
+                raise ValueError(issue)
+            if self.final:
+                self._check_approval(verify=True)
+                if sha(self.home / "beat/stitched" / self.pic["stitched"] / "review.mp4") != self.pic["file_sha256"]:
+                    raise ValueError("review file changed during the render")
+            links = []
+            try:
+                for target in [self.out, self.chapters] + ([] if self.final else [self.sidecar]):
+                    source = video.parent / target.name
+                    os.link(source, target)
+                    links.append((source, target))
+                if self.final:
+                    write_json(self.receipt, done)
+                    self.state = done
+            except BaseException:
+                for source, target in links:
+                    if target.exists() and source.samefile(target):
+                        target.unlink()
+                raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["approve-chat"])
+    parser.add_argument("run")
+    parser.add_argument("--picture", required=True, help="the current full picture SHA-256")
+    parser.add_argument("--quote", required=True, help="Chase's actual approval words, never a summary or guess")
+    args = parser.parse_args()
+    try:
+        approve_chat(run_dir(args.run), args.picture, args.quote)
+        print("Full approval recorded. No render started.")
+    except (OSError, KeyError, ValueError) as exc:
+        sys.exit(str(exc))
+
+
+if __name__ == "__main__":
+    main()

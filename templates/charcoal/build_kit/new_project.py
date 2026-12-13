@@ -213,6 +213,13 @@ def main():
         sys.exit(f"{project} already exists. Its tools and sections are never overwritten; use --refresh-media for a new cut")
     crop = crop_of(a.crop or sys.exit("--crop W:H:X:Y is required (try --check-face first)"))
     label, _, count = a.series.partition(":")
+    # Use the runtime already bundled with the pinned HyperFrames. All writers see identical bytes.
+    runtime = SHORTS / "node_modules/hyperframes/dist/vendor/npm/gsap@3.15.0/dist/gsap.min.js"
+    if not runtime.is_file():
+        sys.exit("The local HyperFrames runtime is missing GSAP 3.15.0. Check the pinned install before scaffolding.")
+    vendor = project / "assets/vendor/gsap.min.js"
+    if vendor.exists() and vendor.read_bytes() != runtime.read_bytes():
+        sys.exit(f"Preserving existing {vendor}. Check the unfinished project first.")
     (project / "compositions").mkdir(parents=True, exist_ok=True)
     shutil.copytree(KIT / "tools", project / "tools", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
     (project / "tools" / "sections").mkdir(exist_ok=True)
@@ -220,6 +227,9 @@ def main():
         shutil.copy2(f, project / f.name)
     shutil.copytree(KIT / "assets" / "fonts", project / "assets" / "fonts", dirs_exist_ok=True)
     (project / "assets" / "docs").mkdir(parents=True, exist_ok=True)
+    vendor.parent.mkdir(parents=True, exist_ok=True)
+    if not vendor.exists():
+        shutil.copy2(runtime, vendor)
     (root / "docs").mkdir(exist_ok=True)
     (project / "meta.json").write_text(json.dumps({"id": f"{a.id}-full", "name": f"{a.id}-full"}, indent=2) + "\n", encoding="utf8", newline="\n")
     (project / "tools" / "retime.json").write_text("[]\n", encoding="utf8", newline="\n")
@@ -232,9 +242,10 @@ def main():
         cfg["docs_site"] = a.docs_site
     cfg_file.write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf8", newline="\n")
     if a.quick:
-        print("No face track yet (--quick): write the sections and run node tools/build.mjs now. When raw/cut.mp4 exists: "
+        print("No face track yet (--quick). Plan and draft sections while the cut is reviewed. When raw/cut.mp4 exists: "
               f"python templates/charcoal/build_kit/new_project.py {a.id} --refresh-media   (then the stills and the storyboard)")
-    print(f"{project}\nNext: templates/charcoal/CARD.md, from 'Plan the video'."
+    print(f"{project}\nRead .claude/skills/claude-edit/creative/episode.md and the hard rules in templates/charcoal/CARD.md."
+          "\nShare the direction before opening scene examples. Use build_kit/BUILD-BRIEF.md for parallel chapter copies."
           + ("" if edl.get("reviewed") else "\nThis is the DRAFT cut (Chase has not approved it yet). After his approval: "
              f"python templates/charcoal/build_kit/new_project.py {a.id} --refresh-media --keep draft"))
 

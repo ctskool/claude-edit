@@ -1,32 +1,34 @@
-Read this when the build has passed its QA and the first review render is next. It holds sections 5 and 6, moved here from `SKILL.md` unchanged except for the player's server line (the v2 page, which recent runs use).
+# Short review
+
+Use after the build checks on the approved cut. The visual reviewer gets rendered evidence only. Record checking work in the existing handoff.
 
 ## 5. Review render
 
-Long job: run it in the background, and never two renders at once.
-```bash
-python tools/beat_render/run.py draft $P --profile review
-```
-Every beat at the review profile, voice only, stitched, with both checks on the stitched picture. Exit 0 means both checks finished and neither failed. The status then reads UNVERIFIED at best, because the review bed's loudness is not measured until delivery. Exit 1 is a FAIL, 2 refused with nothing rendered, 3 missing references or a check that did not finish. `beat/current.json` moves only if both checks ran to the end and neither failed. Any other picture goes in `beat/last_attempt.json`.
-- A refusal or a failed owner audit means a source problem. Fix it in `$P/tools_local`, `python tools_local/build.py` from `$P`, then run again.
-- A FAIL: fix the source, as section 7 does, and run `run.py change`. Read `findings` from `review.state(project)`. Only Chase can waive a finding, by clicking it in the player. Claude never writes a waiver, and says what the frames show so he can decide.
+Run one heavy job at a time in a tracked background process. For the kit use `python -B tools/beat_render/run.py draft $P --profile review`. For Sky and Blueprint follow the engine's `player` command. The kit stitches every beat at review resolution, voice only. Read the generated reports before sharing.
 
-**One defects-only round, on this picture.** Chase does not see this round. No gauntlet.
+| Exit | Meaning and action |
+|---|---|
+| 0 | Both checks finished with no fail. Review loudness can be UNVERIFIED until delivery. |
+| 1 | Inspect FAIL evidence. Fix the source and recheck the affected picture. Only Chase can waive a finding in the player. |
+| 2 | Refused. Inspect the cause, especially stale sources, audit or lock. Resolve it before retrying. |
+| 3 | Missing references or unfinished checks. Complete the relevant checks before relying on the result. |
 
-**One fresh reviewer, never zero.** On 1106-1 every real defect the automated checks passed was found here. Cut contact sheets from the stitched picture, one frame a second, and look at them yourself. Give one fresh subagent the sheets, the picture's path, the transcript, the layout-switch times, and `LIGHT.md`'s defect list with its never-report line. It sees rendered frames only: no source, no plan. Ask for full-size frames only where a sheet raises a doubt; a brief that stepped all 17 switches took 12 minutes. **Who reviews:** with `codex` true (intake checked it), Sol: `codex exec -m gpt-6.1-sol --sandbox read-only --skip-git-repo-check -i <sheet> -`, one `-i` per sheet, brief on stdin, fallback model gpt-5.6-sol. With `codex` false, one Claude subagent started with `model: "sonnet"`; never let it inherit the session's model. Neither choice has been measured against the other yet, so if a reviewer comes back with nothing on a first render, look harder at the sheets yourself before trusting it. A sheet at one frame a second cannot show a one-frame snap: on the cold test Sol reported nothing and the builder then found one. So before the reviewer, run `python tools/beat_check/jumps.py $P` and look at every frame it names; a JOIN line is a defect. Then pull the frame before and the two frames after every layout switch at full size and look at them yourself, whatever the reviewer says: a caption on the wrong side of a switch and a card that opens empty were both found there and nowhere else. Refute what you can on full-size frames, then fix at the source once, as step 3 below says. A FAIL from the re-render gets fixed too, and that is not a second round.
+`beat/current.json` advances after completed checks without a failure. `beat/last_attempt.json` may contain a newer attempt. Check `tools/project.py status <id> --verify` and `review.state(project)`. Explain any remaining uncertainty.
 
-Then fix at the source, as section 7 does, with `run.py change`. That re-check is not a second round. Unfixed findings go in the handoff.
+### One independent visual review
 
-Then write `HOUSE.md`'s handoff report: what changed and the file, each check's result, and what is still open.
+Inspect the entire stitched picture on one-frame-per-second contact sheets. Run `python -B tools/beat_check/jumps.py $P` on a kit picture. Inspect every named frame. A JOIN line is a defect. Check the frame before, the switch and two frames after each layout change at full size. Look especially for empty first frames, a caption on the wrong side, double cuts, clipping and face framing. A sheet can miss a one-frame snap. Verify the opening in motion. Keep uninspected stretches marked UNVERIFIED.
+
+Use the **existing** fresh read-only reviewer once. Work in parallel with your frame checks. In the same brief, let them first see the opening without the pitch or transcript, muted if possible, then read the transcript and examine the sheets. Give the picture path, transcript path, switch times and the defect list in `LIGHT.md`. Withhold the sources, plan and creative rationale. A brief first impression about what the opening actually communicates helps reveal a confusing execution. It does not create a taste vote, redesign request or extra pass.
+
+In Claude Code with Codex available, use the configured reviewer via `codex exec --sandbox read-only --skip-git-repo-check -i <sheet> -`, one `-i` per sheet and the brief on stdin. If Codex is missing or unavailable, use a fresh Claude reviewer. In Codex use an available read-only isolated reviewer according to the local adapter. If a named reviewer is unavailable disclose the substitution. Never add a chain of reviewers or buy a service for it.
+
+Each defect needs the item, frame, expected and observed result. Pull extra full-size frames only for a concrete doubt. Check each claim, repair supported defects in authored sources once, then run the affected checks. Repairing a failed check is ordinary QA. Carry unfixed findings into the handoff. Taste and scope changes belong to Chase. Unrelated polish does not enter a note round.
 
 ## 6. Player
 
-```bash
-python -B tools/beat_review_v2/server.py work/<id>/v2/editorial
-```
-Run it in the background. It serves `http://localhost:4750`: the same player, notes, rounds and approval as `tools/beat_review/`, in the look he picked on 2026-11-02. Set `PORT` when another video's player holds 4750 (`.claude/launch.json` has one entry per recent video, 4750 to 4757); 4744 and 4745 are refused. Open it in the Browser pane, give him the handoff, then wait. He watches the real edit with his voice, pauses at a second, presses N and types. Notes save with the picture they were left on, in `work/<id>/notes.jsonl`, which is also taste evidence.
+Use the verified project session, cursor and event handling in [project operations](application.md). Launch `python -B tools/beat_review_v2/server.py $P`. Share the exact printed URL with a short account of what changed, relevant checks, unresolved findings and the next decision. Chase can play the actual cut, pause and press N to leave a note. Notes persist with the picture in `work/<id>/notes.jsonl`. Keep the picture stable while he reviews.
 
-**The opening show** (`tools/cut_review/spectacle-player.js`, served by this player as `/spectacle.js`) [Chase, 2026-11-28/30]: the first time the beats page opens for a project, an 8 s show plays inside the page's own layout and colours. Agents read this take's real words, pull out the drops and pauses, ripple and join the clips, and paint the real beats; each beat's row appears where its agent lands, and the show ends on the page itself. It plays only while the page is on screen: in a background tab or a hidden pane it waits, a page hidden part way stops it, and it starts again from the beginning when the page is back [Chase, 2026-11-30: "I don't want it to run in the background"]. It counts as seen only once it has played to the end, then plays once per project in a browser (a note round does not replay it); Shift+P or `?show` replays it, `?noshow` skips it. It needs the camera copy the cut review leaves in `raw/` (`review_cam_<k>.mp4`) and skips itself without one. It works the same for every look in this player (kit, sky, blueprint) and for long-form (`?skin=wide`). Record it frame exact with `python tools/cut_review/capture_spectacle.py "http://localhost:<port>/?capture" out.mp4` (add `--size 1920x1080` for long-form).
+The first-view opening show plays only in the foreground, once per project when the camera proxy exists. Shift+P or `?show` replays it and `?noshow` skips it. For an explicit capture use `tools/cut_review/capture_spectacle.py` with the full verified URL and `?capture`, using `&capture` when a query already exists. The wide skin uses `?skin=wide`.
 
-**A page cannot wake a session, so he says go in chat for notes; his clicks wake it through `clicks.py`.** Right after the handoff, run `python tools/beat_review/clicks.py wait $P` in the background (Bash run_in_background): his Approve, Approve picture or Sound is good click, and a final landing or stopping, each end it with the event and what to do next. Answer him in chat at once, do that step, and start `wait` again (`--final` while a final builds). Never ask in chat for something he already clicked [Chase, 2026-11-30: "If I hit approve, should there be some sort of response from Claude right away that it's good to go?"]. Until then, do nothing to the project: a change mid-review moves the picture under him.
-
-He can go back to an earlier round in the player. `review.go_back(project, n)` restores its sources, plan, lock, ownership map and picture, so the next note builds from that version. A note done in a round he went back past reads "undone by go back" and comes to you under `flagged`: ask him, because he may have gone back to get rid of it. He waives a finding there too, by his click only. A review waiver also holds at that composition's 1080p final, on the same frames, and the delivery report lists it under `waived`. It does not hold at 4K60, whose frames differ.
+A return to an earlier round restores its sources, timing, ownership and picture. A note undone by go-back or attached to an older picture needs Chase's decision before adoption. See [short notes](short-notes.md). A waiver applies only at matching composition and frames. Do not extend it to a different frame grid.

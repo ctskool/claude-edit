@@ -133,11 +133,11 @@ def build(spec):
     kit = REPO / "templates/ivory/build_kit"
     shutil.copy(kit / "assets/vendor/gsap.min.js", a / "vendor")
     for f in ("package.json", "hyperframes.json"): shutil.copy(kit / "project" / f, out / f)
-    shutil.copytree(spec.IMG, a / "img", dirs_exist_ok=True)
+    shutil.copytree(spec.IMG, a / "img", dirs_exist_ok=True, copy_function=bp.sync_input)
     face = getattr(spec, "FACE4K", None) or spec.FACE                 # the 4K face when there is one: a 4K render supersamples it
-    if not (a / "face.mp4").is_file() or (a / "face.mp4").stat().st_size != pathlib.Path(face).stat().st_size: shutil.copy(face, a / "face.mp4")
-    shutil.copy(spec.VOICE, a / "voice.m4a")
-    rep = bp.mix(spec, a / "cues.wav"); (out / "sound.txt").write_text("\n".join(rep), encoding="utf-8")
+    bp.sync_input(face, a / "face.mp4")
+    bp.sync_input(spec.VOICE, a / "voice.m4a")
+    bp.write_report(out, bp.mix(spec, a / "cues.wav"))
     (out / "index.html").write_text(page(spec), encoding="utf-8")
     return out
 

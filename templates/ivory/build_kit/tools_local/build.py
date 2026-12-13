@@ -87,6 +87,15 @@ words = json.loads((ROOT / "words.json").read_text(encoding="utf8"))
 END = meta["duration"]
 plan = json.loads((ED / "plan.json").read_text(encoding="utf8"))
 found = plan_problems(plan, END)
+# V3 intake belongs to this project. Older projects keep the settings in their own plans.
+if (ROOT / "run.json").is_file():
+    intake = json.loads((ROOT / "run.json").read_text(encoding="utf-8-sig")).get("editor", {})
+    if intake.get("version") == 3:
+        from editor_config import validate_plan
+        from kit_plan import word_problems
+        found.extend(validate_plan(intake, plan))
+        if not found:
+            found.extend(word_problems(plan, words))
 if found:
     stop(found)
 try:

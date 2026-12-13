@@ -1,6 +1,6 @@
 """The approval check, the backstop for a wrong cache. PLAN-V2-BEAT-REVIEW.md Workstream D.
 
-  python tools/beat_review/approval.py check <project> --picture <sha256>       the whole check. review.approve starts this in its own process
+  python tools/beat_review/approval.py check <project> --picture <sha256>       compare only. An explicit start(deep=True) queues an approval worker
   python tools/beat_review/approval.py compare <a.mp4> <b.mp4> --out rows.json  two files, every frame
 
 Comparing a final to a review render is not sound, so every beat is rendered fresh at the same complete review profile, into a separate store that shares nothing with the picture's and never
@@ -10,7 +10,7 @@ between them no machine can call it, so the differing regions go to Chase. With 
 
 A record is written once, beat/approvals/<file_sha16>.json, and never overwritten. approvals/active.json says which picture is approved now, and any picture change clears it.
 """
-import argparse, json, os, shutil, subprocess, sys, time, uuid
+import argparse, json, os, re, shutil, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -23,6 +23,9 @@ from paths import project_root
 ROOT = project_root()
 sys.path[:0] = [str(HERE), str(ROOT / "tools" / "beat_render"), str(ROOT / "tools")]
 import autofinal
+import edit_evidence as evidence
+import cut_binding
+from edit_files import exclusive
 import clicks
 import ownership
 import review
@@ -179,7 +182,8 @@ def write_crops(approved, fresh, found, width, height, out):
         diff = np.clip(np.abs(left_img.astype(np.int16) - right_img.astype(np.int16)) * 4, 0, 255).astype(np.uint8)
         strip = np.concatenate([left_img, np.full((bottom - top, 8, 3), 128, np.uint8), right_img, np.full((bottom - top, 8, 3), 128, np.uint8), diff], axis=1)
         image = Image.fromarray(strip)
-        name = f"frame{f:05d}-{r['beat'] or 'beat'}-approved-fresh-diff.png"
+        beat = re.sub(r"[^a-zA-Z0-9_-]", "_", r["beat"] or "beat")
+        name = f"frame{f:05d}-{beat}-approved-fresh-diff.png"
         image.resize((image.width * SCALE, image.height * SCALE), Image.NEAREST).save(out / name)
         r["image"] = str(out / name)
     return found
@@ -257,31 +261,54 @@ def hold_for_notes(project, root, pic):
 
 
 def bound(record, pic):
-    return (record["approved_file_sha256"], record["composition_rev"], record["lock_revision"]) == (pic["file_sha256"], pic["composition_rev"], pic["lock_revision"])
+    return evidence.binds(record, pic)
 
 
 # ---- state
 
 
+def decision_file(path):
+    """Absence is normal, unreadable evidence is not an invitation to click again."""
+    if not path.is_file():
+        return None
+    row = evidence.object_at(path)
+    if not row:
+        raise ValueError(f"empty decision in {path.name}")
+    return row
+
+
 def status(project):
     """none, running, reconcile, blocked, error, failed or approved, for the newest picture."""
-    root = review.root_of(project)
+    try:
+        return _status(project)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return {"state": "error", "record": None, "why": f"Check the saved review before continuing. {exc}"}
+
+
+def _status(project):
+    root = store.root_of(project)
     pic = review.picture(project)
     empty = {"state": "none", "record": None}
     if pic is None:
         return empty
-    folder = approvals(root)
+    folder = root / "approvals"
     tag = pic["file_sha256"][:16]
-    running = store.read_json(folder / f"running-{tag}.json")
+    running = decision_file(folder / f"running-{tag}.json")
     if running:
+        if (type(running.get("pid")) is not int or running["pid"] <= 0
+                or not all(isinstance(running.get(k), str) for k in ("stage", "started"))):
+            raise ValueError(f"invalid check in running-{tag}.json")
         if store.alive(running["pid"]):
             return {"state": "running", "stage": running["stage"], "started": running["started"], "record": None}
         return {"state": "error", "why": "the check stopped with no result", "record": None}
-    record = store.read_json(folder / f"{tag}.json")
+    record = decision_file(folder / f"{tag}.json")
+    active = decision_file(folder / "active.json")
+    if record and record.get("result") not in evidence.OK | {"FAIL"}:
+        raise ValueError(f"invalid decision in {tag}.json")
     if record and record["result"] == "FAIL":
         return {"state": "failed", "record": record, "regions": record.get("regions", []), "regions_dir": record.get("regions_dir")}
     kind = review.kind_of(project)
-    if record and bound(record, pic) and store.read_json(folder / "active.json", {}).get("file_sha256") == pic["file_sha256"]:
+    if bound(record, pic) and evidence.binds(active, pic, active=True):
         final = None if kind == "longform" else autofinal.status(project, pic["file_sha256"])
         out = {"state": "approved", "record": record, "final": final, "kind": kind, "next": None}
         if final and final.get("stage") == "after sound":   # a kit short: the click waits for sound; once the sheet is ready, the button is "Sound is good"
@@ -289,17 +316,44 @@ def status(project):
             out.update(next=None if waits else "sound_ok", waits=waits)
         return out
     for state in ("reconcile", "blocked", "error"):
-        held = store.read_json(folder / f"{state}-{tag}.json")
+        held = decision_file(folder / f"{state}-{tag}.json")
         if held:
             return {**held, "state": state, "record": None}
-    ok = store.read_json(folder / f"picture-ok-{tag}.json")
-    if ok and kind == "look":   # picture approved, sound cues next; a second click is "Final without sound"
+    ok = decision_file(folder / f"picture-ok-{tag}.json")
+    if evidence.picture_ok(ok, pic) and kind == "look":   # picture approved, sound cues next; a second click is "Final without sound"
         return {"state": "picture_ok", "record": None, "picture_ok": ok, "kind": kind, "next": "no_sound"}
     nxt = "picture_ok" if kind == "look" and review.silent_look(project, root, pic) else "approve"
     return {**empty, "record": record, "kind": kind, "next": nxt}
 
 
-def start(project, picture_sha, deep=False):
+def _launch(project, picture_sha, expected_sound=None, expected_mix=None):
+    """The approval is already durable. Wake the listener even if no worker can start."""
+    try:
+        if expected_sound is None:
+            return autofinal.start(project, picture_sha)
+        return autofinal.start(project, picture_sha, expected_sound=expected_sound, expected_mix=expected_mix)
+    except (ValueError, OSError, RuntimeError, KeyError, TypeError) as exc:
+        root = review.root_of(project)
+        why = f"Final could not start: {exc}"
+        try:
+            with exclusive(root / "approvals" / ".launch.lock"):
+                path = autofinal.state_file(project, picture_sha)
+                # A concurrent worker or an earlier delivery owns its receipt.
+                if evidence.object_at(path).get("stage") in (None, "after sound"):
+                    store.write_json(path, {"stage": "error", "why": why, "started": review.now()})
+        finally:
+            clicks.log(root, "final_error", picture_sha, why=why)
+        raise
+
+
+def start(project, picture_sha, deep=False, *, expected_sound=None, expected_mix=None):
+    # Sound composition and custom remuxing take this same short-lived lock.
+    # Keep the decision and worker identity together. No lock during playback.
+    with exclusive(review.root_of(project) / "sound.lock"):
+        return _start(project, picture_sha, deep, expected_sound, expected_mix)
+
+
+def _start(project, picture_sha, deep, expected_sound, expected_mix):
     """Checks everything a quick look can, then approves: his click is the approval, written at once, and the final starts (autofinal.py). The file he approves is the newest picture, byte for byte,
     so a final built from its composition is what he watched. deep=True is the old backstop instead: every beat rendered fresh and compared first, for when a cache is in doubt."""
     project = Path(project).resolve()
@@ -308,119 +362,277 @@ def start(project, picture_sha, deep=False):
     kind = review.kind_of(project)
     if pic is None or pic["file_sha256"] != picture_sha:
         raise ValueError("that is not the newest picture")
-    if sound_mix.file_hash(pic["file"]) != picture_sha:
-        raise ValueError("the file on disk is not this picture")
+    home = review.home_of(project)
+    v3 = cut_binding.v3(home / "raw")
+    if v3 and kind == "kit":
+        checked, _ = _check_picture(project, picture_sha)
+        if not evidence.binds(checked, pic, active=True):
+            raise ValueError("the picture or beat timing changed before approval")
+    else:
+        cut_binding.require_review(home, verify=v3)
+        if sound_mix.file_hash(pic["file"]) != picture_sha:
+            raise ValueError("the file on disk is not this picture")
     m = review.composition(project) if kind != "longform" else {"composition_rev": pic["composition_rev"]}   # a long-form load has no composition marker: its rev is the render's
     if m is None or m["composition_rev"] != pic["composition_rev"]:
         raise ValueError("the project has moved on from this picture: run run.py change, or go back")
+    if kind == "longform":
+        marker = evidence.object_at(project / "longform.json")
+        if marker.get("schema") == 3:
+            from long_evidence import review_issue
+            issue = review_issue(review.home_of(project), pic, marker, verify=False)
+            if issue:
+                raise ValueError(issue)
+    if kind in ("look", "kit") and m.get("lock_revision", pic["lock_revision"]) != pic["lock_revision"]:
+        raise ValueError("the beat timing changed since the reviewed picture")
+    if kind == "look" and m.get("schema") == 3 and not review.look_player.valid_timing(project, pic, m):
+        raise ValueError("the custom look timing changed since the reviewed picture")
     left = review.blocking(project, root, pic)
     if left:
         raise ValueError("fix or waive first: " + ", ".join(f["id"] for f in left[:8]))
     hold_for_notes(project, root, pic)
+    if kind != "kit":
+        # Custom mixes are baked into their own approved picture bytes.
+        expected_sound = expected_mix = None
+    elif expected_sound and review.sound_view(project).get("identity") != expected_sound:
+        raise RuntimeError("The sound changed. Listen to the latest preview before continuing.")
     folder = approvals(root)
     tag = picture_sha[:16]
-    record = store.read_json(folder / f"{tag}.json")
+    record = decision_file(folder / f"{tag}.json")
+    active = decision_file(folder / "active.json")
     if record:
-        if record["result"] == "FAIL":
+        if record.get("result") == "FAIL":
             beats = ",".join(sorted({b for r in record.get("regions", []) for b in r.get("beats") or [r.get("beat") or "?"]}))
             raise ValueError(f"the check failed on this picture and a record is written once. Repair it: run.py draft --force --only {beats}, then run.py stitch. Regions: {record.get('regions_dir')}")
         if not bound(record, pic):
             raise ValueError("a record for this file names another composition, and a record is written once")
-        activate(root, pic)
-        if kind == "longform":
+        if evidence.binds(active, pic, active=True):
+            # The picture decision is still live. Only a new listening decision
+            # can advance it. Replaying a click must never retry a failed final.
+            current = status(project)
+            if current.get("next") != "sound_ok":
+                return current
+            if expected_sound == "":
+                raise RuntimeError("Listen to the new sound before approving it.")
+            after = _launch(project, picture_sha, expected_sound, expected_mix)
+            if after.get("sound_changed"):
+                raise RuntimeError(after["why"])
+            if after.get("stage") != "after sound":
+                clicks.log(root, "sound_ok", picture_sha, final=after.get("stage"))
             return status(project)
-        before = autofinal.status(project, picture_sha) or {}
-        after = autofinal.start(project, picture_sha)
-        if before.get("stage") == "after sound" and after.get("stage") != "after sound":   # his "Sound is good" click
-            clicks.log(root, "sound_ok", picture_sha, final=after.get("stage"))
-        return status(project)
-    if not deep:
+    if record or not deep:
+        # A note or a go-back can clear active.json while the immutable record
+        # survives. His new picture click must wake the listener again.
+        if (folder / f"running-{tag}.json").exists():
+            raise ValueError("a deep check was requested. Wait for it or restart that check.")
+        if (folder / f"reconcile-{tag}.json").exists():
+            raise ValueError("review and reconcile the pending regions first")
+        if (folder / f"blocked-{tag}.json").exists() or (folder / f"error-{tag}.json").exists():
+            raise ValueError("resolve and retry the requested deep check first")
         ok = folder / f"picture-ok-{tag}.json"
+        if kind == "look" and ok.is_file() and not evidence.picture_ok(evidence.object_at(ok), pic):
+            raise ValueError("the earlier picture-only decision belongs to another revision")
         if kind == "look" and review.silent_look(project, root, pic) and not ok.is_file():
             # A look short's picture with no cues yet: his click says the picture is good, and sound comes next [Chase, 2026-11-25: sound after the
             # picture]. No final: on 2026-11-30 this click built a final with no sound. A second click is "Final without sound".
             write_once(ok, {"approved_file_sha256": picture_sha, "result": "PICTURE_OK", "created": review.now(),
+                            "composition_rev": pic["composition_rev"], "lock_revision": pic["lock_revision"],
                             "how": "Chase's Approve click on a look picture with no sound cues: picture approved, cues next"})
             clicks.log(root, "picture_ok", picture_sha)
             return status(project)
-        write_once(folder / f"{tag}.json", click_record(pic))
+        if not record:
+            write_once(folder / f"{tag}.json", click_record(pic))
         activate(root, pic)
         if kind == "longform":   # Claude makes the 4K final with render_slices.py; nothing starts from the page
             clicks.log(root, "longform_ok", picture_sha)
             return status(project)
-        f = autofinal.start(project, picture_sha)
+        f = _launch(project, picture_sha, expected_sound, expected_mix)
         clicks.log(root, "no_sound" if ok.is_file() else "approved", picture_sha, final=f.get("stage"), **({"why": f["why"]} if f.get("why") else {}))
         return status(project)
-    now_state = status(project)
-    if now_state["state"] == "running":
-        return now_state
-    for name in ("running", "reconcile", "blocked", "error"):
-        (folder / f"{name}-{tag}.json").unlink(missing_ok=True)
-    log = open(folder / f"{tag}.log", "a", encoding="utf8")
-    p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "check", str(project), "--picture", picture_sha], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    log.close()
-    store.write_json(folder / f"running-{tag}.json", {"pid": p.pid, "stage": "starting", "started": review.now()})
+    # A fast worker may reach the handoff before Popen returns. It takes
+    # this same lock before reading the PID and the one-use invitation.
+    with exclusive(folder / ".deep.lock"):
+        if (state := status(project))["state"] == "running":
+            return state
+        current, identity = _check_picture(project, picture_sha)
+        if not evidence.binds(current, pic, active=True):
+            raise ValueError("the picture changed before the check started")
+        request = uuid.uuid4().hex
+        cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "check", str(project),
+               "--picture", picture_sha, "--request", request]
+        with (folder / f"{tag}.log").open("a", encoding="utf8") as log:
+            p = subprocess.Popen(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) |
+                                               getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for state in ("reconcile", "blocked", "error"):
+            (folder / f"{state}-{tag}.json").unlink(missing_ok=True)
+        store.write_json(folder / f"running-{tag}.json", {"pid": p.pid, "stage": "starting", "started": review.now(),
+                                                          "request": request, "identity": identity})
     return status(project)
 
 
+def _check_picture(project, picture_sha):
+    """Verify the reviewed bytes, their timing and cut before handing off or accepting a check."""
+    if not isinstance(picture_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", picture_sha):
+        raise ValueError("expected the full picture hash")
+    home = review.home_of(project)
+    pic = evidence.latest(home)
+    if pic.get("file_sha256") != picture_sha or review.kind_of(project) != "kit":
+        raise ValueError("a deep check needs the newest kit picture")
+    v3 = cut_binding.v3(home / "raw")
+    cut_binding.require_review(home, verify=v3)
+    folder = evidence.inside(home, "beat/stitched/" + pic["stitched"])
+    file = evidence.inside(folder, "review.mp4")
+    if not file.is_file() or evidence.sha(file) != picture_sha:
+        raise ValueError("the review file changed on disk")
+    stitch = evidence.object_at(folder / "stitch.json")
+    if stitch.get("file") != file.name or not evidence.binds(stitch, pic, active=True):
+        raise ValueError("the stitch no longer matches this picture")
+    profile = evidence.object_at(PROFILES)["profiles"][review.PROFILE]
+    if v3 and (stitch.get("profile") != review.PROFILE or stitch.get("profile_hash") != evidence.digest(profile)):
+        raise ValueError("the stitch is not of the complete review profile")
+    lock = evidence.object_at(project / "beats.lock.json")
+    m = ownership.load(project)
+    if (not m or m["composition_rev"] != pic["composition_rev"]
+            or m.get("lock_revision", pic["lock_revision"]) != pic["lock_revision"]
+            or lock.get("revision") != pic["lock_revision"] or lock != evidence.object_at(folder / "beats.lock.json")):
+        raise ValueError("the project or timing moved since the reviewed picture")
+    if v3:
+        def timing(record):
+            return [(b["beat_id"], b["start_frame"], b["end_frame"]) for b in record.get("beats", [])]
+        if timing(stitch) != timing(lock):
+            raise ValueError("the stitch timing differs from the reviewed lock")
+    if "shared" in m:
+        from lock import revision_of
+        from run import stale_files
+        if revision_of(lock) != pic["lock_revision"]:
+            raise ValueError("the reviewed beat timing no longer matches its revision")
+        if stale_files(project, m):
+            raise ValueError("review sources changed since the build")
+    identity = evidence.digest([str(project), pic["stitched"], stitch, lock, cut_binding.decision_id(home / "raw"), profile])
+    return {**pic, "file": str(file)}, identity
+
+
 def reconcile(project, picture_sha, why):
-    """Chase looked at the regions and says the picture stands. Only a check that found neither a clean pass nor a real difference can end this way."""
-    root = review.root_of(project)
-    pic = review.picture(project)
-    if pic is None or pic["file_sha256"] != picture_sha:
-        raise ValueError("that is not the newest picture")
+    """Chase looked at the regions from this exact comparison and says the picture stands."""
     if not (why or "").strip():
         raise ValueError("a reconcile needs a reason")
-    hold_for_notes(project, root, pic)
-    folder = approvals(root)
-    held = store.read_json(folder / f"reconcile-{picture_sha[:16]}.json")
-    if not held:
-        raise ValueError("this picture has no regions waiting for you")
-    write_once(folder / f"{picture_sha[:16]}.json", {**held["record"], "result": "RECONCILED", "why": why.strip(), "reconciled": review.now()})
-    (folder / f"reconcile-{picture_sha[:16]}.json").unlink()
-    activate(root, pic)
+    project = Path(project).resolve()
+    root = store.root_of(project)
+    with exclusive(root / "approvals/.deep.lock"), exclusive(review.home_of(project) / ".review-servers/notes.lock"):
+        pic, identity = _check_picture(project, picture_sha)
+        hold_for_notes(project, root, pic)
+        if review.blocking(project, root, pic):
+            raise ValueError("fix or waive the outstanding findings before reconciling")
+        folder = approvals(root)
+        path = folder / f"reconcile-{picture_sha[:16]}.json"
+        held = evidence.object_at(path)
+        if not held:
+            raise ValueError("this picture has no regions waiting for you")
+        record = held.get("record") or {}
+        if record.get("result") != "RECONCILE" or not bound({**record, "result": "RECONCILED"}, pic):
+            raise ValueError("these regions are not from the current picture and check")
+        if "identity" in held or cut_binding.v3(review.home_of(project) / "raw"):
+            comparison = evidence.object_at(folder / f"compare-{picture_sha[:16]}.json")
+            if (held.get("identity") != identity or held.get("regions") != record.get("regions")
+                    or comparison.get("pending") != evidence.digest([identity, record])):
+                raise ValueError("these regions are not from the current picture and check")
+        write_once(folder / f"{picture_sha[:16]}.json", {**record, "result": "RECONCILED",
+                                                         "why": why.strip(), "reconciled": review.now()})
+        path.unlink()
+        activate(root, pic)
     return status(project)
 
 
 # ---- the check
 
 
-def run_check(project, picture_sha, reuse=None):
-    """reuse is qualification only: an existing fresh store of this same composition, so a planted picture is judged without a third whole render. review.approve never passes it."""
+def _fresh_file(fresh, done, pic, *, legacy):
+    """Never follow an absolute filename from a copied store into another checkout."""
+    h = done.get("file_sha256")
+    if not isinstance(h, str) or not re.fullmatch("[0-9a-f]{64}", h) or done.get("composition_rev") != pic["composition_rev"]:
+        raise ValueError("fresh render names another composition or invalid hash")
+    folder = Path(done["stitched"].replace("\\", "/")).parent.name
+    if not re.fullmatch(r"review-[a-f0-9]{16}(?:-[a-f0-9]{16})?", folder):
+        raise ValueError("fresh render names an invalid picture folder")
+    file = evidence.inside(fresh, f"stitched/{folder}/review.mp4")
+    if not legacy:
+        expected = {**pic, "file_sha256": h}
+        stitch = evidence.object_at(file.parent / "stitch.json")
+        if (not evidence.binds(stitch, expected, active=True) or stitch.get("file") != "review.mp4"
+                or stitch.get("profile") != review.PROFILE or evidence.sha(file) != h
+                or stitch.get("profile_hash") != evidence.object_at(Path(pic["file"]).parent / "stitch.json").get("profile_hash")
+                or evidence.object_at(file.parent / "beats.lock.json") != evidence.object_at(Path(pic["file"]).parent / "beats.lock.json")):
+            raise ValueError("fresh file, timing or composition differs from the check")
+    return file
+
+
+def run_check(project, picture_sha, reuse=None, *, request=None, diagnostic=False):
+    """Only a worker invited by start can activate a V3 approval. Manual checks just report.
+
+    The pre-V3 Python qualification harness can still exercise its original
+    handoff with an explicitly supplied store. The CLI never opts into it.
+    """
     project = Path(project).resolve()
-    root = review.root_of(project)
-    folder = approvals(root)
+    home = review.home_of(project)
+    if request is not None and (reuse is not None or diagnostic):
+        raise ValueError("an approval worker must render its own fresh picture")
+    if not isinstance(picture_sha, str) or not re.fullmatch("[0-9a-f]{64}", picture_sha):
+        raise ValueError("expected the full picture hash")
+    root = store.root_of(project)
+    folder = evidence.inside(home, "beat/approvals")
     tag = picture_sha[:16]
-    pic = review.picture(project)
     running = folder / f"running-{tag}.json"
-    held = store.read_json(running, {"pid": os.getpid(), "started": review.now()})
+    legacy = reuse is not None and not diagnostic and not cut_binding.v3(home / "raw")
+    invited = request is not None or legacy
+    held = {"pid": os.getpid(), "started": review.now()}
+    if request is not None:
+        with exclusive(folder / ".deep.lock"):
+            held = evidence.object_at(running)
+            if (not request or held.get("request") != request or held.get("pid") != os.getpid()
+                    or held.get("stage") != "starting" or not held.get("identity")):
+                raise ValueError("this approval check is not queued for this worker")
+            store.write_json(running, {**held, "stage": "checking"})
 
     def stage(name, **fields):
-        store.write_json(running, {**held, "pid": os.getpid(), "stage": name, **fields})
+        if invited:
+            store.write_json(running, {**held, "stage": name, **fields})
         print(review.now(), name, fields, flush=True)
 
     def stop(state, **fields):
-        store.write_json(folder / f"{state}-{tag}.json", {"created": review.now(), **fields})
+        if invited:
+            store.write_json(folder / f"{state}-{tag}.json", {"created": review.now(), **fields})
         print(review.now(), state, fields.get("why", ""), flush=True)
+        return state
 
+    scratch = fresh = None
     try:
-        fresh = Path(reuse) if reuse else review.home_of(project) / "beat-fresh" / tag
-        stage("rendering")
+        pic, identity = _check_picture(project, picture_sha)
+        if request is not None and held["identity"] != identity:
+            raise ValueError("the requested picture, cut or timing changed before the check")
         started = time.perf_counter()
         code = None
-        if not reuse:
-            shutil.rmtree(fresh, ignore_errors=True)
-            code = subprocess.run([sys.executable, str(RUN), "draft", str(project), "--profile", review.PROFILE, "--store", str(fresh)], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+        if reuse is not None:
+            fresh = Path(reuse).resolve()
+        else:
+            base = evidence.inside(home, "beat-fresh")
+            if base.resolve() != base:
+                raise ValueError("refusing a redirected fresh store")
+            base.mkdir(exist_ok=True)
+            # Each invocation owns a new directory. No removal or reuse of a caller-selected path.
+            if invited:
+                fresh = Path(tempfile.mkdtemp(prefix=tag + "-", dir=base))
+            else:
+                scratch = tempfile.TemporaryDirectory(prefix=tag + "-", dir=base)
+                fresh = Path(scratch.name)
+            stage("rendering")
+            code = subprocess.run([sys.executable, "-B", str(RUN), "draft", str(project), "--profile", review.PROFILE,
+                                   "--store", str(fresh)], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
         changes = sorted((fresh / "changes").glob("*.json"))
-        done = store.read_json(changes[-1]) if changes else None
-        if code == 2 or not done or not done.get("file_sha256"):
+        done = evidence.object_at(changes[-1]) if changes else None
+        if code not in (None, 0, 1) or not done or not done.get("file_sha256") or done.get("checks_unfinished"):
             return stop("error", why=f"the fresh render did not finish: run.py exited {code}")
         render_s = round(time.perf_counter() - started, 1)
-        fresh_file = Path(done["stitched"].replace("\\", "/"))
-        m = ownership.load(project)
-        if m is None or m["composition_rev"] != pic["composition_rev"]:
-            return stop("error", why="the project moved during the check")
+        fresh_file = _fresh_file(fresh, done, pic, legacy=legacy)
         stage("comparing", render_s=render_s)
         started = time.perf_counter()
         numbers = compare(pic["file"], fresh_file)
@@ -428,35 +640,66 @@ def run_check(project, picture_sha, reuse=None):
         limits = qualification()
         result, why = decide(numbers, limits)
         line = limits["pass_under"] if limits else dict.fromkeys(METRICS, 0)
-        lock = store.read_json(root / "stitched" / pic["stitched"] / "beats.lock.json", {})
+        lock = evidence.object_at(Path(pic["file"]).parent / "beats.lock.json")
         found = regions(numbers, line, lock)
-        regions_dir = folder / f"regions-{tag}"
+        if not legacy and evidence.sha(fresh_file) != done["file_sha256"]:
+            raise ValueError("fresh render changed during comparison")
+        fresh_pic = {"file_sha256": done["file_sha256"], "composition_rev": done["composition_rev"],
+                     "stitched": fresh_file.parent.name, "status": done["status"]}
+        left = review.blocking(project, fresh, fresh_pic)
+        if not invited:
+            if _check_picture(project, picture_sha)[1] != identity:
+                raise ValueError("the requested picture, cut or timing changed during the check")
+            verdict = "blocked" if left or code == 1 else result
+            print(json.dumps({"result": verdict, "comparison": result, "why": why, "regions": found[:MAX_REGIONS],
+                              "findings": left[:24], "fresh_file_sha256": done["file_sha256"], "approved": False}))
+            return verdict
+        regions_dir = folder / f"regions-{tag}-{uuid.uuid4().hex[:8]}"
         if found:
             write_crops(pic["file"], fresh_file, found, numbers["width"], numbers["height"], regions_dir)
         provenance = {"reused_fresh": bool(reuse), "fresh_store": str(fresh.resolve()), "fresh_file_sha256": done["file_sha256"], "approved_file_sha256": pic["file_sha256"]}
-        store.write_json(folder / f"compare-{tag}.json", {**{k: (v if k != "rows" else {str(f): r for f, r in v.items()}) for k, v in numbers.items()}, "render": provenance})
-        fresh_pic = {"file_sha256": done["file_sha256"], "composition_rev": done["composition_rev"], "stitched": fresh_file.parent.name, "status": done["status"]}
-        # This is the first source check of every beat on this composition, so the player's findings read it too
-        for path in (fresh / "checks" / pic["composition_rev"][:16]).glob(f"source-*{done['file_sha256'][:16]}.json"):
-            shutil.copy(path, root / "checks" / pic["composition_rev"][:16] / f"source-approval-{tag}.json")
-        left = review.blocking(project, fresh, fresh_pic)
         extra = {"regions": found[:MAX_REGIONS], "regions_dir": str(regions_dir) if found else None, "why": why, "render_s": render_s, "compare_s": compare_s, "render": provenance}
         record = record_of(pic, done["file_sha256"], numbers, result, **extra)
-        if result == "FAIL":
-            write_once(folder / f"{tag}.json", record)
-        elif left:
-            stop("blocked", why="the fresh render's checks found what the picture's did not", findings=left[:24], regions=found[:MAX_REGIONS], regions_dir=extra["regions_dir"])
-        elif result == "RECONCILE":
-            stop("reconcile", why=why, regions=found[:MAX_REGIONS], regions_dir=extra["regions_dir"], record=record)
-        else:
-            write_once(folder / f"{tag}.json", record)
-            if not review.open_notes(project, root, pic):  # a note left during the check: the record stands, and approving again activates it with no second render
-                activate(root, pic)
-        for name in ("segments", "refs", "plans", "tmp") if not reuse else ():  # the file and its checks are the evidence, and they stay
-            shutil.rmtree(fresh / name, ignore_errors=True)
+        with exclusive(folder / ".deep.lock"), exclusive(home / ".review-servers/notes.lock"):
+            if _check_picture(project, picture_sha)[1] != identity:
+                raise ValueError("the requested picture, cut or timing changed during the check")
+            if request is not None and evidence.object_at(running).get("request") != request:
+                raise ValueError("the check was superseded")
+            comparison = {**numbers, "render": provenance}
+            if result == "RECONCILE":
+                comparison["pending"] = evidence.digest([identity, record])
+            store.write_json(folder / f"compare-{tag}.json", comparison)
+            # The first all-beat check is visible in the player too.
+            for path in (fresh / "checks" / pic["composition_rev"][:16]).glob(f"source-*{done['file_sha256'][:16]}.json"):
+                store.write_json(root / "checks" / pic["composition_rev"][:16] / f"source-approval-{tag}.json", evidence.object_at(path))
+            left = left or review.blocking(project, root, pic)
+            if result == "FAIL":
+                write_once(folder / f"{tag}.json", record)
+            elif left or code == 1:
+                return stop("blocked", why="the fresh render's checks did not pass", findings=left[:24], regions=found[:MAX_REGIONS], regions_dir=extra["regions_dir"])
+            elif result == "RECONCILE":
+                return stop("reconcile", why=why, regions=found[:MAX_REGIONS], regions_dir=extra["regions_dir"], record=record, identity=identity)
+            else:
+                write_once(folder / f"{tag}.json", record)
+                if not review.open_notes(project, root, pic):
+                    activate(root, pic)
         print(review.now(), result, why, {k: v for k, v in numbers.items() if k != "rows"}, flush=True)
+        return result
+    except Exception as exc:
+        if invited:
+            stop("error", why=str(exc))
+        raise
     finally:
-        running.unlink(missing_ok=True)
+        if scratch is not None:
+            scratch.cleanup()
+        if invited and (request is None or evidence.object_at(running).get("request") == request):
+            running.unlink(missing_ok=True)
+        # Retain the invited worker's stitch and evidence, not its private render cache.
+        if request is not None and fresh is not None and fresh.resolve() == fresh:
+            for name in ("segments", "refs", "plans", "tmp"):
+                cache = fresh / name
+                if cache.resolve() == cache:
+                    shutil.rmtree(cache, ignore_errors=True)
 
 
 def main(argv=None):
@@ -465,15 +708,17 @@ def main(argv=None):
     c = sub.add_parser("check")
     c.add_argument("project")
     c.add_argument("--picture", required=True)
-    c.add_argument("--reuse-fresh", help="qualification only: a fresh store of this same composition")
+    mode = c.add_mutually_exclusive_group()
+    mode.add_argument("--reuse-fresh", help="qualification only: a fresh store of this same composition")
+    mode.add_argument("--request", help=argparse.SUPPRESS)
     d = sub.add_parser("compare")
     d.add_argument("a")
     d.add_argument("b")
     d.add_argument("--out")
     a = ap.parse_args(argv)
     if a.command == "check":
-        run_check(a.project, a.picture, a.reuse_fresh)
-        return 0
+        result = run_check(a.project, a.picture, a.reuse_fresh, request=a.request, diagnostic=a.request is None)
+        return 1 if result in ("error", "FAIL", "blocked") else 0
     numbers = compare(a.a, a.b)
     if a.out:
         store.write_json(a.out, {k: (v if k != "rows" else {str(f): r for f, r in v.items()}) for k, v in numbers.items()})

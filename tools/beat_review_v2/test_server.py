@@ -54,7 +54,8 @@ class FakeAPI:
     def go_back(self, project, n):
         self.calls.append(('go_back', n))
 
-    def approve(self, project, sha):
+    def approve(self, project, sha, *, expected_sound=None, expected_mix=None):
+        self.approval_inputs = expected_sound, expected_mix
         self.calls.append(('approve', sha))
 
     def reconcile(self, project, sha, why):

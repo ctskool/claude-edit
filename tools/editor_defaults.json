@@ -1,0 +1,22 @@
+{
+  "version": 3,
+  "short": {
+    "template": "ivory",
+    "look": "charcoal",
+    "bottom": "split",
+    "screen": "full-bleed-top",
+    "allow_full_face": false,
+    "sound": "after-picture",
+    "final": "1080p30"
+  },
+  "long": {
+    "template": "charcoal",
+    "look": "charcoal",
+    "sound": "ask-at-storyboard",
+    "final": "4k"
+  },
+  "engines": {
+    "sky": "sky",
+    "blueprint": "blueprint"
+  }
+}

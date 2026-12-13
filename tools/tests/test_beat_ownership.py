@@ -1,8 +1,8 @@
 """Ownership map and invalidation: tools/beat_render/ownership.py and lock.py.
 
 Usage: python tools/tests/test_beat_ownership.py
-Invalidation tests change copies of the fixture's real map and lock in memory, and emit tests build a small project in a temp folder.
-Nothing here writes to the fixture. Real edits to real sources are tools/beat_render/touch_table.py's job.
+Invalidation tests change copies of a real kit build's map and lock in memory.
+Both the 56-beat project and the small emit examples live in temporary folders.
 """
 import copy
 import json
@@ -19,14 +19,21 @@ import lock
 import ownership
 from common import frame_of, overlaps, sha
 
-FIXTURE = ROOT / "work" / "beat-fixture" / "v2" / "editorial"
-EVIDENCE = ROOT / "reports" / "2026-10-31-moves-plan-page" / "beat-render-evidence" / "ivory-beats.json"
-if not (FIXTURE / "beats.lock.json").is_file():
-    raise unittest.SkipTest("needs work/beat-fixture, the author's 107 s test edit, which does not ship")
-MAP = ownership.load(FIXTURE)
-LOCK = lock.load(FIXTURE)
-BEATS = {b["beat_id"]: b for b in LOCK["beats"]}
+sys.path.insert(0, str(ROOT))
+from tools.tests.ivory_fixture import source_project
+
+EVIDENCE = Path(__file__).with_name("fixtures") / "ivory-beats.json"
 PROFILE, ENGINE = "profile", "engine"
+
+
+def setUpModule():
+    global FIXTURE, MAP, LOCK, BEATS
+    temp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(temp.cleanup)
+    FIXTURE = source_project(Path(temp.name))
+    MAP = ownership.load(FIXTURE)
+    LOCK = lock.load(FIXTURE)
+    BEATS = {b["beat_id"]: b for b in LOCK["beats"]}
 
 
 def maps():
@@ -162,7 +169,7 @@ class Invalidate(unittest.TestCase):
         self.assertIn("unknown_file:assets/stills/nobody-declared-this.png", r["all_reasons"])
 
     def test_paths_outside_the_project_touch_everything(self):
-        for path in ("../other/style.css", "C:/nonportable/x.css", "/etc/x", "renders/../../x.css"):
+        for path in ("../other/style.css", "C:/Users/example/x.css", "/etc/x", "renders/../../x.css"):
             r = run(*maps(), [path])
             self.assertTrue(r["all"], path)
 
@@ -682,7 +689,6 @@ class Lock(unittest.TestCase):
         self.assertEqual(BEATS["b19"]["start_frame"], 1037)
         self.assertEqual(frame_of(34.55, 30), 1037)
 
-    @unittest.skipUnless(EVIDENCE.is_file(), "needs the author's private render evidence")
     def test_matches_the_spike_manifest_on_all_56_beats(self):
         rows = json.loads(EVIDENCE.read_text(encoding="utf8"))
         rows = rows["beats"] if isinstance(rows, dict) else rows

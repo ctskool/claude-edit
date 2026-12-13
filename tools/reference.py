@@ -20,9 +20,12 @@ from datetime import date
 from pathlib import Path
 import numpy as np
 
-from paths import project_root
-ROOT = project_root()
-MATTE_PY = sys.executable
+ROOT = Path(__file__).resolve().parent.parent
+if __package__:
+    from .paths import runtime_python
+else:
+    from paths import runtime_python
+MATTE_PY = Path(runtime_python(ROOT, "matte"))
 DEMUCS_LIB = ROOT / "_ext" / "demucs-lib"
 BASELINE = ROOT / "references" / "_baseline"
 SCAN_FPS, SCAN_W = 15, 144  # change scan: small grey frames, 67 ms apart

@@ -1,6 +1,7 @@
 """Harvest approved ivory scenes as documented, parameterised reuse templates."""
 import argparse
 import ast
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -9,8 +10,12 @@ import re
 import sys
 import textwrap
 
-from paths import project_root
-ROOT = project_root()
+if __package__:
+    from .edit_files import exclusive, write_text
+else:
+    from edit_files import exclusive, write_text
+
+ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = ROOT / "templates" / "ivory" / "library"
 DATA = re.compile(r"<!-- LIBRARY_DATA\n(.*?)\nLIBRARY_DATA -->", re.S)
 BLOCK = re.compile(r'^\s*own\(["\'](scene\.[^"\']+)["\']\);[ \t]*$', re.M)
@@ -274,6 +279,20 @@ def snapshot(project, intervals):
     return min(candidates)[1] if candidates else None
 
 
+def plan_label(beat):
+    """Preserve an authored example. A freeform scene needs no component name."""
+    label = beat.get("component")
+    if isinstance(label, str) and label.strip():
+        return label.strip()
+    anchor = beat.get("anchor")
+    if isinstance(anchor, dict) and isinstance(anchor.get("what"), str):
+        event = anchor.get("event_id")
+        if (isinstance(event, str) and event.startswith(str(beat["id"]) + ".")
+                and anchor["what"].strip()):
+            return anchor["what"].strip()
+    raise ValueError(f"beat {beat.get('id')} needs a component or a named anchor in the approved plan")
+
+
 def collect(project):
     project = resolve_project(project)
     before = fingerprint(project)
@@ -294,18 +313,20 @@ def collect(project):
         beats = [b for b in plan["beats"] if (b.get("scene") or "").removeprefix("scene.") == scene]  # face-only beats carry scene: null
         if not beats:
             beats = [b for b in plan["beats"] if any(b["start"] < end and b["end"] > start for _, start, end in intervals)]
-        if not beats or any(not b.get("component") for b in beats):
-            raise ValueError("scene has no plan component: " + scene)
+        if not beats:
+            raise ValueError("scene has no matching plan beat: " + scene)
         helpers, _ = helper_sources(region, tree)
         if helpers:
             region = "\n\n".join(segment(source, n) for n in helpers) + "\n\n" + region
-        components = list(dict.fromkeys(b["component"] for b in beats))
-        name = family("; ".join(components), region)
+        labels = [plan_label(b) for b in beats]
+        components = list(dict.fromkeys(labels))
+        named = all(isinstance(b.get("component"), str) and b["component"].strip() for b in beats)
+        name = family("; ".join(components), region) if named else "custom"
         py, block, slots = parameterise(scene, region, blocks[scene])
         variants.append({"family": name, "project": project_name, "project_path": str(video), "scene": scene,
                          "revision": record["composition_rev"], "approval": str(record_path), "approval_result": record["result"],
                          "beats": [b["id"] for b in beats], "components": components,
-                         "purpose": list(dict.fromkeys(str(b.get("why") or b.get("say") or b["component"]) for b in beats)),
+                         "purpose": list(dict.fromkeys(str(b.get("why") or b.get("say") or label) for b, label in zip(beats, labels))),
                          "windows": intervals, "snapshot": snapshot(project, intervals),
                          "python": py, "javascript": block, "slots": slots,
                          "source_sha256": {n: before[n] for n in ("tools_local/scenes.py", "tools_local/timeline.js", "tools_local/owners.py", "plan.json")},
@@ -341,7 +362,7 @@ def relative(path, folder):
 
 def format_entry(entry, folder):
     rows = ["# " + entry["name"], "", "Proven: " + str(proven(entry)) + " approved video(s). Variants: " + str(len(entry["variants"])) + ".", "",
-            "Use the closest variant and adapt it to the new beat. Slots use literal {{NAME}} substitution, never str.format: Python f-string braces and JS objects must survive.", "",
+            "Choose the idea first. If a variant helps, adapt it to the new beat. Replace literal {{NAME}} slots directly so Python f-string braces and JS objects survive.", "",
             "Fill every slot in both snippets with the same value. ID prefixes end in '-'. Escape copy for its surrounding Python string and for HTML. Slots are authoring source fragments, not executable input. The examples reconstruct the approved source.", "",
             "The Python scene statement belongs in scenes.py build(); any def helpers shown belong before its use. It depends on the ivory build-kit imports/helpers and the project's CSS. Compare custom helpers and CSS with the linked approved source. Namespace local variables/helpers if needed. Do not import or run the donor project.", "",
             "Retiming is required: every timeline position and clip start/duration below is an example in donor seconds. Replace with the new plan's numeric times, retain A(t) alignment, and remeasure asset crops, geometry and highlight boxes. Copy no donor fact or figure without facts.json.", "",
@@ -369,15 +390,15 @@ def format_entry(entry, folder):
 
 
 def format_index(entries):
-    rows = ["# Proven ivory components", "", "Read this before directing an ivory video. Prefer a proven component that fits the spoken idea; adapt its closest variant before inventing a new one. House rules, the current facts and Chase's notes govern the adaptation.", "",
-            "Proven counts distinct approved video ids, not beats or repeat harvests. Each variant links its source, plan component, purpose, slots and an existing snapshot where available. The fixture is reference data, not automatically proven.", "",
+    rows = ["# Proven ivory components", "", "Choose the idea before browsing this library. Use these examples when they help. You can adapt one or build something original. Keep the current facts and Chase's directions.", "",
+            "Proven counts distinct approved projects for reference. It never ranks creative choices. Each example links its source and cites its component or the approved anchor description. Custom scenes have no named component.", "",
             "| Component | Proven videos | Variants | Used for |", "| --- | ---: | ---: | --- |"]
     for name, entry in sorted(entries.items()):
         purpose = entry["variants"][0]["components"][0].replace("|", "/").replace("\n", " ")
         rows.append(f"| [{name}]({name}.md) | {proven(entry)} | {len(entry['variants'])} | {purpose} |")
-    rows += ["", "Run from the repository root:", "", "\x60\x60\x60text", "python tools/library.py list", "python tools/library.py show post-card", "python tools/library.py harvest work/<id>/v2/editorial --dry-run", "python tools/library.py harvest work/<id>/v2/editorial", "\x60\x60\x60", "",
-             "Harvest reads only: no project imports, builds, snapshots or renders. It requires an active PASS/RECONCILED/APPROVED record in the video's beat/approvals/, a matching composition/lock, and unchanged approved authoring hashes. --dry-run performs the same checks and extraction without writing. Repeating a harvest does not add a proven video.", "",
-             "Reuse: inspect a variant with show, fill every literal {{SLOT}}, retime timeline calls and media to the new plan, remeasure crops/highlights, carry the required CSS/helpers, then author new WINDOWS/EVENT_BINDS/COPY_BINDS and run the kit's checks. Existing snapshot links are references and may predate approval. No number, price or claim inherits verification from a component.", ""]
+    rows += ["", "Run from the repository root:", "", "\x60\x60\x60text", "python tools/library.py list", "python tools/library.py show post-card", "python -B tools/library.py harvest work/<id>/v2/editorial --dry-run", "python -B tools/library.py harvest work/<id>/v2/editorial", "\x60\x60\x60", "",
+             "This optional command reads the approved sources without importing or building them. It checks the active decision, composition, lock and authoring hashes. Use --dry-run to inspect before writing any library entries. Repeating it leaves the project count unchanged.", "",
+             "To reuse a variant, inspect it with show, fill each literal {{SLOT}}, retime the media and motion, check crops and highlights, and carry the necessary CSS and helpers. Author fresh WINDOWS, EVENT_BINDS and COPY_BINDS and run the kit checks. Snapshots may predate approval. Verify every number, price and claim for the new edit.", ""]
     return "\n".join(rows)
 
 
@@ -388,6 +409,13 @@ def harvest(value, folder=LIBRARY, dry_run=False):
     if folder == video or video in folder.parents or folder in video.parents:
         raise ValueError("library destination must be outside the source video tree")
     project, variants, before = collect(project)
+    # Acquire the lock only for requested writes. Dry runs leave no folder or lock.
+    lock = ROOT / "work/.library.lock" if folder == LIBRARY else folder / ".library.lock"
+    with (nullcontext() if dry_run else exclusive(lock)):
+        return save_examples(project, folder, video, variants, before, dry_run)
+
+
+def save_examples(project, folder, video, variants, before, dry_run):
     entries = read_library(folder)
     for v in variants:
         entry = entries.setdefault(v["family"], {"schema": 1, "name": v["family"], "variants": []})
@@ -399,16 +427,22 @@ def harvest(value, folder=LIBRARY, dry_run=False):
     outputs["INDEX.md"] = format_index(entries)
     if fingerprint(project) != before:
         raise ValueError("source changed before publication; nothing harvested")
+    path, current = approval(project)
+    if any(v["approval"] != str(path) or v["revision"] != current["composition_rev"]
+           or v["approval_result"] != current["result"] for v in variants):
+        raise ValueError("scene approval changed during extraction")
     if not dry_run:
-        folder.mkdir(parents=True, exist_ok=True)
+        pending = {}
         for name, content in outputs.items():
             target = folder / name
             if target.is_symlink():
                 raise ValueError("refusing library symlink: " + str(target))
             if not target.exists() or target.read_text(encoding="utf-8") != content:
-                target.write_text(content, encoding="utf-8")
+                pending[target] = content
+        for target, content in pending.items():
+            write_text(target, content)
     print("READ-ONLY source check PASS:", video)
-    print("DRY RUN" if dry_run else "HARVESTED", len(variants), "scenes;", len(entries), "component families")
+    print("DRY RUN" if dry_run else "HARVESTED", len(variants), "scenes,", len(entries), "families")
     return entries
 
 

@@ -18,7 +18,7 @@ which is a whole render, because rebinding makes its sheet its own.
 A 4K60 or swapped final is a derivative revision: its own bundle and composition revision, and derivative.json says exactly what changed from the approved one: the fps edits to the sources, each
 swap, the frame map, and sound's rebinding. Anything else that differs refuses it. A swap needs authorized_by. Naming a file in --source-swap only states what is expected, and authorizes nothing.
 """
-import argparse, contextlib, json, math, os, re, shutil, subprocess, sys, time
+import argparse, contextlib, json, math, os, re, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +30,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from paths import project_root
 ROOT = project_root()
 sys.path[:0] = [str(HERE), str(ROOT / "tools" / "beat_check"), str(ROOT / "tools" / "beat_render"), str(ROOT / "tools")]
+import cut_binding
+import edit_evidence as evidence
+from edit_files import exclusive
 import lock as beat_lock
 import confine
 import output as checks
@@ -40,7 +43,7 @@ import sentinel
 import sound_mix
 import stitch as stitcher
 import store
-from common import frame_of, source_frame_time, sha
+from common import frame_of, source_frame_time, sha, total_frames
 
 OK = ("PASS", "RECONCILED", "APPROVED")
 BUNDLE = "bundle.json"
@@ -107,27 +110,62 @@ def built(project):
 
 
 def approval_of(project, composition_rev, lock_revision):
-    """The passing record of this exact composition, still the approved one. Anything else refuses."""
+    """The immutable approval must still belong to the current local review."""
     import review
-    pic = review.picture(project)
-    if pic and review.open_notes(project, store.root_of(project), pic):
+    home = home_of(project)
+    root = store.root_of(project)
+    try:
+        cut_binding.require_review(home, verify=cut_binding.v3(home / "raw"))
+        pic = evidence.latest(home)
+    except (ValueError, OSError) as exc:
+        raise Refused(str(exc)) from exc
+    if pic and review.open_notes(project, root, pic):
         raise Refused("notes still open: close the round or let Chase drop them before building a final")
-    folder = store.root_of(project) / "approvals"
-    records = [r for r in (store.read_json(p) for p in sorted(folder.glob("*.json"))) if r and "approved_file_sha256" in r]
+    folder = evidence.inside(home, "beat/approvals")
+    records = []
+    for path in folder.glob("*.json"):
+        if re.fullmatch(r"[0-9a-f]{16}\.json", path.name) and path.resolve() == path:
+            record = evidence.object_at(path)
+            digest = record.get("approved_file_sha256")
+            if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest) and digest[:16] == path.stem:
+                records.append(record)
     same = [r for r in records if r.get("composition_rev") == composition_rev and r.get("lock_revision") == lock_revision]
     if not same:
         raise Refused(f"no approval record for composition {composition_rev[:16]}: {len(records)} record(s) of other compositions")
     good = [r for r in same if r.get("result") in OK]
     if not good:
         raise Refused(f"the approval record for {composition_rev[:16]} did not pass: {[r.get('result') for r in same]}")
-    active = store.read_json(folder / "active.json", {})
+    active = evidence.object_at(evidence.inside(folder, "active.json"))
     if active.get("composition_rev") != composition_rev:
         raise Refused(f"composition {composition_rev[:16]} is not the approved picture any more: a later picture cleared it, approve it again")
-    record = next((r for r in good if r["approved_file_sha256"] == active.get("file_sha256")), good[-1])
-    picture = next(iter(store.root_of(project).glob(f"stitched/*-{record['approved_file_sha256'][:16]}-{composition_rev[:16]}/stitch.json")), None)
-    stitched = store.read_json(picture, {}) if picture else {}
-    if stitched.get("file_sha256") != record["approved_file_sha256"] or sha(record.get("profile")) != stitched.get("profile_hash"):
+    record = next((r for r in good if evidence.binds(r, active)), None)
+    if record is None:
+        raise Refused("active approval names another picture or beat revision")
+    if pic and not evidence.binds(record, pic):
+        raise Refused("active approval is not of the current picture")
+    h = record["approved_file_sha256"]
+    name = pic.get("stitched", f"review-{h[:16]}-{composition_rev[:16]}")
+    directory = evidence.inside(home, "beat/stitched/" + name)
+    stitched = evidence.object_at(evidence.inside(directory, "stitch.json"))
+    if (stitched.get("file_sha256") != h or stitched.get("composition_rev") != composition_rev
+            or sha(record.get("profile")) != stitched.get("profile_hash")):
         raise Refused("the approval record names no stitched picture of this composition at its complete profile")
+    # Historical offline qualification has only a detached profile/hash record.
+    # A working project and every media-backed stitch require the actual picture.
+    if not (home / "run.json").exists() and set(stitched) == {"file_sha256", "profile_hash", "composition_rev"}:
+        return record
+    if not pic or not evidence.binds(stitched, pic, active=True) or stitched.get("profile") != "review":
+        raise Refused("a current review stitch and its exact timing are required")
+    file = evidence.inside(directory, "review.mp4")
+    if stitched.get("file") != file.name or not file.is_file() or evidence.sha(file) != h:
+        raise Refused("review media missing or changed since approval")
+    lock = evidence.object_at(evidence.inside(directory, "beats.lock.json"))
+    if lock.get("revision") != lock_revision or beat_lock.revision_of(lock) != lock_revision:
+        raise Refused("review timing no longer matches the approval")
+    if review.blocking(project, root, pic):
+        raise Refused("review findings are unresolved")
+    if cut_binding.v3(home / "raw") and review.sound_notes(project):
+        raise Refused("sound notes still open on the delivery")
     return record
 
 
@@ -157,6 +195,21 @@ def sound_identity(project):
         raise Refused(str(e)) from e
 
 
+def require_same_voice(project, bundle):
+    """A cue sheet can match even when the recorded voice under it changed."""
+    if not cut_binding.v3(home_of(project) / "raw"):
+        return
+
+    def digest(root):
+        voice = Path(sound_mix.voice_of(root))
+        if not voice.is_relative_to(root) or voice.resolve() != voice or not voice.is_file():
+            raise Refused("the kit voice must be a local file in this project")
+        return sound_mix.file_hash(voice)
+
+    if digest(Path(project)) != digest(editorial(bundle)):
+        raise Refused("the voice changed since this bundle was frozen; review the revised voice first")
+
+
 def home_rows(home):
     """The waiver lists a final's output check reads. They sit outside v2/editorial, and they decide its status."""
     return {name: sound_mix.file_hash(Path(home) / name) for name in WAIVER_FILES if (Path(home) / name).is_file()}
@@ -164,13 +217,49 @@ def home_rows(home):
 
 @contextlib.contextmanager
 def building(target):
-    """Where a bundle is made. A refusal leaves nothing behind."""
-    folder = Path(target).with_name(Path(target).name + ".building")
-    shutil.rmtree(folder, ignore_errors=True)
+    """One new sibling per build. Keep the depth used for tools_local's imports."""
+    target = Path(target)
+    folder = target.with_name(f".freeze-{uuid.uuid4().hex[:16]}.building")
+    if folder.exists() or folder.is_symlink() or folder.resolve() != folder.absolute():
+        raise Refused("could not allocate a private build folder")
     try:
         yield folder
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        if folder.is_dir() and folder.resolve() == folder.absolute():
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def publish_bundle(work, target):
+    """A concurrent winner may be reused only when it froze the same bytes."""
+    with exclusive(target.parent / ".bundle-publish.lock"):
+        if target.resolve() != target.absolute() or target.is_symlink():
+            raise Refused(f"refusing a redirected bundle: {target}")
+        if not target.exists():
+            os.rename(work, target)
+            return
+        winner = evidence.object_at(target / BUNDLE)
+        prepared = evidence.object_at(work / BUNDLE)
+        if (not winner or {k: v for k, v in winner.items() if k != "created"} !=
+                {k: v for k, v in prepared.items() if k != "created"} or bundle_problems(target)):
+            raise Refused(f"existing frozen bundle differs, preserving {target}")
+
+
+def local_bundle(project, picture, *, candidate=False):
+    """Check containment before loading a supplied stitch or a saved candidate path."""
+    source = home_of(project)
+    file = Path(picture).absolute()
+    if len(file.parents) < 4 or ".." in file.parts:
+        raise Refused("use the local stitched picture of a frozen bundle")
+    bundle = file.parents[3]
+    names = re.escape(source.name) + r"-final-[0-9a-f]{16}(?:-sound-[0-9a-f]{8})?"
+    if not candidate:
+        names += r"(?:-(?:1080p30|4k30|4k60)-[0-9a-f]{8})?"
+    if (bundle.parent != source.parent or not re.fullmatch(names, bundle.name)
+            or file.parents[1] != bundle / "beat/stitched"
+            or not re.fullmatch(r"final(?:-4k(?:30|60))?\.mp4", file.name)
+            or (candidate and file.name != "final.mp4") or file.resolve() != file):
+        raise Refused("expected this project's local frozen bundle and final stitch")
+    return bundle
 
 
 def link_or_copy(a, b):
@@ -197,6 +286,8 @@ def freeze(project):
     sound = sound_identity(project)
     home = home_of(project)
     target = home.parent / f"{home.name}-final-{m['composition_rev'][:16]}"
+    if target.resolve() != target:
+        raise Refused("refusing a redirected frozen bundle")
     if (target / BUNDLE).is_file():
         return sound_revision(target, project)
     with building(target) as work:
@@ -215,7 +306,7 @@ def freeze(project):
             raise Refused("sound inputs changed while freezing")
         store.write_json(work / BUNDLE, {"schema": 1, "source": str(project), "composition_rev": m["composition_rev"], "approved_composition_rev": m["composition_rev"], "lock_revision": lock["revision"],
                                          "picture_rev": sound_mix.picture_rev(ed), "sheet_sha256": sound["sheet_sha256"], "sound_identity": sound, "home_files": home_rows(work), "files": files, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
-        os.replace(work, target)
+        publish_bundle(work, target)
     return target
 
 
@@ -235,6 +326,8 @@ def sound_revision(target, project):
     if sound == held and homes == record.get("home_files", {}):
         return target
     revision = target.with_name(f"{target.name}-sound-{sha([sound, homes])[:8]}")
+    if revision.resolve() != revision:
+        raise Refused("refusing a redirected sound revision")
     if (revision / BUNDLE).is_file():
         problems = bundle_problems(revision)
         if problems:
@@ -261,7 +354,7 @@ def sound_revision(target, project):
         if sound_identity(ed) != sound or home_rows(work) != homes:
             raise Refused("sound or waiver inputs changed while freezing")
         store.write_json(work / BUNDLE, {**record, "sheet_sha256": sound["sheet_sha256"], "sound_identity": sound, "home_files": homes, "sound_of": target.name, "files": files, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
-        os.replace(work, revision)
+        publish_bundle(work, revision)
     return revision
 
 
@@ -377,8 +470,8 @@ def frame_map(base, lock):
     factor = int(factor)
     if [b["beat_id"] for b in base["beats"]] != [b["beat_id"] for b in lock["beats"]] or [b["layout"] for b in base["beats"]] != [b["layout"] for b in lock["beats"]]:
         raise Refused("the derivative's beats are not the approved beats")
-    if lock["total_frames"] != math.ceil(lock["fps"] * base["duration"]):
-        raise Refused(f"{lock['total_frames']} final frames, expected {math.ceil(lock['fps'] * base['duration'])}")
+    if lock["total_frames"] != total_frames(base["duration"], lock["fps"]):
+        raise Refused(f"{lock['total_frames']} final frames, expected {total_frames(base['duration'], lock['fps'])}")
     rows = []
     for a, b in zip(base["beats"], lock["beats"]):
         if b["start_frame"] != factor * a["start_frame"]:
@@ -455,7 +548,12 @@ def derive(bundle, spec_name, swaps=None):
         print(f"FRAME GAP: show({sel}, {t}) lands before its tween at {spec['fps']} fps")
     tag = sha(["source-grid-v2", spec_name, [[r.get("path"), sound_mix.file_hash(r["file"]) if Path(r.get("file", "")).is_file() else None] for r in rows]])[:8]
     target = bundle.with_name(f"{bundle.name}-{spec_name}-{tag}")
+    if target.resolve() != target:
+        raise Refused("refusing a redirected derivative")
     if (target / BUNDLE).is_file():
+        problems = bundle_problems(target)
+        if problems:
+            raise Refused("; ".join(problems[:6]))
         return target
     sheet = sound_mix.sheet_of(old)
     if sheet.get("picture_rev") != sound_mix.picture_rev(old):
@@ -500,7 +598,7 @@ def derive(bundle, spec_name, swaps=None):
             raise Refused("rebinding changed a cue")
         store.write_json(work / DERIVATIVE, record)
         store.write_json(work / BUNDLE, {**base, "composition_rev": m["composition_rev"], "lock_revision": lock["revision"], "picture_rev": rev, "sheet_sha256": bundle_sheet(base), "sound_identity": base.get("sound_identity") or sound_identity(old), "derivative": sha(record), "files": file_rows(ed), "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
-        os.replace(work, target)
+        publish_bundle(work, target)
     return target
 
 
@@ -522,6 +620,17 @@ def renderer_for(spec_name, home):
     return SPECS[spec_name]["profile"]
 
 
+@contextlib.contextmanager
+def isolated_renderer():
+    """A final-only check override must never leak into a later review in the same process."""
+    before = renderer.PROFILES, renderer.CHECK_SECONDS, renderer.Run.output_check, renderer.Run.source_check
+    try:
+        yield
+    finally:
+        renderer.PROFILES, renderer.CHECK_SECONDS, renderer.Run.output_check, renderer.Run.source_check = before
+
+
+@isolated_renderer()
 def build(project, spec_name, workers, swaps=None, candidate=False):
     """Refuses first, because a whole final is a long wait. Returns the record in the bundle.
     candidate=True is prefinal.py's build while he still reviews: the same build with no approval record yet. Nothing it makes is delivered until
@@ -551,6 +660,7 @@ def build(project, spec_name, workers, swaps=None, candidate=False):
     return record
 
 
+@isolated_renderer()
 def probe(project, spec_name, workers, beats, swaps=None):
     """What a spec costs, from a short range. Its segments are published, so the whole render reuses them."""
     m, lock = built(project)
@@ -588,6 +698,10 @@ def validate_stitched(picture):
     record, m, lock = (store.read_json(folder / n) for n in ("stitch.json", "ownership.json", "beats.lock.json"))
     if not (record and m and lock):
         raise Refused(f"no stitched record beside {picture}: only a validated stitch is accepted")
+    if (record.get("file") != picture.name or record.get("profile") != picture.stem
+            or not re.fullmatch(r"[a-zA-Z0-9_-]+", picture.stem)
+            or not re.fullmatch(r"[0-9a-f]{64}", str(record.get("profile_hash")))):
+        raise Refused("invalid stitched filename or profile")
     problems = []
     if not picture.is_file() or sound_mix.file_hash(picture) != record["file_sha256"]:
         problems.append("this file is not the one stitch.json describes")
@@ -599,8 +713,8 @@ def validate_stitched(picture):
         raise Refused("; ".join(problems))
     keys = {b["beat_id"]: ownership.input_key(b, lock, m, record["profile_hash"], record["engine_hash"]) for b in lock["beats"]}
     if keys != {b["beat_id"]: b["key"] for b in record["beats"]}:
-        problems.append("input keys differ from the keys of this composition and profile")
-    records = {b["beat_id"]: store.find(root, record["profile_hash"], b["key"]) for b in record["beats"]}
+        raise Refused("input keys differ from the keys of this composition and profile")
+    records = {b["beat_id"]: store.find(root, record["profile_hash"], b["key"], touch=False) for b in record["beats"]}
     hashes = {b["beat_id"]: sound_mix.file_hash(store.segment_dir(root, record["profile_hash"], b["key"]) / records[b["beat_id"]]["file"]) for b in record["beats"] if records[b["beat_id"]]}
     problems += stitcher.check_segments(lock, keys, record["profile_hash"], records, hashes)
     for b in record["beats"]:
@@ -643,11 +757,16 @@ def validate_decoded(seen, project=None):
     return len(rows)
 
 
-def accept(project, picture, reviewed_final=True, listed=(), candidate=False):
+def accept(project, picture, reviewed_final=True, listed=(), candidate=False, *, expected=None):
     """Everything that must hold before deliver.py binds this picture. For a reviewed final: a frozen bundle intact, its derivative record if it is one, the complete profile of its spec, and the approval record.
     candidate=True (deliver.py --candidate, prefinal.py only) leaves out the approval record, because there is none yet: prefinal.promote runs approval_of at his click."""
     project = Path(project).resolve()
-    seen = validate_stitched(picture)
+    file = Path(picture).absolute()
+    if reviewed_final or file.parent.parent != store.root_of(project) / "stitched":
+        local_bundle(project, file, candidate=candidate)
+    elif file.resolve() != file:
+        raise Refused("a stitched preview must stay in this project's local beat store")
+    seen = validate_stitched(file)
     record = seen["record"]
     home = seen["root"].parent
     ed = editorial(home)
@@ -659,6 +778,7 @@ def accept(project, picture, reviewed_final=True, listed=(), candidate=False):
         bundle = store.read_json(home / BUNDLE)
         if record["composition_rev"] != bundle["composition_rev"] or record["lock_revision"] != bundle["lock_revision"]:
             raise Refused("this picture is not of its bundle's composition")
+        require_same_voice(project, home)
         frozen_sound = bundle.get("sound_identity") or sound_identity(ed)
         if sound_identity(project) != frozen_sound:
             raise Refused("the project's sound sheet or cue bytes differ from this bundle, so this would deliver the old sound: run final.py build again")
@@ -680,14 +800,37 @@ def accept(project, picture, reviewed_final=True, listed=(), candidate=False):
             raise Refused(f"this bundle is a derivative and its {DERIVATIVE} is gone")
         if sorted(listed) != sorted(swaps):
             raise Refused(f"--source-swap lists {sorted(listed)}, this revision swapped {sorted(swaps)}. Listing a swap does not authorize it: a swap is a derivative revision")
-        now = ownership.load(project)
-        if now is None or now["composition_rev"] != base_rev:
+        now, lock = built(project)
+        if now["composition_rev"] != base_rev or lock["revision"] != base_lock:
             raise Refused(f"the project is not at the approved composition {base_rev[:16]}: go back to it or approve this one")
         seen["approval"] = None if candidate else approval_of(project, base_rev, base_lock)
+        if not candidate and (expected is not None or cut_binding.v3(home_of(project) / "raw")):
+            spec = next((s for s, value in SPECS.items() if value["profile"] == record["profile"]), None)
+            if not spec:
+                raise Refused("unrecognized final profile")
+            identity = evidence.inputs(project, seen["approval"]["approved_file_sha256"], spec)
+            if identity.get("sound") != frozen_sound:
+                raise Refused("sound changed while checking the frozen bundle")
+            if expected is not None and evidence.digest(identity) != expected:
+                raise Refused("the frozen bundle does not match the delivery authorized at launch")
+            seen["delivery_inputs"] = identity
     elif listed:
         raise Refused("listing a swap does not authorize it: a swap is a derivative revision of a reviewed final")
     frames = validate_decoded(seen, ed if reviewed_final else project)  # first: it adds seen["scan"], which the dict below must carry
     return {**seen, "frames": frames, "project": ed if reviewed_final else project, "home": home, "swaps": swaps, "derivative": store.read_json(home / DERIVATIVE) if reviewed_final else None}
+
+
+def recheck_delivery(project, accepted):
+    """Close the gap between the initial bind and publication of a reviewed final."""
+    expected = accepted.get("delivery_inputs")
+    if not expected:
+        return
+    m, lock = built(project)
+    if m["composition_rev"] != expected["composition_rev"] or lock["revision"] != expected["lock_revision"]:
+        raise Refused("the reviewed picture changed during delivery")
+    approval = approval_of(project, m["composition_rev"], lock["revision"])
+    if approval != accepted["approval"] or evidence.inputs(project, expected["file_sha256"], expected["spec"]) != expected:
+        raise Refused("the approval or delivery inputs changed during delivery")
 
 
 # ---- the output check, on the delivered file
@@ -695,7 +838,9 @@ def accept(project, picture, reviewed_final=True, listed=(), candidate=False):
 
 def proxy_of(video, out):
     """gates.py and flash_scan.py are qualified at 1080 wide. Every final frame is kept, so a one-frame flash is still one frame."""
-    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(video), "-vf", "scale=1080:1920:flags=area", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", "-c:a", "copy", str(out)], check=True)
+    if Path(out).exists() or Path(out).is_symlink():
+        raise Refused(f"refusing to overwrite {out}; choose a new base")
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-n", "-i", str(video), "-vf", "scale=1080:1920:flags=area", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", "-c:a", "copy", str(out)], check=True)
     return out
 
 
@@ -705,13 +850,34 @@ def check_delivered(accepted, video):
     video, root, record = Path(video).resolve(), accepted["root"], accepted["record"]
     digest = sound_mix.file_hash(video)
     folder = root / "stitched" / f"{record['profile']}-delivered-{digest[:16]}"
+    if folder.resolve() != folder:
+        raise Refused("redirected output check evidence")
     folder.mkdir(exist_ok=True)
     target = folder / f"{record['profile']}.mp4"
-    if not target.is_file():
-        os.link(video, target)
-    for name in ("ownership.json", "beats.lock.json"):
-        shutil.copy(accepted["picture"].parent / name, folder / name)
-    store.write_json(folder / "stitch.json", {**record, "file": target.name, "file_sha256": digest, "stitched_from": record["file_sha256"]})
+    records = {name: evidence.object_at(accepted["picture"].parent / name) for name in ("ownership.json", "beats.lock.json")}
+    records["stitch.json"] = {**record, "file": target.name, "file_sha256": digest, "stitched_from": record["file_sha256"]}
+    with exclusive(root / ".output-evidence.lock"):
+        if any(path.resolve() != path for path in [target, *(folder / name for name in records)]):
+            raise Refused("redirected output check evidence")
+        for name, value in records.items():
+            if (folder / name).exists() and evidence.object_at(folder / name) != value:
+                raise Refused(f"earlier output check evidence changed, preserving {folder / name}")
+        if not target.exists():
+            # Output checks remain reproducible even if someone later edits the
+            # delivered file in place. Editing this snapshot cannot change out/.
+            private = folder / f".{uuid.uuid4().hex}.copy"
+            try:
+                shutil.copyfile(video, private)
+                if sound_mix.file_hash(private) != digest:
+                    raise Refused("delivery changed while recording output evidence")
+                os.link(private, target)
+            finally:
+                private.unlink(missing_ok=True)
+        elif sound_mix.file_hash(target) != digest:
+            raise Refused("an earlier output check file changed, preserving it")
+        for name, value in records.items():
+            if not (folder / name).exists():
+                store.write_json(folder / name, value)
     # The delivered file is the accepted picture with mastered sound: finish.py copies the picture stream. When its fingerprint
     # says so, the frames accept() decoded a few minutes ago are this file's frames, and they are used instead of a second
     # full decode (at 4K, minutes). Any difference, or no fingerprint, and the file is decoded again as before.

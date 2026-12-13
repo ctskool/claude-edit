@@ -19,9 +19,12 @@ import argparse, json, subprocess, sys
 from pathlib import Path
 import numpy as np
 
-from paths import project_root
-ROOT = project_root()
-MATTE_PY = sys.executable
+ROOT = Path(__file__).resolve().parent.parent
+if __package__:
+    from .paths import runtime_python
+else:
+    from paths import runtime_python
+MATTE_PY = Path(runtime_python(ROOT, "matte"))
 FRAME_W, FRAME_H, HALF = 1080, 1920, 960
 EDGE_GAP = 65  # px the head rises above the card edge, at 1080x1920. Chase picked this look on 1030-2, 2026-11-02
 FACE_LINE = 1440  # a face centre lower than this risks the platforms' caption block (the bottom quarter)

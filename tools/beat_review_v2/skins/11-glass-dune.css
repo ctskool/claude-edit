@@ -26,7 +26,7 @@
 }
 
 body {
-  background: var(--bg) url("/skins/11-glass-dune-bg.png") center / cover fixed no-repeat;
+  background: var(--bg) url("11-glass-dune-bg.png") center / cover fixed no-repeat;
   color: var(--ink);
   font-family: var(--body);
 }

@@ -1,5 +1,6 @@
 """Project and work paths shared by the editing tools."""
 import os
+import sys
 from pathlib import Path
 
 
@@ -16,6 +17,13 @@ def work_folder(edit_id=None, *parts):
     if not result.is_relative_to(base):
         raise ValueError("work folder must stay inside the project's work/")
     return result
+
+
+def runtime_python(root, role):
+    """Resolve the interpreter for the tool being run, without activating any environment."""
+    folder = Path(root).resolve() / {"matte": ".venv-matte", "earshot": "_ext/earshot/.venv"}[role]
+    candidate = folder / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return str(candidate) if candidate.is_file() else sys.executable
 
 
 ROOT = project_root()

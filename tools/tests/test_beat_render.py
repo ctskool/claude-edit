@@ -21,8 +21,6 @@ from unittest import mock
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-NEEDS_FIXTURE = unittest.skipUnless((ROOT / "work/beat-fixture/v2/editorial/beats.lock.json").is_file(),
-                                    "needs work/beat-fixture, the author's 107 s test edit, which does not ship")
 HERE_RENDER = ROOT / "tools" / "beat_render"
 sys.path.insert(0, str(ROOT / "tools" / "beat_render"))
 import lock as beat_lock
@@ -33,7 +31,7 @@ import sentinel
 import stitch as stitcher
 import store
 import tied
-from common import sha
+from common import sha, total_frames
 
 W, H = 54, 96
 
@@ -236,6 +234,22 @@ class StaleFiles(unittest.TestCase):
         before = runner.project_stamp(self.project, m)
         path.write_bytes(b"two two")
         self.assertNotEqual(runner.project_stamp(self.project, m), before)
+
+    def test_stamp_detects_a_replacement_with_the_same_size_and_mtime(self):
+        for rel in ("assets/v.mp4", "assets/a.png", "events.json", "beats.lock.json", "ownership.json", "assets/voice.m4a"):
+            with self.subTest(rel=rel):
+                path = self.project / rel
+                path.write_bytes(b"a")
+                stat = path.stat()
+                before = runner.project_stamp(self.project, {"composition_rev": "r"})
+                path.write_bytes(b"b")
+                os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                self.assertNotEqual(before, runner.project_stamp(self.project, {"composition_rev": "r"}))
+
+    def test_stamp_keeps_sound_design_out_of_the_picture(self):
+        before = runner.project_stamp(self.project, {"composition_rev": "r"})
+        (self.project / "sound.json").write_bytes(b"{}")
+        self.assertEqual(before, runner.project_stamp(self.project, {"composition_rev": "r"}))
 
     def test_stamp_moves_with_a_file(self):
         before = runner.project_stamp(self.project, {"composition_rev": "r"})
@@ -484,11 +498,16 @@ class Decode(unittest.TestCase):
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=30:duration=3", "-vf", "select='not(eq(n,40))'", "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(gap)], check=True)
         self.assertEqual(len(sentinel.scan(gap, 64, 64)[0]), stitcher.probe_video(gap)["packets"])
 
-    @NEEDS_FIXTURE
     def test_a_badly_damaged_file_does_not_hang(self):
         """More stderr than a pipe holds. A pipe nobody read kept ffmpeg alive for good."""
-        source = store.latest(ROOT / "work/beat-fixture/beat", "review")
-        data = bytearray(Path(source["file"]).read_bytes())
+        # Reproducible, self-contained H.264 stream. No dependency on a deleted client project.
+        source = Path(self.dir.name) / "intact.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "testsrc2=size=540x960:rate=30:duration=6", "-an", "-c:v", "libx264",
+                        "-preset", "ultrafast", "-crf", "15", "-movflags", "+faststart", str(source)],
+                       check=True)
+        data = bytearray(source.read_bytes())
+        self.assertGreater(len(data), 600_000)
         for i in range(100000, len(data), 2048):
             data[i] ^= 0xff
         damaged = Path(self.dir.name) / "damaged.mp4"
@@ -1082,13 +1101,14 @@ class NoDeclarations(unittest.TestCase):
                 runner.Run(mock.Mock(project=d, profile="review", workers=1, store=None, inject_fault=None, inject_beats=None, inject_rounds=1, force=False))
 
 
-@NEEDS_FIXTURE
 class StorePath(unittest.TestCase):
     def test_a_relative_store_is_made_absolute(self):
         """ffmpeg reads concat.txt's paths from the tmp folder, so a relative one fails after every segment rendered."""
-        fixture = ROOT / "work/beat-fixture/v2/editorial"
-        with tempfile.TemporaryDirectory(dir=ROOT / "work") as d:
-            relative = os.path.relpath(d, os.getcwd())
+        sys.path.insert(0, str(ROOT))
+        from tools.tests.ivory_fixture import source_project
+        with tempfile.TemporaryDirectory() as d:
+            fixture = source_project(Path(d))
+            relative = os.path.relpath(Path(d) / "beat", os.getcwd())
             run = runner.Run(mock.Mock(project=str(fixture), profile="review", workers=1, store=relative, inject_fault=None, inject_beats=None, inject_rounds=1, force=False))
             self.assertTrue(run.root.is_absolute())
             self.assertTrue(store.segment_dir(run.root, "p", "k").is_absolute())
@@ -1332,7 +1352,9 @@ class Flow(Temp):
         self.order = []
         self.folder = self.root / "stitched" / "review-x"
         self.folder.mkdir()
-        self.record = {"file": "review.mp4", "file_sha256": "s" * 64, "composition_rev": "c", "lock_revision": "l"}
+        self.output = self.folder / "review.mp4"
+        self.output.write_bytes(b"stitched")
+        self.record = {"file": "review.mp4", "file_sha256": hashlib.sha256(b"stitched").hexdigest(), "composition_rev": "c", "lock_revision": "l"}
         run.owner_audit = lambda: self.order.append("audit") or "PASS"
         run.render = lambda tmp, todo: (self.order.append("render"), ([{"round": 0, "beats": todo, "published": todo, "failures": {}}], []))[1]
         run.run_checks = lambda picture, beats: self.order.append("checks") or ({"source": "UNVERIFIED", "output": "UNVERIFIED"}, [])
@@ -1377,6 +1399,89 @@ class Flow(Temp):
         self.assertEqual(store.read_json(self.root / "current.json")["review"]["stitched"], "review-old")
         self.assertEqual(store.read_json(self.root / "last_attempt.json")["review"]["stitched"], "review-x")
         self.assertFalse(self.records()["current_moved"])
+
+    def protect_review(self):
+        store.set_current(self.root, "review", {"stitched": "review-old"}, "UNVERIFIED")
+        self.active = self.root / "approvals" / "active.json"
+        self.active.parent.mkdir(exist_ok=True)
+        store.write_json(self.active, {"file_sha256": "old"})
+
+    def assert_review_untouched(self):
+        self.assertEqual(store.read_json(self.active), {"file_sha256": "old"})
+        self.assertEqual(store.latest(self.root, "review")["stitched"], "review-old")
+
+    def test_queued_job_refuses_new_inputs_before_starting_workers(self):
+        runner.project_stamp.return_value = "moved"
+        with mock.patch.object(runner.qos_watch, "start") as start, mock.patch.object(runner, "draft") as draft:
+            self.assertEqual(runner.locked_main(self.run, mock.Mock(command="draft"), time.perf_counter()), 2)
+        start.assert_not_called()
+        draft.assert_not_called()
+        self.assertFalse((self.root / "run.lock").exists())
+
+    def test_failed_scratch_setup_releases_the_store_for_retry(self):
+        with mock.patch.object(store, "new_tmp", side_effect=OSError("disk full")):
+            self.assertEqual(runner.locked_main(self.run, mock.Mock(command="draft"), time.perf_counter()), 2)
+        self.assertFalse((self.root / "run.lock").exists())
+        store.lock(self.root)
+        store.unlock(self.root)
+
+    def test_inputs_moving_during_checks_do_not_replace_a_review(self):
+        self.protect_review()
+        original = self.run.run_checks
+
+        def checks(*args):
+            result = original(*args)
+            runner.project_stamp.return_value = "changed"
+            return result
+
+        self.run.run_checks = checks
+        self.assertEqual(self.go(), 1)
+        self.assertIn("changed", self.records()["refused"])
+        self.assert_review_untouched()
+
+    def test_review_replaced_during_checks_cannot_be_promoted(self):
+        self.protect_review()
+        original = self.run.run_checks
+
+        def checks(*args):
+            result = original(*args)
+            self.output.write_bytes(b"tampered")
+            return result
+
+        self.run.run_checks = checks
+        self.assertEqual(self.go(), 1)
+        self.assertIn("changed", self.records()["refused"])
+        self.assert_review_untouched()
+
+    def test_missing_picture_during_checks_leaves_the_review_alone(self):
+        self.protect_review()
+        self.run.run_checks = lambda *args: self.output.unlink() or ({"source": "PASS", "output": "PASS"}, [])
+        self.assertEqual(self.go(), 1)
+        self.assertIn("review.mp4", self.records()["refused"])
+        self.assert_review_untouched()
+
+    def test_a_lost_map_invalidates_only_the_receipts_just_written(self):
+        self.protect_review()
+        receipts = [self.folder / f"{i}.jpg.json" for i in range(2)]
+        for path in receipts:
+            path.write_text("{}")
+        self.run.captured_refs = {receipts[0]}
+        with mock.patch.object(runner.ownership, "load", return_value=None):
+            self.assertEqual(self.go(), 1)
+        self.assertFalse(receipts[0].exists())
+        self.assertTrue(receipts[1].exists())
+        self.assert_review_untouched()
+
+    def test_another_profile_does_not_clear_the_review_decision(self):
+        self.protect_review()
+        self.run.profile["name"] = "final"
+        self.assertEqual(self.go(), 0)
+        self.assert_review_untouched()
+
+    def test_new_review_still_retires_the_old_decision(self):
+        self.protect_review()
+        self.assertEqual(self.go(), 0)
+        self.assertFalse(self.active.exists())
 
     def test_under_invalidation_leaves_current_where_it_was_with_clean_checks(self):
         self.assertEqual(self.go(failed=True), 1)
@@ -1454,7 +1559,7 @@ class Flow(Temp):
 
     def reports(self, *rounds):
         """Each run of output.py finds the next of these. rounds: (status, failed_beats)."""
-        report = self.root / "checks" / "c" / f"output-{'s' * 16}.json"
+        report = self.root / "checks" / "c" / f"output-{self.record['file_sha256'][:16]}.json"
         report.parent.mkdir(parents=True)
         rows = iter(rounds)
         calls = []
@@ -1511,6 +1616,26 @@ class Flow(Temp):
                                               {"round": 1, "beats": ["b01"], "published": ["b01"], "failures": {}}], [])
         self.go(("b01", "b02"))
         self.assertEqual(self.records()["retried"], ["b01"])
+
+
+class LockTotal(unittest.TestCase):
+    """plan.json stores N/fps rounded to 6 decimals. That is N frames, not N + 1."""
+    PLAN = {"beats": [{"id": "b1", "start": 0, "end": 20, "layout": "split"}, {"id": "b2", "start": 20, "end": 40.466667, "layout": "split"}]}
+
+    def test_six_decimal_duration_is_n_frames(self):
+        self.assertEqual(total_frames(40.466667, 30), 1214)
+        self.assertEqual(total_frames(40.466667, 60), 2428)
+        self.assertEqual(total_frames(1214 / 30, 30), 1214)
+        lock = beat_lock.derive(self.PLAN, 40.466667, 30)
+        self.assertEqual(lock["total_frames"], 1214)
+        self.assertEqual(lock["beats"][-1]["end_frame"], 1214)
+        self.assertEqual(beat_lock.derive(self.PLAN, 40.466667, 60)["total_frames"], 2428)
+
+    def test_whole_and_part_frames_still_round_up(self):
+        self.assertEqual(total_frames(2, 30), 60)
+        self.assertEqual(total_frames(40.45, 30), 1214)
+        self.assertEqual(total_frames(40.467, 30), 1215)
+        self.assertEqual(total_frames(40.46667, 30), 1214)
 
 
 class QualifyCompare(unittest.TestCase):

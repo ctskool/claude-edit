@@ -12,13 +12,14 @@ import json, math, os, shutil, subprocess, sys, tempfile, threading, time, uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-from pathlib import Path
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from paths import project_root
-ROOT = project_root()
+ROOT = HERE.parent.parent
 sys.path[:0] = [str(HERE), str(ROOT / "tools" / "beat_check"), str(ROOT / "tools" / "beat_render"), str(ROOT / "tools")]
 import look_player
+import edit_evidence as evidence
+import round_files
+import review_marks
+from ledger import history, note_ledger, shown_note, source_reports, source_rows, pending_source
+from edit_files import exclusive, write_text
 import output as checks
 import ownership
 import sound_mix
@@ -42,8 +43,9 @@ def home_of(project):
     return Path(project).resolve().parents[1]
 
 
-def root_of(project):
-    return store.open_store(store.root_of(project))
+def root_of(project, *, create=True):
+    root = store.root_of(project)
+    return store.open_store(root) if create else store.checked_root(root)
 
 
 def rounds_dir(root):
@@ -67,23 +69,34 @@ def composition(project):
 
 def picture(project):
     """The newest stitched picture, as the store names it. A copied store keeps old absolute paths in its entries, so the file comes from the folder name."""
-    root = root_of(project)
-    attempt = store.read_json(root / "last_attempt.json", {}).get(PROFILE)
-    entry = attempt or store.read_json(root / "current.json", {}).get(PROFILE)
-    if not entry:
+    root = root_of(project, create=False)
+    current = evidence.latest(home_of(project))
+    if not current:
         return None
-    folder = root / "stitched" / entry["stitched"]
-    return {"file": str(folder / f"{PROFILE}.mp4"), "file_sha256": entry["file_sha256"], "composition_rev": entry["composition_rev"], "lock_revision": entry["lock_revision"],
-            "status": entry.get("status", "UNVERIFIED"), "source": "last_attempt" if attempt else "current", "stitched": entry["stitched"]}
+    path = round_files.local(root / "stitched" / current["stitched"] / f"{PROFILE}.mp4")
+    return {**current, "file": str(path), "status": current.get("status") or "UNVERIFIED"}
 
 
 def picture_named(root, picture_sha):
     """Any picture this store holds, by its file hash: what a note binds to. None if it never existed."""
+    if not isinstance(picture_sha, str) or len(picture_sha) != 64 or set(picture_sha) - set("0123456789abcdef"):
+        return None
+    current = evidence.latest(Path(root).parent)
+    matches = []
     for folder in (Path(root) / "stitched").glob(f"{PROFILE}-{picture_sha[:16]}*"):
-        record = store.read_json(folder / "stitch.json")
-        if record and record["file_sha256"] == picture_sha:
-            return {"file": str(folder / record["file"]), "file_sha256": picture_sha, "composition_rev": record["composition_rev"], "lock_revision": record["lock_revision"], "stitched": folder.name}
-    return None
+        record = evidence.object_at(round_files.local(folder / "stitch.json"))
+        if record.get("file_sha256") != picture_sha:
+            continue
+        match = {"file": str(round_files.local(folder / f"{PROFILE}.mp4")), "file_sha256": picture_sha,
+                 "composition_rev": record["composition_rev"], "lock_revision": record["lock_revision"], "stitched": folder.name}
+        if current.get("file_sha256") == picture_sha:
+            if current["stitched"] == folder.name and evidence.binds(match, current, active=True):
+                return match
+        else:
+            matches.append(match)
+    if len(matches) > 1:
+        raise ValueError("more than one earlier timeline has those picture bytes. Reload the current picture.")
+    return matches[0] if matches else None
 
 
 def stitched_beats(root, name):
@@ -91,21 +104,6 @@ def stitched_beats(root, name):
 
 
 # ---- findings
-
-
-def source_reports(root, pic):
-    """Every source report of this exact file, oldest first. Each covers its own beats, so the newest word on an event or a check stands."""
-    folder = Path(root) / "checks" / pic["composition_rev"][:16]
-    paths = sorted(folder.glob(f"source-*{pic['file_sha256'][:16]}.json"), key=lambda p: p.stat().st_mtime_ns)
-    return [r for r in (store.read_json(p) for p in paths) if r]
-
-
-def source_rows(reports):
-    events, findings = {}, {}
-    for report in reports:
-        events.update({e["event_id"]: e for e in report.get("events", [])})
-        findings.update({f["check"]: f for f in report.get("findings", [])})
-    return events, findings
 
 
 def finding(check, message, frames=()):
@@ -156,7 +154,7 @@ def silent_look(project, root, pic):
     return baked is None or (not baked["cues"] and not baked["stale"])
 
 
-def findings_of(project, root, pic):
+def findings_of(project, root, pic, *, unverified_items=None):
     """(findings, unverified counts) for a picture, read from its check reports. Waivers apply as they stand now, so a click takes effect without a new check."""
     if project and kind_of(project) == "longform":  # no beat checks for a long-form load: the layout gate and the outside still review ran before he saw it
         return [], {}
@@ -169,7 +167,7 @@ def findings_of(project, root, pic):
     output = store.read_json(Path(root) / "checks" / pic["composition_rev"][:16] / f"output-{pic['file_sha256'][:16]}.json")
     sources = source_reports(root, pic)
     events, source = source_rows(sources)
-    rows, counts = [], {}
+    rows, counts = [], pending_source(events, source)
     if output is None:
         rows.append(finding("output", "the output check has not run on this picture"))
     else:
@@ -180,14 +178,14 @@ def findings_of(project, root, pic):
         rows.append(finding("source", "the source check has not run on this picture"))
     for e in events.values():
         if e["status"] == "FAIL":
-            rows.append(finding(f"source.{e['event_id']}", f"{e['event_id']}: {'; '.join(e.get('problems', []))}", [e["frame"]] if "frame" in e else []))
-        elif e["status"] == "UNVERIFIED":
-            counts[e["kind"]] = counts.get(e["kind"], 0) + 1
+            rows.append(finding(f"source.{e['event_id']}", f"{e['event_id']}: {'; '.join(e.get('problems', []))}", [e["frame"]] if e.get("frame") is not None else []))
+        elif (e["status"] == "UNVERIFIED" and unverified_items is not None
+              and type(e.get("frame")) is int and e["frame"] >= 0):
+            message = "; ".join(e.get("problems", [])) or e.get("kind", "source")
+            unverified_items.append({"id": e["event_id"], "frame": e["frame"], "message": message[:400]})
     for f in source.values():
         if f["status"] == "FAIL":
             rows.append(finding(f"source.{f['check']}", f["message"]))
-        elif f["status"] == "UNVERIFIED":
-            counts[f["check"]] = counts.get(f["check"], 0) + 1
     seen = {}
     for row in rows:
         already = row.pop("already", False)
@@ -199,6 +197,10 @@ def findings_of(project, root, pic):
 def blocking(project, root, pic):
     """What stops this picture being approved. A run can fail a picture on grounds no report holds, such as a touched beat invalidate missed, and that fails closed."""
     rows, _ = findings_of(project, root, pic)
+    return blocking_rows(rows, pic)
+
+
+def blocking_rows(rows, pic):
     left = [f for f in rows if not f["waived"]]
     if pic.get("status") == "FAIL" and not rows:
         left.append(finding("run", "the run failed this picture and no check report says why: see beat/changes"))
@@ -244,9 +246,45 @@ def start_still(video, frame, out):
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+def _note_intent(note):
+    """Compare only what the viewer sent. A retry may arrive after a round or a new sheet."""
+    scope = note.get("scope", "frame")
+    intent = [(note.get("text") or "").strip(), scope, note.get("picture_sha")]
+    if scope != "video":
+        intent.append(note.get("frame"))
+    if scope == "sound":
+        intent.extend([note.get("cue_index"), note.get("sheet_identity")])
+    return sha(intent)
+
+
 def add_note(project, note):
-    """Binds a note to the picture it was made on and appends it. The still is made in the background. A note on an older picture is kept and flagged, and no round picks it up."""
+    """One append per browser submission. Legacy callers may omit request_id."""
+    request = note.get("request_id")
+    if request is not None and (not isinstance(request, str) or not request.strip() or len(request) > 128):
+        raise ValueError("invalid note request ID")
+    if not isinstance(note.get("text"), str):
+        raise ValueError("a note needs text")
     root = root_of(project)
+    with writing, exclusive(home_of(project) / ".review-servers" / "notes.lock"):
+        path = notes_path(project)
+        prior = path.read_bytes().decode("utf8") if path.is_file() else ""
+        if request is not None:
+            for line in reversed(prior.splitlines()):
+                if not line.strip():
+                    continue
+                stored = json.loads(line)
+                if stored.get("request_id") != request:
+                    continue
+                if _note_intent(note) != _note_intent(stored):
+                    raise RuntimeError("This request ID belongs to a different note. No change saved.")
+                # A retry must not clear a later approval or resurrect a dropped/closed note.
+                shown = notes_shown(project, root, picture(project), sound_view(project))
+                return next(n for n in shown if n["id"] == stored["id"])
+        return _append_note(project, note, root, prior)
+
+
+def _append_note(project, note, root, prior):
+    """Bind to the picture. A note on an older picture is kept and flagged."""
     text, scope, frame, picture_sha = (note.get("text") or "").strip(), note.get("scope", "frame"), note.get("frame"), note.get("picture_sha")
     if not text:
         raise ValueError("a note needs text")
@@ -277,8 +315,11 @@ def add_note(project, note):
                    beat_id=next(b["beat_id"] for b in lock["beats"] if b["start_frame"] <= frame < b["end_frame"]))
         if not still.is_file():
             start_still(pic["file"], frame, still)
-    with writing, open(notes_path(project), "a", encoding="utf8", newline="\n") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    if note.get("request_id") is not None:
+        row["request_id"] = note["request_id"]
+    if prior and not prior.endswith("\n"):
+        prior += "\n"
+    write_text(notes_path(project), prior + json.dumps(row, ensure_ascii=False) + "\n", durable=True)
     if scope != "sound" and store.read_json(approval.approvals(root) / "active.json", {}).get("file_sha256") == picture_sha:
         approval.clear(root)  # he is still changing it. The record stands, so approving again needs no second render
     return shown_note(root, row, NO_NOTES, None)
@@ -288,45 +329,6 @@ def dropped_path(project):
     return home_of(project) / "dropped_notes.json"
 
 
-def note_ledger(project, root):
-    """What the rounds on the head's line did to their notes. A round go_back left behind did nothing to this picture, so what it did reads as undone, and what it left undone says nothing."""
-    rounds = {r["n"]: r for r in all_rounds(root)}
-    n = store.read_json(rounds_dir(root) / "head.json", {}).get("n")
-    line = []
-    while n in rounds:
-        line.append(n)
-        n = rounds[n]["parent"]
-    done, held = set(), {}
-    for r in (rounds[i] for i in reversed(line)):
-        done |= set(r.get("note_ids", []))
-        held.update(r.get("not_done", {}))
-    dropped = {row["id"] for row in store.read_json(dropped_path(project), [])}
-    undone_at = {}
-    for r in rounds.values():
-        if r["n"] not in line:
-            for i in r.get("note_ids", []):
-                undone_at[i] = max(undone_at.get(i, -1), r["n"])
-    # Explicit adoption after a go-back may carry a note as not_done. Earlier adoption must not undo a later go-back's flag.
-    adopted = {i for n in line for i in rounds[n].get("adopted_note_ids", []) if n > undone_at.get(i, -1)}
-    frozen = set(store.read_json(rounds_dir(root) / "frozen.json", {}).get("note_ids", []))
-    # Sound outcomes are independent of the picture head and never take a snapshot.
-    for outcome in store.read_json(home_of(project) / "sound_rounds.json", []):
-        done.update(outcome["done"])
-        held.update(outcome["not_done"])
-    return {"done": done - dropped, "held": {i: why for i, why in held.items() if i not in done | dropped}, "undone": set(undone_at) - done - dropped - adopted, "dropped": dropped, "frozen": frozen - done - dropped}
-
-
-def shown_note(root, row, ledger, newest):
-    """A stored row plus what is true of it now. older_picture means no round picks it up without asking him: left on an older picture, or undone by going back. A note left undone is carried, whatever picture it was left on."""
-    still = Path(root) / row["still"] if row.get("still") else None
-    i = row["id"]
-    closed = i in ledger["done"] or i in ledger["dropped"]
-    held = ledger["held"].get(i)
-    undone = i in ledger["undone"]
-    return {**row, "still": str(still) if still else None, "still_ready": bool(still and still.is_file()), "closed": closed, "dropped": i in ledger["dropped"], "not_done": held, "undone": undone,
-            "older_picture": row["older_picture"] if newest is None else (not closed and i not in ledger.get("frozen", set()) and (undone or (row["picture_sha"] != newest and held is None)))}
-
-
 def open_notes(project, root, pic):
     """Notes a round still owes on this picture, which hold approval. One on an older picture is flagged and no round picks it up, so it cannot hold approval forever."""
     ledger = note_ledger(project, root)
@@ -334,15 +336,31 @@ def open_notes(project, root, pic):
     return [n for n in rows if n.get("scope") != "sound" and not n["closed"] and not n["older_picture"]]
 
 
-def sound_notes(project):
-    """Open sound notes, including ones left on an older picture or sheet."""
-    return [n for n in state(project)["notes"] if n.get("scope") == "sound" and not n["closed"]]
+def notes_shown(project, root, pic, sound):
+    """Every note as the player shows it. Sound notes also say whether they were left on an older picture or sheet."""
+    ledger = note_ledger(project, root)
+    notes = [shown_note(root, n, ledger, pic["file_sha256"] if pic else None) for n in read_notes(project)]
+    for note in notes:
+        if note.get("scope") == "sound":
+            note.update(older_picture=bool(pic and note["picture_sha"] != pic["file_sha256"]),
+                        older_sheet=note.get("sheet_identity") != sound.get("identity"))
+    return notes
+
+
+def sound_notes(project, *, sound=None):
+    """Open sound notes, including ones left on an older picture or sheet.
+    Never through state(): state() asks approval.status, which asks autofinal.sound_ready, which asks this (an endless loop once an approved kit short has a sheet)."""
+    project = Path(project).resolve()
+    if sound is None:
+        sound = sound_view(project)
+    notes = notes_shown(project, store.root_of(project), picture(project), sound)
+    return [n for n in notes if n.get("scope") == "sound" and not n["closed"]]
 
 
 def close_sound(project, done=(), not_done=None):
     """Record only the listed sound outcomes. No picture round, freeze or snapshot."""
     done, not_done = list(done), dict(not_done or {})
-    with writing:
+    with writing, exclusive(home_of(project) / ".review-servers" / "notes.lock"):
         ids = {n["id"] for n in sound_notes(project)}
         if set(done) & set(not_done):
             raise ValueError("a note cannot be both done and not done")
@@ -352,7 +370,7 @@ def close_sound(project, done=(), not_done=None):
             raise ValueError("a note left undone needs a reason")
         record = {"done": done, "not_done": not_done, "created": now()}
         path = home_of(project) / "sound_rounds.json"
-        store.write_json(path, store.read_json(path, []) + [record])
+        store.write_json(path, evidence.read(path, []) + [record])
     return record
 
 
@@ -361,12 +379,17 @@ def drop_note(project, note_id):
     if not any(n["id"] == note_id for n in read_notes(project)):
         raise ValueError(f"no note {note_id}")
     path = dropped_path(project)
-    with writing:
-        store.write_json(path, store.read_json(path, []) + [{"id": note_id, "by": "chase", "created": now()}])
+    with writing, exclusive(home_of(project) / ".review-servers" / "notes.lock"):
+        store.write_json(path, evidence.read(path, []) + [{"id": note_id, "by": "chase", "created": now()}])
     return {"id": note_id, "dropped": True}
 
 
 def freeze(project, adopt=()):
+    with exclusive(root_of(project) / ".rounds.lock"):
+        return _freeze(project, adopt)
+
+
+def _freeze(project, adopt=()):
     """The one acknowledged set for a round: every open note on the newest picture, plus any an earlier round left undone. A note added after this waits for the next round, and by then it is on an older picture, so it is flagged.
     adopt includes flagged ids only after Chase asks for them. A resumed freeze after rendering keeps the existing set. Takes the first round's snapshot if there is none, because this is the last moment the sources are still that picture."""
     root = root_of(project)
@@ -374,8 +397,10 @@ def freeze(project, adopt=()):
     if pic is None:
         raise ValueError("no picture yet")
     if not all_rounds(root):
-        close_round(project)
-    frozen = store.read_json(rounds_dir(root) / "frozen.json")
+        _close_round(project)
+    frozen = evidence.read(rounds_dir(root) / "frozen.json")
+    if frozen and frozen.get("style", Path(project).name) != Path(project).name:
+        raise ValueError("the open note round belongs to another style")
     ledger = note_ledger(project, root)
     rows = [n for n in (shown_note(root, n, ledger, pic["file_sha256"]) for n in read_notes(project)) if n.get("scope") != "sound" and not n["closed"]]
     adopt = set(adopt)
@@ -391,7 +416,7 @@ def freeze(project, adopt=()):
     flagged = [n for n in rows if n["older_picture"] and n["id"] not in adopt]
     rev = sha({"picture": pic["file_sha256"], "notes": [n["id"] for n in notes]})[:16]
     adopted = sorted(adopt | set((frozen or {}).get("adopted_note_ids", [])))
-    store.write_json(rounds_dir(root) / "frozen.json", {"notes_rev": rev, "note_ids": [n["id"] for n in notes], "adopted_note_ids": adopted, "picture_sha": pic["file_sha256"], "created": now()})
+    store.write_json(rounds_dir(root) / "frozen.json", {"style": Path(project).name, "notes_rev": rev, "note_ids": [n["id"] for n in notes], "adopted_note_ids": adopted, "picture_sha": pic["file_sha256"], "created": now()})
     if notes:
         approval.clear(root)
     return {"notes_rev": rev, "notes": notes, "flagged": flagged}
@@ -410,12 +435,14 @@ def files_of(project):
 
 def snapshot(project, root):
     """Hashes every file and keeps the bytes of any not held yet. Real copies, so a later write to the project cannot reach a round."""
-    blobs = rounds_dir(root) / "blobs"
+    blobs = round_files.local(rounds_dir(root) / "blobs")
     blobs.mkdir(exist_ok=True)
     manifest = {}
     for rel, path in files_of(project).items():
+        if round_files.destination(project, rel, HOME) != round_files.local(path):
+            raise ValueError(f"foreign path in snapshot: {rel}")
         h = manifest[rel] = sound_mix.file_hash(path)
-        if not (blobs / h).is_file():
+        if not round_files.local(blobs / h).is_file() or sound_mix.file_hash(blobs / h) != h:
             tmp = blobs / f"{h}.{uuid.uuid4().hex}"
             shutil.copyfile(path, tmp)
             if sound_mix.file_hash(tmp) != h:
@@ -427,36 +454,17 @@ def snapshot(project, root):
 
 def restore(project, root, manifest):
     """Makes the project these exact files. Returns what it wrote and what it removed. Refuses before touching anything if a byte is missing."""
-    blobs = rounds_dir(root) / "blobs"
-    missing = [rel for rel, h in manifest.items() if not (blobs / h).is_file()]
-    if missing:
-        raise ValueError(f"this round has lost {missing[:4]}")
-    project = Path(project).resolve()
-    held = files_of(project)
-    wrote, removed = [], []
-    for rel, h in manifest.items():
-        path = held.get(rel) or (home_of(project) / rel[5:] if rel.startswith("home/") else project / rel)
-        if rel in held and sound_mix.file_hash(path) == h:
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
-        shutil.copyfile(blobs / h, tmp)
-        os.replace(tmp, path)
-        wrote.append(rel)
-    for rel, path in held.items():
-        if rel not in manifest:
-            path.unlink()
-            removed.append(rel)
-    return wrote, removed
+    with round_files.replacement(project, root, manifest, files_of(project), HOME) as result:
+        return result
 
 
 def all_rounds(root):
-    return [r for r in (store.read_json(p) for p in sorted(rounds_dir(root).glob("[0-9][0-9][0-9][0-9].json"))) if r]
+    return list(history(root)[0].values())
 
 
 def head_of(root):
-    n = store.read_json(rounds_dir(root) / "head.json", {}).get("n")
-    return store.read_json(rounds_dir(root) / f"{n:04d}.json") if n is not None else None
+    rounds, n = history(root)
+    return rounds.get(n)
 
 
 def set_head(root, n):
@@ -476,6 +484,12 @@ def public_round(r):
 
 
 def close_round(project, done=(), not_done=None):
+    root = root_of(project)
+    with exclusive(root / ".rounds.lock"):
+        return _close_round(project, done, not_done)
+
+
+def _close_round(project, done=(), not_done=None):
     """Snapshots this round after a change. Refuses unless the project is the newest picture, because a round that does not rebuild its picture is no restore point.
     done is the frozen note ids this round did, and not_done maps the ones it did not to why. A frozen note it names in neither stays open too: only a round's word closes a note.
     Returns the round. Closing again with nothing new returns the same one."""
@@ -488,12 +502,17 @@ def close_round(project, done=(), not_done=None):
     if m is None or m["composition_rev"] != pic["composition_rev"]:
         raise ValueError("the project is not the newest picture: run run.py change first (a hand-built look: its spec's `player` command)")
     head = head_of(root)
-    frozen = store.read_json(rounds_dir(root) / "frozen.json")
+    if head and head.get("style", project.name) != project.name:
+        head = None
+    frozen = evidence.read(rounds_dir(root) / "frozen.json")
+    if frozen and frozen.get("style", Path(project).name) != Path(project).name:
+        raise ValueError("the open note round belongs to another style")
     done, not_done, ids = list(done), dict(not_done or {}), frozen["note_ids"] if frozen else []
     strays = [i for i in [*done, *not_done] if i not in ids]
     if strays:
         raise ValueError(f"not in this round's frozen notes: {strays[:4]}")
-    if head and head["picture_sha"] == pic["file_sha256"] and head["composition_rev"] == pic["composition_rev"] and not frozen:
+    if (head and head["picture_sha"] == pic["file_sha256"] and head["composition_rev"] == pic["composition_rev"]
+            and head["lock_revision"] == pic["lock_revision"] and not frozen):
         return public_round(head)
     if set(done) & set(not_done):
         raise ValueError(f"a note cannot be both done and not done: {sorted(set(done) & set(not_done))[:4]}")
@@ -502,10 +521,15 @@ def close_round(project, done=(), not_done=None):
     not_done = {**{i: NOT_SAID for i in ids if i not in done}, **not_done}
     entry = store.read_json(root / ("last_attempt.json" if pic["source"] == "last_attempt" else "current.json"))[PROFILE]
     n = max((r["n"] for r in all_rounds(root)), default=-1) + 1
+    if n > 9999:
+        raise ValueError("no free four-digit review round number")
     record = {"n": n, "parent": head["n"] if head else None, "picture_sha": pic["file_sha256"], "composition_rev": pic["composition_rev"], "lock_revision": pic["lock_revision"],
               "stitched": pic["stitched"], "source": pic["source"], "entry": {**entry, "file": pic["file"]}, "status": pic["status"],
               "changed_beats": changed_since(root, pic["stitched"], head["stitched"] if head else None),
               "notes_rev": frozen["notes_rev"] if frozen else None, "note_ids": done, "not_done": not_done, "adopted_note_ids": (frozen or {}).get("adopted_note_ids", []), "manifest": snapshot(project, root), "created": now()}
+    record.update(schema=3, style=project.name, manifest_digest=evidence.digest(record["manifest"]))
+    if picture(project) != pic:
+        raise ValueError("the picture changed while saving this round. Check before retrying.")
     store.write_json(rounds_dir(root) / f"{n:04d}.json", record)
     set_head(root, n)
     (rounds_dir(root) / "frozen.json").unlink(missing_ok=True)
@@ -517,31 +541,56 @@ def close_round(project, done=(), not_done=None):
 
 
 def go_back(project, n):
+    if type(n) is not int or n < 0:
+        raise ValueError("use a non-negative round number")
+    project = round_files.local(project)
+    with exclusive(root_of(project) / ".rounds.lock"):
+        return _go_back(project, n)
+
+
+def _go_back(project, n):
     """A real restore: sources, plan, beat map, ownership map and the picture, so the next change builds from that round. Rounds after it stay, and what was here is kept in rounds/left-*.json.
     Takes the store's run lock, so it cannot land under a render. After it, run.py change renders 0 and stitches the same file. Clears approval."""
     project = Path(project).resolve()
     root = root_of(project)
-    round_ = store.read_json(rounds_dir(root) / f"{n:04d}.json")
+    round_ = history(root)[0].get(n)
     if round_ is None:
         raise ValueError(f"no round {n}")
-    video = root / "stitched" / round_["stitched"] / f"{PROFILE}.mp4"
+    if round_.get("n") != n:
+        raise ValueError("the round and its file name disagree")
+    video = round_files.confirm_round(project, root, round_)
     if not video.is_file() or sound_mix.file_hash(video) != round_["picture_sha"]:
         raise ValueError(f"round {n}'s picture is gone or changed: {video}")
     store.lock(root)
     try:
-        store.write_json(rounds_dir(root) / f"left-{uuid.uuid4().hex[:12]}.json", {"created": now(), "head": (head_of(root) or {}).get("n"), "manifest": snapshot(project, root)})
-        wrote, removed = restore(project, root, round_["manifest"])
-        attempts = store.read_json(root / "last_attempt.json", {})
-        attempts.pop(PROFILE, None)
-        entry = {**round_["entry"], "file": str(video)}
-        if round_["source"] == "last_attempt":
-            attempts[PROFILE] = entry
-        else:
-            store.write_json(root / "current.json", {**store.read_json(root / "current.json", {}), PROFILE: entry})
-        store.write_json(root / "last_attempt.json", attempts)
-        set_head(root, n)
-        (rounds_dir(root) / "frozen.json").unlink(missing_ok=True)
-        approval.clear(root)
+        before = snapshot(project, root)
+        left = {"created": now(), "style": project.name, "head": (head_of(root) or {}).get("n"),
+                "manifest": before, "manifest_digest": evidence.digest(before)}
+        store.write_json(rounds_dir(root) / f"left-{uuid.uuid4().hex[:12]}.json", left)
+        pointers = [root / "current.json", root / "last_attempt.json", rounds_dir(root) / "head.json",
+                    rounds_dir(root) / "frozen.json"]
+        previous = {path: evidence.read(path) for path in pointers}
+        with round_files.replacement(project, root, round_["manifest"], files_of(project), HOME) as changes:
+            wrote, removed = changes
+            try:
+                attempts = dict(previous[pointers[1]] or {})
+                attempts.pop(PROFILE, None)
+                entry = {**round_["entry"], "file": str(video)}
+                if round_["source"] == "last_attempt":
+                    attempts[PROFILE] = entry
+                else:
+                    store.write_json(pointers[0], {**(previous[pointers[0]] or {}), PROFILE: entry})
+                store.write_json(pointers[1], attempts)
+                set_head(root, n)
+                pointers[3].unlink(missing_ok=True)
+                approval.clear(root)
+            except BaseException:
+                for path, data in previous.items():
+                    if data is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        store.write_json(path, data)
+                raise
     finally:
         store.unlock(root)
     return {"n": n, "picture_sha": round_["picture_sha"], "composition_rev": round_["composition_rev"], "wrote": wrote, "removed": removed}
@@ -570,27 +619,59 @@ def waive(project, finding_id, why):
     keys = {b["beat_id"]: b["key"] for b in beats if any(b["start_frame"] <= f < b["end_frame"] for f in row["frames"])}
     waiver = {"check": row["check"], "frames": row["frames"], "why": why.strip(), "by": "chase", "picture_sha": pic["file_sha256"], "composition_rev": pic["composition_rev"], "profile": PROFILE, "keys": keys, "created": now()}
     path = home_of(project) / "waivers.json"
-    with writing:
-        store.write_json(path, store.read_json(path, []) + [waiver])
+    with writing, exclusive(home_of(project) / ".review-servers" / "waivers.lock"):
+        if picture(project) != pic:
+            raise ValueError("the picture changed before the waiver was saved")
+        store.write_json(path, evidence.read(path, []) + [waiver])
     return waiver
 
 
 # ---- state
 
 
+def baked_view(project):
+    """A look project (sky, blueprint: look_player's marker) mixes its SOUNDS into the picture itself; its build lists them in
+    sound.txt ("  t name job voice -21.0 dB  (why)"). Shown as baked: no listening preview, the picture already carries them.
+    V3 checks the bound audio bytes. The timestamp fallback is for legacy markers only."""
+    txt = Path(project) / "sound.txt"
+    marker = look_player.marker(project)
+    if not marker or not txt.is_file():
+        return None
+    cues = []
+    for line in txt.read_text(encoding="utf-8").splitlines():
+        parts = line.split(None, 6)
+        if len(parts) == 7 and parts[3] == "voice":
+            cues.append({"index": len(cues), "t": float(parts[0]), "name": parts[1], "job": parts[2], "event": parts[6].strip("()"), "gain_db": None})
+    pic = picture(project)
+    if "audio_inputs" in marker:
+        # A revision can return to a byte-identical historical review, whose timestamp stays old.
+        stale = (not pic or not Path(pic["file"]).is_file() or pic["composition_rev"] != marker["composition_rev"]
+                 or look_player.composition(project, verify=False) != marker)
+    else:
+        stale = bool(pic) and txt.stat().st_mtime > Path(pic["file"]).stat().st_mtime
+    for cue in cues:
+        cue["stale"] = stale
+    return {"present": True, "baked": True, "identity": sha({"cues": cues, "picture": pic["file_sha256"] if pic else None}), "cues": cues, "stale": stale}
+
+
 def sound_view(project):
     """Sheet cues at t (not the attack offset at), with stale's revision/event rules."""
     if not (Path(project) / "sound.json").is_file():
-        return {"present": False, "identity": None, "cues": []}
+        return baked_view(project) or {"present": False, "identity": None, "cues": []}
     try:
-        sheet = sound_mix.sheet_of(project)
+        sheet_bytes = (Path(project) / "sound.json").read_bytes()
+        sheet = json.loads(sheet_bytes)
+        if (not isinstance(sheet, dict) or not isinstance(sheet.get("cues"), list)
+                or any(not isinstance(cue, dict) for cue in sheet["cues"])):
+            raise ValueError("sound.json needs a list of cues")
         identity, error = None, None
         try:
-            identity = sha(sound_mix.sound_identity(project))
+            identity = sha(sound_mix.sound_identity(project, sheet_bytes=sheet_bytes))
         except (ValueError, KeyError, TypeError, OSError) as e:
             error = str(e)  # keep the cues visible even when one of their files is missing
         changed = sheet.get("picture_rev") != sound_mix.picture_rev(project)
-        events = sound_mix.events_of(sound_mix.plan_of(project))
+        plan = sound_mix.plan_of(project)
+        events = sound_mix.events_of(plan)
         cues = []
         for i, cue in enumerate(sheet["cues"]):
             eid = cue.get("event_id", "missing")
@@ -601,6 +682,10 @@ def sound_view(project):
                          "gain_db": round(20 * math.log10(gain), 1) if gain > 0 else None,
                          "stale": changed or moved or unconfirmed})
         result = {"present": True, "identity": identity, "cues": cues, "stale": changed}
+        if sheet.get("silences") is not None:
+            result["silences"] = sound_mix.quiet_events(sheet, plan)
+        if not cues and not str(sheet.get("empty_reason") or "").strip():
+            error = "an intentionally silent cue track needs empty_reason"
         if error:
             result["error"] = error
         return result
@@ -608,45 +693,58 @@ def sound_view(project):
         return {"present": True, "identity": None, "cues": [], "error": str(e)}
 
 
-def sound_preview(project, picture_sha, sheet_identity):
-    """Listening derivative only. Stream copy picture; never publish to any picture store entry."""
+def sound_preview(project, picture_sha, sheet_identity, *, voice_only=False):
+    """Listen to the delivery master on the reviewed pixels. No picture-store writes."""
+    import finish
+    import listening
+    from sound_audition import video_fingerprint
+
     project = Path(project).resolve()
-    pic = picture(project)
-    def unchanged():
-        return (pic and pic["file_sha256"] == picture_sha
-                and sound_mix.file_hash(pic["file"]) == picture_sha
-                and sha(sound_mix.sound_identity(project)) == sheet_identity)
-    if not unchanged():
-        raise ValueError("picture or sound sheet changed; request a new listening preview")
-    folder = root_of(project) / "sound-preview"
-    folder.mkdir(exist_ok=True)
-    target = folder / f"{picture_sha[:16]}-{sheet_identity[:16]}.mp4"
-    if target.is_file():
+
+    def inputs():
+        pic = picture(project)
+        if (not pic or pic.get("file_sha256") != picture_sha
+                or sound_mix.file_hash(pic["file"]) != picture_sha
+                or sha(sound_mix.sound_identity(project)) != sheet_identity):
+            raise ValueError("picture or sound sheet changed; request a new listening preview")
+        return pic["file"], listening.inputs(project, picture_sha, None if voice_only else sheet_identity)
+
+    src, binding = inputs()
+    target = listening.target(project, binding, create=True)
+    if listening.read(target, binding):
         return str(target)
-    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         audio, movie = Path(tmp) / "mix.wav", Path(tmp) / "preview.mp4"
-        sound_mix.mix(str(project), str(audio))
-        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", pic["file"], "-i", str(audio),
-                            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(movie)],
-                           capture_output=True, text=True, timeout=180)
-        if r.returncode:
-            raise ValueError(f"listening preview failed: {r.stderr[-800:]}")
-        if not unchanged():
-            raise ValueError("picture or sound sheet changed during the preview build; try again")
-        os.replace(movie, target)
+        local, reference = listening.snapshot(project, src, binding, tmp)
+        if voice_only:
+            sound_mix.mix(str(local), str(audio), voice_only=True)
+        else:
+            sound_mix.mix(str(local), str(audio))
+        finish.loudnorm(audio, movie, picture=reference)
+        finish.check_timing(movie)
+        if video_fingerprint(reference) != video_fingerprint(movie):
+            raise ValueError("timed video packets changed in the listening preview")
+        try:
+            if inputs() != (src, binding):
+                raise ValueError("different voice or timing")
+        except (OSError, ValueError) as exc:
+            raise ValueError("picture or sound sheet changed during the preview build; try again") from exc
+        listening.save(target, binding, audio, movie)
     return str(target)
 
 
 def state(project):
     """Everything the player shows. Reads only."""
     project = Path(project).resolve()
-    root = root_of(project)
-    pic = picture(project)
+    root = store.root_of(project)
+    pic = picture(project)  # validates store paths without creating the store
     head = head_of(root)
     rounds = all_rounds(root)
     lock = store.read_json(root / "stitched" / pic["stitched"] / "beats.lock.json", {}) if pic else store.read_json(project / "beats.lock.json", {})
+    items = []
     if pic:
-        rows, unverified = findings_of(project, root, pic)
+        rows, unverified = findings_of(project, root, pic, unverified_items=items)
         base = head["stitched"] if head and head["picture_sha"] != pic["file_sha256"] else next((r["stitched"] for r in rounds if head and r["n"] == head["parent"]), None)
         changed = set(changed_since(root, pic["stitched"], base))
     else:
@@ -655,25 +753,33 @@ def state(project):
     fps = lock.get("fps")
     beats = [{"id": b["beat_id"], "start_frame": b["start_frame"], "end_frame": b["end_frame"], "start": round(b["start_frame"] / fps, 3), "end": round(b["end_frame"] / fps, 3),
               "script": say.get(b["beat_id"], {}).get("say", ""), "layout": b["layout"], "changed": b["beat_id"] in changed} for b in lock.get("beats", [])]
-    ledger = note_ledger(project, root)
     sound = sound_view(project)
-    notes = [shown_note(root, n, ledger, pic["file_sha256"] if pic else None) for n in read_notes(project)]
-    for note in notes:
-        if note.get("scope") == "sound":
-            note.update(older_picture=bool(pic and note["picture_sha"] != pic["file_sha256"]),
-                        older_sheet=note.get("sheet_identity") != sound.get("identity"))
+    if pic and sound.get("identity") and not any(sound.get(k) for k in ("baked", "stale", "error")):
+        import listening
+        try:
+            binding = listening.inputs(project, pic["file_sha256"], sound["identity"])
+            sound["listening"] = {"mix": sha(binding), "voice": sha({**binding, "sound": None})}
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            sound["error"] = f"Listening input unavailable: {exc}"
+    notes = notes_shown(project, root, pic, sound)
+    decision = approval.status(project)
+    if picture(project) != pic:
+        raise ValueError("the review changed during inspection, reload the player")
     return {"picture": {k: pic[k] for k in ("file", "file_sha256", "composition_rev", "lock_revision", "status", "source")} if pic else None,
-            "approvable": bool(pic) and not blocking(project, root, pic), "findings": rows, "unverified": unverified, "fps": fps, "frames": lock.get("total_frames"), "beats": beats,
+            "approvable": bool(pic) and not blocking_rows(rows, pic), "findings": rows, "unverified": unverified,
+            "unverified_items": sorted(items, key=lambda item: item["frame"]),
+            "fps": fps, "frames": lock.get("total_frames"), "beats": beats,
+            "highlights": review_marks.read(root, pic, lock.get("total_frames"), fps),
             "rounds": [public_round(r) for r in rounds], "head": head["n"] if head else None,
-            "notes": notes, "sound": sound, "approval": approval.status(project)}
+            "notes": notes, "sound": sound, "approval": decision}
 
 
 # ---- approval
 
 
-def approve(project, picture_sha):
+def approve(project, picture_sha, *, expected_sound=None, expected_mix=None):
     """Starts the approval check in its own process and returns its state. Refuses a picture that is not the newest, that does not match the project, or that has a FAIL not fixed or waived."""
-    return approval.start(project, picture_sha)
+    return approval.start(project, picture_sha, expected_sound=expected_sound, expected_mix=expected_mix)
 
 
 def approval_status(project):

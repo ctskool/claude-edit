@@ -1,6 +1,6 @@
 """Cut review page: Chase listens to the tight cut and moves joins by ear, before any picture is rendered.
 
-  python tools/cut_review/server.py work/<id>/raw [--no-render]      (PORT, default 4765)
+  python tools/cut_review/server.py work/<id>/raw [--no-render] [--port 0]  (share the entire printed URL)
 
 Needs rawcut.py session, transcribe and cut to have run in that folder. The page plays the cut's sound straight from
 a48.wav through the current keeps, so a moved join is heard at once and nothing is encoded while he works. Approve
@@ -19,25 +19,46 @@ import subprocess
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import core  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.cut_review import core  # noqa: E402
+from tools.review_server import discard_rejected_post, launch  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 RAWCUT = HERE.parent / "rawcut.py"
 
 
+class StaleCut(ValueError):
+    pass
+
+
+def cut_revision(directory):
+    # Detect rawcut re-cutting this project or another tool editing its ledger.
+    stamps = []
+    for name in ("session.json", "a48.wav", "words.json", "drops.json", "edl.json", "cut_review.json",
+                 "cut_words.json", "cuts.json", "edl.auto.json", "cut_words.auto.json", "cuts.auto.json"):
+        try:
+            stat = os.stat(os.path.join(directory, name))
+            stamps.append((stat.st_mtime_ns, stat.st_size, stat.st_ino))
+        except FileNotFoundError:
+            stamps.append(None)
+    return stamps
+
+
 class Review:
-    def __init__(self, d, render=True, draft=True):
-        self.d = os.path.abspath(d); self.lock = threading.Lock(); self.v = 1; self.auto_render = render
+    def __init__(self, d, render=True, draft=True, show=True):
+        self.d = str(Path(d).resolve()); self.lock = threading.RLock(); self.v = 1; self.auto_render = render; self.show = show
         self.draft = None; self.draft_log = None
+        self.closed = False
+        self.revision = cut_revision(self.d)
         self.st = core.load_state(self.d); self.A = core.open_audio(self.d)
         self.words = core.rawcut.load(self.d, "words.json", [])
         self.peaks = core.peaks(self.A)
+        self.check_revision()
         self.proc = None; self.render = {"state": "idle", "secs": 0, "note": ""}
         S = self.st["S"]; self.video = [dict(v, ready=False) for v in core.video_sources(S)]
 
@@ -54,11 +75,23 @@ class Review:
         """The machine's cut, rendered while he listens: nothing to do when the files on disk already are this cut."""
         E = core.rawcut.load(self.d, "edl.json"); done = core.rawcut.load(self.d, "rendered.json")
         with self.lock:
-            if self.proc or self.draft or (done and done.get("keeps") == E["keeps"]):
+            if self.closed or self.proc or self.draft or self.revision != cut_revision(self.d):
+                return
+            if core.cut_binding.current_render(self.d, E, done):
                 return
             self.draft_log = open(os.path.join(self.d, "draft.log"), "w", encoding="utf-8")
             self.draft = subprocess.Popen([sys.executable, str(RAWCUT), "render", self.d, "--draft", "--low"],
                                           stdout=self.draft_log, stderr=subprocess.STDOUT)
+
+    def check_revision(self):
+        if self.closed or cut_revision(self.d) != self.revision:
+            raise StaleCut("The cut changed on disk. Restart this project's cut server before reviewing.")
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self.stop_draft()
+            self.stop_render()
 
     def stop_draft(self):
         p, self.draft = self.draft, None
@@ -76,31 +109,43 @@ class Review:
                 "words": [[w[0], w[1], w[2], int(i in kept)] for i, w in enumerate(self.words)],
                 "auto_joins": {k: {"big": c.get("big", False), "runon": bool(c.get("runon"))} for k, c in st["auto_joins"].items()},
                 "notes": st["notes"], "general": st["general"], "auto_render": self.auto_render, "render": self.status(),
+                "show": self.show, "drops": core.rawcut.load(self.d, "drops.json", {}),
                 "video": [{"ready": v["ready"], "lag": v["lag"], "vid": v["vid"], "first": v["first"], "delay": v.get("delay", 0)}
                           for v in self.video]}
 
-    def put(self, body):
-        with self.lock:
-            st = self.st
+    def put(self, body, approve=False):
+        """One ordered change. An old tab cannot overwrite the latest keeps."""
+        with self.lock, core.exclusive(Path(self.d) / ".cut-review.lock"):
+            self.check_revision()
+            if type(body.get("v")) is not int or body["v"] != self.v:
+                raise StaleCut("This cut was edited in another tab. Reload to see the latest version.")
+            st = dict(self.st)
             if "keeps" in body:
                 keeps = core.norm(body["keeps"], st["S"])
                 if not keeps:
                     raise ValueError("nothing kept")
                 if keeps != st["keeps"]:
-                    st["keeps"] = keeps; st["approved"] = None; self.v += 1
+                    st["keeps"] = keeps
+                    st["approved"] = None
+                    st["approved_chat"] = None
             if "notes" in body:
                 st["notes"] = [{"f": int(n["f"]), "text": str(n["text"])[:2000]} for n in body["notes"]]
             if "general" in body:
                 st["general"] = str(body["general"])[:8000]
-            core.save_draft(self.d, st)
-            return {"v": self.v, "keeps": st["keeps"]}
-
-    def approve(self):
-        with self.lock:
-            r = core.apply(self.d, self.st); r["approved"] = self.st["approved"]
-        if self.auto_render:
-            self.start_render()
-        return r
+            if approve and st["approved"]:
+                raise StaleCut("Already approved. Reload to check progress.")
+            if approve:
+                result = core.apply(self.d, st)
+                result["approved"] = st["approved"]
+            else:
+                core.save_draft(self.d, st)
+                result = {"keeps": st["keeps"]}
+            self.st = st
+            self.v += 1
+            self.revision = cut_revision(self.d)
+            if approve and self.auto_render:
+                self.start_render()
+            return {**result, "v": self.v}
 
     def start_render(self):
         self.stop_draft(); self.stop_render()
@@ -161,20 +206,36 @@ def make_handler(R):
                         break
                     self.wfile.write(chunk); left -= len(chunk)
 
+        def review_error(self):
+            try:
+                with R.lock:
+                    R.check_revision()
+            except StaleCut as exc:
+                return str(exc)
+            return None
+
         def do_GET(self):
             u = urlsplit(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
             try:
                 if u.path in ("/", "/index.html"):
                     return self.send((HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
                 if u.path == "/state":
-                    return self.send(R.state())
+                    with R.lock:
+                        R.check_revision()
+                        state = R.state()
+                    return self.send(state)
                 if u.path == "/peaks":
                     return self.send(R.peaks, "application/octet-stream")
                 if u.path == "/status":
-                    return self.send({"render": R.status(), "approved": R.st["approved"], "video": [v["ready"] for v in R.video]})
+                    with R.lock:
+                        R.check_revision()
+                        status = {"v": R.v, "render": R.status(), "approved": R.st["approved"], "video": [v["ready"] for v in R.video]}
+                    return self.send(status)
                 if u.path.startswith("/video/"):
                     k = int(u.path.rsplit("/", 1)[1])
-                    if not R.video[k]["ready"]:
+                    R.check_revision()
+                    source = next((v for v in R.video if v["vid"] == k), None)
+                    if not source or not source["ready"] or not core.video_current(R.d, source):
                         return self.send({"error": "not ready"}, code=404)
                     return self.send_range(core.video_path(R.d, k), "video/mp4")
                 if u.path in ("/pcm", "/raw"):
@@ -183,12 +244,15 @@ def make_handler(R):
                         c = R.A[a:a + n]; body = c.tobytes() + bytes((n - len(c)) * 2 * R.A.shape[1])
                     else:
                         with R.lock:
+                            R.check_revision()
                             if int(q.get("v", R.v)) != R.v:
                                 return self.send({"error": "stale"}, code=409)
                             keeps = R.st["keeps"]
                         body = core.cut_pcm(R.A, keeps, R.st["fps"], a, n)
                     return self.send(body, "application/octet-stream")
                 self.send({"error": "not found"}, code=404)
+            except StaleCut as e:
+                self.send({"error": str(e)}, code=409)
             except (ConnectionError, BrokenPipeError):
                 pass
             except Exception as e:
@@ -196,30 +260,54 @@ def make_handler(R):
 
         def do_POST(self):
             try:
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
-                if self.path == "/save":
-                    return self.send(R.put(body))
-                if self.path == "/approve":
-                    R.put(body)
-                    return self.send(R.approve())
-                self.send({"error": "not found"}, code=404)
+                if self.path not in ("/save", "/approve"):
+                    discard_rejected_post(self)
+                    return self.send({"error": "not found"}, code=404)
+                length = int(self.headers.get("Content-Length", 0))
+                if not 0 < length <= 1024 * 1024:
+                    raise ValueError("JSON body required, maximum 1 MiB")
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError("expected an object")
+                return self.send(R.put(body, approve=self.path == "/approve"))
+            except StaleCut as e:
+                self.send({"error": str(e)}, code=409)
             except Exception as e:
                 self.send({"error": str(e)}, code=400)
     return H
 
 
+def serve(directory, port=None, **options):
+    review = None
+
+    def create():
+        nonlocal review
+        review = Review(directory, **options)
+        return make_handler(review)
+
+    def close():
+        if review is not None:
+            review.close()
+
+    with launch("cut", directory, create, port, options, release=close) as session:
+        details = "already running"
+        if review is not None:
+            st = review.st
+            details = (f"cut {core.cut_samples(st['keeps'], st['fps']) / core.SR:.1f}s, "
+                       f"{len(st['keeps']) - 1} joins")
+        print(f"{session.url} | {Path(directory).resolve()} | {details}", flush=True)
+        session.wait()
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("dir"); ap.add_argument("--no-render", action="store_true", help="Approve writes the cut but does not start the render")
+    ap.add_argument("dir")
+    ap.add_argument("--port", type=int, help="Default: PORT or a free local port.")
+    ap.add_argument("--no-render", action="store_true", help="Approve writes the cut but does not start the render")
     ap.add_argument("--no-draft", action="store_true", help="do not render the machine's cut in the background while he listens")
+    ap.add_argument("--no-show", action="store_true", help="disable the optional review intro when supported")
     a = ap.parse_args()
-    R = Review(a.dir, render=not a.no_render, draft=not a.no_draft)
-    srv = ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("PORT", "4765"))), make_handler(R))
-    print(f"http://localhost:{srv.server_address[1]} | {R.d} | cut {core.cut_samples(R.st['keeps'], R.st['fps']) / core.SR:.1f}s, "
-          f"{len(R.st['keeps']) - 1} joins", flush=True)
     try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        R.stop_draft(); R.stop_render(); srv.server_close()
+        serve(a.dir, port=a.port, render=not a.no_render, draft=not a.no_draft, show=not a.no_show)
+    except (ValueError, RuntimeError, OSError) as exc:
+        ap.error(str(exc))

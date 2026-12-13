@@ -48,20 +48,38 @@ Pick the one that fits what the line says; each is a primitive in `bp.py` or a p
 
 ## Writing a new short
 
-1. Copy `examples/rea.py` to `work/<id>/v2/blueprint/short.py` (the two path lines at the top change: see `work/1118-rea-blueprint/v2/blueprint/short.py`). Set the paths (`WORDS`, `FACE`, `VOICE`, `OUT`), `END`, `COLS`/`ROWS`, `BEATS` (his cut's beat starts), `ARR` (when the camera reaches each region), `PULL_AT`, `SHEETNO`, `HUD`.
+1. Start `work/<id>/v2/blueprint/short.py` with the local paths below. Use `examples/rea.py` only as an API example. Retain the needed `from bp import ...` names and replace every story, timing, asset and cue specific to that example. Set `END` from the cut, `BEATS` from its beat starts and author `COLS`, `ROWS`, `ARR`, `PULL_AT`, `SHEETNO` and `HUD` for this short.
+
+```python
+import math, pathlib, sys
+OUT = pathlib.Path(__file__).resolve().parent
+WORK = OUT.parents[1]
+sys.path.insert(0, str(OUT.parents[3] / "templates/ivory/build_kit/looks/blueprint"))
+import bp
+NAME = WORK.name + "-blueprint"
+IMG = WORK / "img"
+WORDS = WORK / "words.json"
+FACE, FACE4K = WORK / "assets/face_half.mp4", WORK / "assets/face_half_4k.mp4"
+VOICE = WORK / "assets/voice.m4a"
+SOUND_V3 = True
+SOUNDS = []
+```
+
 2. One function per region returning `(html, svg)` in region coordinates (1080 x 998). Give every keyed element `t=` the start of its word from `words.json`. Use real material only: his captures, the tool's real output, real numbers. Start the titles at y 150 (`title()` does by default) so they clear the phone's status bar and Dynamic Island [Chase, 2026-11-20: the rea titles at y 44 sat under the island]. Drop rea's `y=44` pins and `HUD_TOP`: those keep the posted rea short as it went out.
 3. Moves the engine does not do go in `JS`: `BP_PRE(tl)` measures the finished layout before anything hides (leaders to a 3D stack); `BP_KEYED(tl)` adds the short's own tweens (count-ups, explosions, the end block). Elements those show get class `bp-keyed`; SVG groups filled in by `BP_PRE` get class `bp-late`.
-4. Sounds: few, on his actions only (the rea short has six); `SOUNDS` uses the vetted slices in `templates/ivory/sfx` at the house levels. His approved pencil strokes (`pencil-a`, `pencil-b`) are for strike-throughs and cuts.
+4. Think about the sound with the concept. On a new V3 short set `SOUND_V3 = True` and `SOUNDS = []` in the local spec before the first `player`. Keep review rounds voice only until Chase approves the picture [Chase, 2026-11-25]. His approved pencil strokes (`pencil-a`, `pencil-b`) are for strike-throughs and cuts. For placement and the vetted palette use [sound direction](../../../../../.claude/skills/claude-edit/creative/sound-design.md) and [the V3 commands](../../../../../docs/v3/sound.md).
 5. `stills` across the whole timeline, look at them, then `player`.
 
 ## Review in the player
 
-A blueprint short is reviewed like a kit short [Chase, 2026-11-22]: the beat review player, notes at exact seconds, rounds, and his Approve click starting the 4K final. `tools/look_player.py` is the bridge; both hand-built looks use it.
+A blueprint short uses the beat review player, notes at exact seconds, rounds and approval [Chase, 2026-11-22]. `tools/look_player.py` connects both hand-built looks to the player.
 
 - **Where the short lives.** `work/<id>/v2/blueprint/short.py`, with `OUT` = that folder (`HERE` in the worked copy `work/1118-rea-blueprint/v2/blueprint/short.py`). The player needs that layout, and a spec inside the project is snapshotted by every round, so Go back restores it. `BEATS` (the second each beat of his cut starts, the first 0) is what the player shows as beats.
 - **First picture.** `python work/<id>/v2/blueprint/short.py player`: the 1080 review render (waits its turn on `gpu_lock`), then loaded into the player. Serve it with `python -B tools/beat_review_v2/server.py work/<id>/v2/blueprint` and give him the handoff as SKILL.md section 6 says.
-- **A note round** (he says go in chat): `review.freeze(project)`, the smallest change in `short.py`, `player` again, `review.close_round(project, done=[...], not_done={...})`. The whole short re-renders each round (about 4 minutes for the 49 s rea short on a quiet machine, up to three times that when it is busy); beats whose frames changed are marked in the player.
-- **Approval.** His click in the player. It runs `short.py final <rev>` through `autofinal.py`: rebuild, refuse unless that is the composition he approved, 1080p30 at -14 LUFS, delivered as `out/<id>_blueprint_final.mp4` (4K30 only when he asks: `final.json` `{"spec": "4k30"}` or `autofinal.py start $P --spec 4k30`, which runs `final <rev> 4k` and delivers `_final_4k30.mp4`). The few cues are already in the review picture, so there is no separate sound stop. A picture rendered with no cues gets **Approve picture** in the player: his click approves the picture and asks for the cues instead of starting the final, and the picture with cues gets **Approve** [Chase, 2026-11-30].
+- **A picture note round** (he says go in chat): `review.freeze(project)`, the smallest change in `short.py`, `player` again, `review.close_round(project, done=[...], not_done={...})`. The whole short re-renders each round (about 4 minutes for the 49 s rea short on a quiet machine, up to three times that when it is busy); beats whose frames changed are marked in the player.
+- **Picture and sound.** With no cues, **Approve picture** records `picture_ok` and leaves the final waiting [Chase, 2026-11-30]. A second click on that same voice-only review, **Final without sound**, deliberately starts a voice-only final. For cues, tell him you are adding them, populate `SOUNDS` from the approved actions and run `python -B work/<id>/v2/blueprint/short.py sound`. V3 keeps the reviewed frames, mixes from the clean voice and puts the new file in the same player for listening. Existing specs without `SOUND_V3` keep their original `player` path. Keep a sounded review intact on resume.
+- **Approval.** On a sounded picture **Approve** starts the final through `autofinal.py`. Keep the click listener active and acknowledge his choice once. An explicit instruction in chat can authorize the same action. Check `review.approval_status(project)` first and call `review.approve(project, exact_picture_sha)` only for the action he authorized on the reviewed file. Repeating a picture approval could start a voice-only final. Delivery defaults to `out/<id>_blueprint_final.mp4` at 1080p30 and -14 LUFS. Only his request selects 4K30 via `final.json` with `{"spec":"4k30"}` or `autofinal.py start $P --spec 4k30`, producing `_final_4k30.mp4`.
+- **Sound in the player.** The cues are in the review file. The player reads `sound.txt` for the timeline and Sound tab. On a sound-only note, keep the picture intact, change just those actions and run `short.py sound` again. Close only resolved sound notes. Resolve any stale review before delivery.
 - **What it does not have.** No per-beat render in use: `player --partial b04` films only the named beats and checks the rest with stills, but measured on 2026-11-22 it is slower than the whole render (HyperFrames' ranged render pays about 1 min 50 s of start-up per stretch, in software capture), so rounds use the whole render until that is solved. Also no native-size beat button, and none of the kit's automatic checks (motion lint, flashes, copy, geometry): the only automatic check is the render's length and that it has sound. Look at stills across the whole timeline yourself before the handoff.
 
 ## Rules learned building it

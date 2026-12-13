@@ -13,7 +13,10 @@ tolerance_px (default 3, max 20), padding_px, gap_px (underlines), target_text.
 Image targets: asset + rect_src (image pixels), optional plate_selector naming
 the img/video. Legacy prose is UNVERIFIED, never guessed into coordinates.
 Beat text_containers = {"#text": "#card"} associates sibling cards; ancestor
-.card/.pc elements are automatic. Split scene paint must stay in y0..960. Text ink excess <=4 px passes,
+.card/.pc elements are automatic. Split scene paint must stay in y0..960.
+Simple single lines use padded font metrics for their own vertical fit where
+the browser and font agree. All outside limits keep the full Range boxes.
+Text excess <=4 px passes,
 <=20 px warns. Interior parent clipping is intentional; card/scene clipping
 is still checked. Moving elements without a hold are UNVERIFIED. Findings
 combine each check/element across states, retaining worst and sampled frames.
@@ -366,6 +369,41 @@ function measure(args){
  for(const sel of args.selectors){
   const result=select(sel);selected[sel]={error:result.error,count:result.nodes.length,nodes:result.nodes.map(nodeInfo)};
  }
+ // A DOM Range includes source font ascent/descent even where no
+ // letters are painted. Refine only a simple, self-sized line's vertical
+ // edges. Card, ancestor, scene, split, horizontal and crop checks keep
+ // their original Range measurements.
+ let context;
+ const lineGlyphs=(n,c,r)=>{
+  const s=getComputedStyle(n),line=s.display==='inline'?n.parentElement:n;
+  if(!line||line===scene(n)||line.matches('.card,.pc,[data-card]'))return;
+  const b=rect(line);
+  if(b[1]-r[1]<=4&&r[1]+r[3]-(b[1]+b[3])<=4)return;
+  const l=getComputedStyle(line),size=parseFloat(s.fontSize),value=c.textContent;
+  if(!/^[A-Za-z0-9 .,'!?&:+%$()-]+$/.test(value)||s.writingMode!=='horizontal-tb'||s.direction!=='ltr'||
+     s.textTransform!=='none'||s.fontVariant!=='normal'||s.fontStyle!=='normal'||s.fontStretch!=='100%'||
+     s.fontFeatureSettings!=='normal'||s.fontVariationSettings!=='normal'||s.textShadow!=='none'||
+     parseFloat(s.webkitTextStrokeWidth)!==0||s.overflow!=='visible'||l.overflow!=='visible'||
+     Math.abs(b[3]-size)>1||!(Math.abs(parseFloat(l.lineHeight)-size)<=1))return;
+  for(let p=n;p instanceof Element;p=p.parentElement){
+   const st=getComputedStyle(p);
+   if(st.filter!=='none'||st.textDecorationLine!=='none'||st.scale!=='none'||st.rotate!=='none'||
+      st.zoom!=='1'||st.perspective!=='none')return;
+   if(st.transform!=='none'){
+    const m=new DOMMatrixReadOnly(st.transform);
+    if(!m.is2D||m.a!==1||m.d!==1||m.b||m.c)return;
+   }
+  }
+  context??=document.createElement('canvas').getContext('2d');
+  if(!context)return;
+  context.font=[s.fontWeight,s.fontSize,s.fontFamily].join(' ');
+  const t=context.measureText(value);
+  if(!(Math.abs(r[3]-t.fontBoundingBoxAscent-t.fontBoundingBoxDescent)<=1))return;
+  const base=r[1]+t.fontBoundingBoxAscent;
+  const top=base-t.actualBoundingBoxAscent-2,bottom=base+t.actualBoundingBoxDescent+2;
+  if(!(top>=r[1]&&bottom<=r[1]+r[3]&&bottom>top+4))return;
+  return {line:b,box:[r[0],top,r[2],bottom-top]};
+ };
  const elements=[],texts=[],unknown=[],roots=args.roots.map(s=>document.querySelector(s)).filter(Boolean);
  const moving=new Set(args.moving||[]);
  const all=[...document.querySelectorAll('body *')];
@@ -382,11 +420,18 @@ function measure(args){
   }
   if(n.matches('canvas,iframe')&&sc)unknown.push({selector:name(n),reason:'canvas/iframe content is not DOM text'});
   if(!hasText)continue;
-  let ink=[];
-  for(const c of n.childNodes){
-   if(c.nodeType!==Node.TEXT_NODE||!c.textContent.trim())continue;
+  let ink=[],glyphs;
+  const own=[...n.childNodes].filter(c=>c.nodeType===Node.TEXT_NODE&&c.textContent.trim());
+  for(const c of own){
    const r=document.createRange();r.selectNodeContents(c);
-   ink.push(...[...r.getClientRects()].map(b=>clips(n,[b.x,b.y,b.width,b.height])).filter(b=>b[2]>0&&b[3]>0));
+   const rects=r.getClientRects();
+   for(const b of rects){
+    const box=[b.x,b.y,b.width,b.height],visible=clips(n,box);
+    if(visible[2]>0&&visible[3]>0)ink.push(visible);
+    if(own.length===1&&rects.length===1&&box.every((v,i)=>Math.abs(visible[i]-v)<.01)){
+     glyphs=lineGlyphs(n,c,box);
+    }
+   }
   }
   if(!ink.length)continue;
   let card=n.parentElement?.closest('.card,.pc,[data-card]'),cardError=null;
@@ -397,7 +442,7 @@ function measure(args){
   for(let p=n.parentElement;p&&p!==sc&&p!==document.body;p=p.parentElement){
    const r=rect(p);if(r[2]>0&&r[3]>0&&getComputedStyle(p).display!=='inline')containers.push(r);
   }
-  texts.push({selector:name(n),box:b,ink,containers,cardUnverified:!card&&!!sc?.querySelector('.card,.pc,[data-card]'),scene:sc?rect(sc):null,card:card?rect(card):null,cardError,
+  texts.push({selector:name(n),box:b,ink,glyphs,containers,cardUnverified:!card&&!!sc?.querySelector('.card,.pc,[data-card]'),scene:sc?rect(sc):null,card:card?rect(card):null,cardError,
    unsupported:unsupported(n),moving:args.timing_verified===false||moving.has(name(n)),
    inline:getComputedStyle(n).display==='inline',text:n.textContent.trim()});
  }
@@ -548,15 +593,28 @@ def node_verdict(n, layout, check):
         error = max(outside(n["box"], r) for r in regions)
         return [(FAIL if error > EPS else PASS, check,
                  "outside frame, scene root or layout region" if error > EPS else "inside measured region", error)]
-    regions += n.get("containers", [])
+    containers = list(n.get("containers", []))
+    line = n["box"]
+    if n.get("inline"):
+        line = containers.pop(0) if containers else None
+    regions += containers
     if n.get("card"):
         regions.append(n["card"])
-    # Inline spans have no useful client box; their Range ink must fit ancestors.
-    if not n.get("inline") and n["box"][2] > 0 and n["box"][3] > 0:
-        regions.append(n["box"])
     error = max([0] + [outside(ink, r) for ink in n["ink"] for r in regions])
-    rows = [(FAIL if error > 20 else WARN if error > 4 else PASS, check,
-             "text ink exceeds box/card/scene" if error > 4 else "observed ink fits measured boundaries", error)]
+    fitted = False
+    if line and line[2] > 0 and line[3] > 0:
+        glyphs = n.get("glyphs")
+        fitted = bool(glyphs and glyphs["line"] == line and len(n["ink"]) == 1)
+        lines = n["ink"]
+        if fitted:
+            x, _, w, _ = lines[0]
+            _, y, _, h = glyphs["box"]
+            lines = [[x, y, w, h]]
+        error = max([error] + [outside(ink, line) for ink in lines])
+    message = "text extends beyond the box, card or scene" if error > 4 else "text fits measured boundaries"
+    if fitted:
+        message += " (padded glyph height at the text line, full text range elsewhere)"
+    rows = [(FAIL if error > 20 else WARN if error > 4 else PASS, check, message, error)]
     if n.get("cardUnverified"):
         rows.append((UNVERIFIED, "text_card", "sibling card association unspecified; add beat text_containers", None))
     return rows
@@ -575,8 +633,10 @@ def judge_snapshot(e, snapshot, cache=None):
             if key not in cache:
                 cache[key] = node_verdict(n, e.get("layout"), check)
             for status, kind, message, error in cache[key]:
-                add(status, n["selector"], kind, message, error, state=key,
-                    actual=n["box"], **({"ink": n["ink"]} if collection == "texts" else {}))
+                extra = {"ink": n["ink"]} if collection == "texts" else {}
+                if n.get("glyphs"):
+                    extra["glyphs"] = n["glyphs"]
+                add(status, n["selector"], kind, message, error, state=key, actual=n["box"], **extra)
     for n in snapshot.get("unknown", []):
         add(UNVERIFIED, n["selector"], "text_overflow", n["reason"])
     for collection, check in (("elements", "off_canvas"), ("texts", "text_overflow")):

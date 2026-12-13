@@ -16,12 +16,14 @@ import math
 import os
 import re
 import sys
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from paths import project_root
-ROOT = project_root()
+if __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from edit_files import exclusive, write_text
+
+ROOT = Path(__file__).resolve().parents[1]
 STAGES = (
     "intake", "spine", "cut_listen", "research", "facts_assets_beats",
     "direction", "plan_check", "build", "review_render", "defects", "player",
@@ -73,22 +75,7 @@ def read_json(path, default=None):
 
 
 def atomic_write(path, text):
-    """Publish a complete file with a same-directory rename."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
-                                         prefix=f".{path.name}.", suffix=".tmp",
-                                         dir=path.parent, delete=False) as f:
-            tmp = Path(f.name)
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    finally:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
+    write_text(path, text, durable=True)
 
 
 def save(home, state):
@@ -113,13 +100,20 @@ def new_stage(name):
     return row
 
 
-def init_run(root, run_id, model=None, template=None, codex=False, reference=None):
+def init_run(root, run_id, model=None, template=None, codex=False, reference=None, *, editor=None):
     home = run_home(root, run_id)
+    with exclusive(home / ".state.lock"):
+        return _init(home, run_id, model, template, codex, reference, editor)
+
+
+def _init(home, run_id, model, template, codex, reference, editor):
     if (home / "run.json").exists():
         raise StateError(f"run {run_id!r} already has run.json; read status to resume")
     state = {"id": run_id, "created": now(), "model": model, "template": template,
              "codex": bool(codex), "reference": reference,
              "stages": [new_stage(name) for name in STAGES]}
+    if editor is not None:
+        state["editor"] = editor
     save(home, state)
     return state
 
@@ -134,6 +128,8 @@ def load_run(root, run_id):
     if not isinstance(state.get("created"), str) or type(state.get("codex")) is not bool:
         raise StateError(f"{path}: expected created timestamp and Boolean codex")
     instant(state["created"])
+    if not isinstance(state.get("editor", {}), dict):
+        raise StateError(f"{path}: expected an editor object")
     names = []
     for row in state["stages"]:
         if not isinstance(row, dict) or not isinstance(row.get("name"), str):
@@ -178,6 +174,14 @@ def change(root, run_id, name, status, note=None):
     stage_key(name)
     if status not in STATUSES - {"pending"}:
         raise StateError(f"unknown status {status!r}")
+    home = run_home(root, run_id)
+    if not (home / "run.json").is_file():
+        raise StateError(f"unknown run id {run_id!r}: no {home / 'run.json'}")
+    with exclusive(home / ".state.lock"):
+        return _change(root, run_id, name, status, note)
+
+
+def _change(root, run_id, name, status, note):
     state = load_run(root, run_id)
     row = next((s for s in state["stages"] if s["name"] == name), None)
     if row is None:
@@ -214,7 +218,9 @@ def position(state):
         return current, "; ".join(actions)
     blockers = [s for s in rows if s["status"] in {"refused", "failed"}]
     blocked = max(blockers, key=lambda s: s.get("changed") or s.get("ended") or "", default=None)
-    current = blocked or next((s for s in rows if s["status"] == "pending"), None)
+    # Historical timing rows stay readable. Only *pending* retired stages are inert.
+    current = blocked or next((s for s in rows if s["status"] == "pending"
+                               and s["name"] not in {"research", "plan_check"}), None)
     if current is None:
         return "complete", "none; run complete"
     name, status = current["name"], current["status"]
@@ -403,6 +409,7 @@ def cell(value):
 
 
 def report(root):
+    from project import inspect_project
     stamp = now()
     headers = ["Run", "Created", "Model", "Template", "Codex", "Reference", "Now", "Player min excl wait",
                "Player min incl wait", "Blocked Chase wait min", "Total Chase wait min", "Work during wait min", "Plan checks", "Video sec", "Notes/min all",
@@ -419,7 +426,12 @@ def report(root):
         try:
             state = load_run(root, path.parent.name)
             d = metrics(root, path.parent.name, at=stamp)
-            values = [d["id"], state["created"], d["model"], d["template"], d["codex"], d["reference"], position(state)[0],
+            try:
+                phase = inspect_project(root, path.parent.name)["phase"]
+            except (ValueError, OSError, KeyError, TypeError) as e:
+                phase = "check records"
+                d["warnings"].append(f"status unavailable: {e}")
+            values = [d["id"], state["created"], d["model"], d["template"], d["codex"], d["reference"], phase,
                       number(d["player_minutes_excluding_wait"]), number(d["player_minutes_including_wait"]), number(d["player_wait_minutes"]),
                       number(d["player_chase_wait_minutes"]), number(d["player_work_during_wait_minutes"]), d["plan_check_rounds"], number(d["duration_seconds"]), number(d["notes_per_minute"]), number(d["picture_notes_per_minute"]),
                       f"{d['notes']}/{d['picture_notes']}/{d['sound_notes']}", d["note_rounds_until_approval"], d["approved_line_rounds"], d["note_rounds"],
@@ -459,12 +471,14 @@ def main(argv=None):
             row = change(args.root, args.id, args.stage, COMMANDS[args.command], getattr(args, "note", None))
             print(f"{args.id}: {row['name']} {row['status']} ({row['minutes']:.2f} active min)")
         elif args.command == "status":
-            print(status_text(load_run(args.root, args.id)))
+            from project import inspect_project, display
+            load_run(args.root, args.id)  # preserve the run_state CLI contract for records without run.json
+            print(display(inspect_project(args.root, args.id)))
         elif args.command == "metrics":
             print(metrics_text(metrics(args.root, args.id)))
         else:
             print(report(args.root))
-    except (StateError, OSError, UnicodeError) as e:
+    except (StateError, OSError, ValueError, TypeError, KeyError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
     return 0

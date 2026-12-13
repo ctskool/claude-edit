@@ -13,9 +13,9 @@ from pathlib import Path, PurePosixPath
 sys.dont_write_bytecode = True
 
 try:
-    from .paths import project_root
+    from .paths import project_root, runtime_python
 except ImportError:
-    from paths import project_root
+    from paths import project_root, runtime_python
 
 MIN_PYTHON = (3, 10)
 MIN_NODE = 22
@@ -25,6 +25,7 @@ GIB = 1024 ** 3
 # Optional means the normal split edit can run without that feature after audit edits.
 PACKAGES = {
     "numpy": ("numpy", False),
+    "scipy": ("scipy", False),  # alignment to the preferred OBS main recording
     "PIL": ("Pillow", False),
     "cv2": ("opencv-python", False),
     "playwright": ("playwright", False),
@@ -39,6 +40,7 @@ PACKAGES = {
     "earshot": ("-e _ext/earshot", True),
 }
 IMPORT_PROBES = {
+    "scipy": "from scipy.signal import correlate",
     "PIL": "from PIL import Image, ImageDraw, ImageFont",
     "playwright": "from playwright.sync_api import sync_playwright",
     "faster_whisper": "from faster_whisper import WhisperModel",
@@ -147,9 +149,18 @@ def check_packages(root):
         if name in ("demucs", "earshot"):
             folder = "demucs-lib" if name == "demucs" else "earshot"
             code = "import sys; sys.path.insert(0, " + repr(str(root / "_ext" / folder)) + "); " + code
-        rc, out = run([sys.executable, "-B", "-c", code], root)
+        role = ("matte" if name in ("torch", "transformers", "demucs") else
+                "earshot" if name in ("soundfile", "earshot") else None)
+        interpreter = runtime_python(root, role) if role else sys.executable
+        # Loading the model classes can exceed 20 s on a cold Windows machine, even entirely offline.
+        rc, out = run([interpreter, "-B", "-c", code], root, timeout=60 if name == "transformers" else 20)
+        if rc and "timed out after" in out:
+            rows.append(result("WARN" if optional else "FAIL", "package " + name, out[-400:],
+                               same("python -B tools/doctor.py"),
+                               "The import timed out. Retry with the machine idle before changing packages."))
+            continue
         rows.append(result("PASS" if rc == 0 else "WARN" if optional else "FAIL", "package " + name,
-                           "import works" if rc == 0 else out[-400:], same("python -m pip install " + package),
+                           f"import works ({interpreter})" if rc == 0 else out[-400:], same("python -m pip install " + package),
                            ("Optional: alignment/popout (torch/transformers), reference stems (demucs.hf), or sound-bank development (soundfile/earshot). "
                             "The Demucs checkout must expose demucs.hf; installing arbitrary PyPI demucs is insufficient.") if optional else ""))
     return rows
@@ -268,7 +279,7 @@ def check_command(name, root, minimum=None, optional=False):
         fixes = ('irm https://claude.ai/install.ps1 | iex', 'curl -fsSL https://claude.ai/install.sh | bash')
     return result("PASS" if ok else "WARN" if optional else "FAIL", name,
                   (out.splitlines()[0] if out else "no version output") + (f"; need {minimum}+" if minimum else ""), fixes,
-                  "Optional: scene images and a second Codex reviewer. Without it, pass codex: false and use two Claude reviewers." if name == "codex" else "")
+                  "Use the local Codex adapter for Codex. Claude Code still needs Codex for the image workflow." if name == "codex" else "")
 
 
 def check_hyperframes(root):
@@ -287,7 +298,11 @@ def check_hyperframes(root):
 def check_node_packages(root):
     code = "for (const p of ['gsap','@fontsource/newsreader','@fontsource/inter','@fontsource/jetbrains-mono']) require.resolve(p+'/package.json');"
     rc, out = run([shutil.which("node") or "node", "-e", code], root)
-    return result("PASS" if rc == 0 else "FAIL", "Node assets", "GSAP and ivory fonts resolve" if rc == 0 else out[-300:], same("npm ci"))
+    runtime = root / "node_modules/hyperframes/dist/vendor/npm/gsap@3.15.0/dist/gsap.min.js"
+    if rc == 0 and not runtime.is_file():
+        return result("FAIL", "Node assets", "Missing HyperFrames GSAP 3.15.0 for Charcoal projects", same("npm ci"))
+    return result("PASS" if rc == 0 else "FAIL", "Node assets",
+                  "GSAP, Charcoal runtime and ivory fonts resolve" if rc == 0 else out[-300:], same("npm ci"))
 
 
 def browser_candidates(system=None, env=None, home=None):
@@ -341,7 +356,16 @@ def check_disk(root, free=None):
 
 
 def check_layout(root):
-    needed = (".claude/skills/claude-edit/SKILL.md", "templates/HOUSE.md", "templates/ivory/TEMPLATE.md", "templates/ivory/build_kit", "templates/ivory/build_kit/assets/fonts", "templates/ivory/build_kit/assets/vendor/gsap.min.js", "templates/ivory/sfx/sfx.json", "tools/asr.py", "examples/ivory-edit/v2/editorial/plan.json", "package.json", "package-lock.json")
+    # A deleted private example project cannot make a clean install incomplete.
+    needed = (".claude/skills/claude-edit/SKILL.md", ".agents/skills/claude-edit-v3/SKILL.md",
+              ".claude/skills/claude-edit/creative/episode.md", "templates/charcoal/CARD.md",
+              "templates/charcoal/build_kit/writers.py", "templates/charcoal/build_kit/chapter_scope.py",
+              "templates/charcoal/build_kit/assemble_chapters.py",
+              "templates/charcoal/build_kit/storyboard.html", "templates/charcoal/build_kit/tools/build.mjs",
+              "templates/HOUSE.md", "templates/ivory/TEMPLATE.md", "templates/ivory/build_kit",
+              "templates/ivory/build_kit/assets/fonts", "templates/ivory/build_kit/assets/vendor/gsap.min.js",
+              "templates/ivory/sfx/sfx.json", "tools/asr.py", "tools/project.py", "tools/editor_defaults.json",
+              "tools/sound_design.py", "package.json", "package-lock.json")
     missing = [p for p in needed if not (root / p).exists()]
     return result("FAIL" if missing else "PASS", "project files", "missing: " + ", ".join(missing) if missing else str(root),
                   same("git clone https://github.com/ctskool/claude-edit.git"),
@@ -354,7 +378,7 @@ def check_ffmpeg_features(root):
     missing = [name for name in ("libx264", "aac", "libvpx-vp9") if not re.search(r"\b" + re.escape(name) + r"\b", out)]
     return result("PASS" if rc == 0 and not missing else "FAIL", "ffmpeg encoders",
                   "libx264, aac, libvpx-vp9 available (listed only; no encoding)" if rc == 0 and not missing else "missing/unreadable: " + ", ".join(missing),
-                  FIX["ffmpeg"], "NVIDIA encoding is optional only after the rawcut software fallback in the audit is applied.")
+                  FIX["ffmpeg"], "Software encoding is available without NVIDIA hardware.")
 
 
 def check_ffmpeg_filters(root):
@@ -374,9 +398,23 @@ def check_optional_assets(root):
                    "Split is the default and needs none of this. Popout needs an NVIDIA GPU and Robust Video Matting (GPL-3.0), which you install yourself from its own GitHub.")]
     try:
         palette = json.loads((root / "templates/ivory/sfx/sfx.json").read_text(encoding="utf8"))
-        fetched = {n for f in json.loads((root / "templates/ivory/sfx/fetch.json").read_text(encoding="utf8"))["files"] for n in f["sounds"]}
-        missing = [name for name in palette["sounds"] if not (root / "templates/ivory/sfx" / f"{name}.wav").is_file()]
-        detail = (f"{len(palette['sounds']) - len(missing)} of {len(palette['sounds'])} slices ready; missing: " + ", ".join(missing)) if missing else "every palette slice is ready"
+        manifest = root / "templates/ivory/sfx/fetch.json"
+        fetched = ({name for row in json.loads(manifest.read_text(encoding="utf8"))["files"]
+                    for name in row["sounds"]} if manifest.is_file() else set())
+        # Editing uses the vetted local slices. Original masters are needed only to re-slice.
+        import wave
+        missing = []
+        for name in palette["sounds"]:
+            clip = root / "templates/ivory/sfx" / f"{name}.wav"
+            try:
+                with wave.open(str(clip), "rb") as audio:
+                    if (audio.getframerate() != 48000 or audio.getsampwidth() != 2 or audio.getnframes() <= 0
+                            or audio.getnchannels() not in {1, 2}):
+                        missing.append(name)
+            except (OSError, wave.Error, EOFError):
+                missing.append(name)
+        detail = ("missing or invalid slices: " + ", ".join(missing[:12]) if missing else
+                  f"{len(palette['sounds'])} local slices present at 48 kHz PCM16")
     except (OSError, ValueError, KeyError, TypeError) as e:
         fetched, missing, detail = set(), ["palette"], str(e)
     only_fetch = bool(missing) and set(missing) <= fetched
@@ -389,7 +427,7 @@ def check_optional_assets(root):
 
 
 PERSONAL_PATH = re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+" + "Chase" + r"\b|/Users/" + "Chase" + r"\b|/home/" + "chase" + r"\b", re.I)  # split so this line does not match itself
-SCANNED = (".claude", "templates", "tools", "styles", "examples", "references", "scripts")
+SCANNED = (".agents", "docs/v3", ".claude", "templates", "tools", "styles", "examples", "references", "scripts")
 TEXT = {".py", ".js", ".mjs", ".md", ".json", ".html", ".css", ".txt", ".sh"}
 
 
@@ -426,7 +464,8 @@ def check_global_skill(root, home=None):
     if points.resolve() != Path(root).resolve():
         return result("WARN", "skill in every folder", f"the installed skill runs another checkout: {points}", INSTALLERS, hint)
     here = root / ".claude/skills/claude-edit"
-    stale = [f.name for f in sorted(here.glob("*.md")) if not (skill / f.name).is_file() or (skill / f.name).read_bytes() != f.read_bytes()]
+    pages = [p.relative_to(here) for p in sorted(here.rglob("*.md"))]
+    stale = [f.as_posix() for f in pages if not (skill / f).is_file() or (skill / f).read_bytes() != (here / f).read_bytes()]
     if stale:
         return result("WARN", "skill in every folder", "the installed skill is older than this checkout (" + ", ".join(stale[:4]) + "): run the installer again", INSTALLERS, hint)
     return result("PASS", "skill in every folder", f"{skill} runs this checkout", INSTALLERS, hint)

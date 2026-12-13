@@ -1,7 +1,7 @@
 # Writing a section in charcoal
 
 A charcoal video is 16:9, 1920x1080 at 30 fps. The voice track and his footage are fixed. A section file covers one stretch of the timeline, usually one chapter: it tiles that stretch with base shots (his camera, his screen) and puts a designed scene where an idea needs one.
-The look is the template's: do not restyle it. Read `CARD.md` first. For designed scenes read `build_kit/examples/01-effort.mjs` and match it (the approved rule 1 of `work/1109-fable`, so its facts belong to that video). For base shots with graphics between them, read `work/1110-slop/full/tools/sections/01-slop.mjs`.
+Start with the [episode direction](../../.claude/skills/claude-edit/creative/episode.md), the current brief and the hard rules in [Charcoal](CARD.md). Once you have an idea, use this guide for implementation. `build_kit/examples/` can illustrate syntax. Leave the example’s design and claims with its original video.
 
 Proven on two videos. Rules tagged [Chase] are his words on those videos; the rest are ours and yield to him.
 
@@ -81,7 +81,7 @@ Say where the face window is with `face(t, place, dur)`. `dur` 0 is a hard cut; 
 - The wrap's origin is its left edge: in the default and WIDE wraps `left:0` is x = 96 on screen; in RIGHT it is x = 752.
 - Over his screen or a full-frame graphic the window is a `pip`, placed by hard cut. Pick the corner that covers nothing he points at (`pipL` when the action is on the right, as with a tweak bar).
 - Beside a stage scene, move the window at a scene change, starting about 0.2 s before it. Large for statements and questions, corner when a chart, document or prompt card needs the width. Do not move it more than about once every 8 s.
-- **Every BIG join in the section must sit on a scene change or a face move, within 0.3 s,** so the jump in his face is covered. Small joins need nothing.
+- **Cover every BIG join with a scene change within 0.3 s.** Keep the first new frame aligned even on a small join. Use `at()` or `joinNear()`. Run `joins_check.py` to catch late changes.
   No punch-in on his face at a join: he read the pilot's 1.1x punch-ins as "zoomed in a little too much". [Chase]
 - A section starts with the window wherever the previous one left it. Start with your own `face(sectionStart - 0.25, place)` so the section is correct on its own.
 - **When he says his face is zoomed in, he means the shot inside the window, not the window's size.** [Chase] Ask which before changing sizes. The shot can only be as wide as the camera file allows.
@@ -95,15 +95,17 @@ Start from the base: `shots()` over the whole chapter, his camera when he talks 
 - **If his take shows a shot list or script on screen, build to it,** not to the transcript alone.
 - **Every graphic goes on the storyboard before it is rendered,** with the on-screen words that are not his listed in its row (`build_kit/storyboard.py`).
 
-On a stage scene, one idea per spoken sentence:
+## Available techniques
 
-- **A chapter title** first: `ruleTitle(...)`. Two short typed lines (12 characters or fewer each is best) and a sub line. Its kicker reads `// rule 03 of 10`, from `tools/video.json` `series`.
-- **A real docs pull** where he states what a source says: `docs(id, pullId, opts)` then `D.css`, `D.html`, `D.tl(t0, [highlightTimes])`, one highlight time per sentence. At most one docs pull per 20 s, never two in a row.
+These are options. Start or continue an idea in the way that makes it clearest. Build custom scenes freely within the technical and visual constraints.
+
+- **A chapter title** via `ruleTitle(...)` has two short typed lines and a sub line. Its kicker reads `// rule 03 of 10`, from `tools/video.json` `series`. Use it when orientation helps.
+- **A real docs pull** can show the relevant source. Use `docs(id, pullId, opts)` then `D.css`, `D.html` and `D.tl(t0, [highlightTimes])`. Let people read what matters. A second excerpt earns its place when it helps them compare.
 - **A prompt card** where he tells the viewer what to type: `promptCard(...)` with verbatim text from `facts.json`. Hand-wrap the lines: at 26 px a 1060-wide card fits about 62 characters per line, a 1380-wide one about 82.
   He may say "a prompt like the one you see on screen" without reading it, so it must be fully readable.
-- **A small diagram** for behaviour: a file tree of steps, a selector, bars, a before/after table, a big number. Build it from the kit's classes: `.row .br .n` (tree rows), `.tb .tr` (dashed table), `.trk .bar` (bars), `.chip`, `.big` (150 px number), `selector(id, names)`.
-- **A statement** (`.h` headline, 84 to 112 px, one `<em>` phrase in orange) for opinions and conclusions.
-- A term he uses and never explains gets a one-line gloss on screen. Say in the handoff that the wording is ours.
+- **A diagram** can show how something works. The kit offers `.row .br .n` for tree rows, `.tb .tr` for tables, `.trk .bar` for bars, `.chip`, `.big` and `selector(id, names)`.
+- **A statement** can sit with evidence. Use `.h` for a headline of 84 to 112 px and `<em>` for orange emphasis.
+- If a term would stop a viewer, a brief gloss can help. List the wording in the handoff.
 - Numbers: only from `facts.json`. If he says a number that differs from the source, show the source's number and wording, and list the difference for him. Never invent a figure, a quote, a benchmark, or a file name with fake authority. Placeholder names in a schematic are named as placeholders in the handoff.
 - Cite quietly: a `.src` line such as `system card §2.3.3`, or the docs tag, is enough.
 - A sponsor or site card is a real capture of that page. Its on-screen claims are only what he says. Where his words and the page differ ("48 modules" against the page's "48 lessons"), follow his voice and flag it.
@@ -115,7 +117,7 @@ On a stage scene, one idea per spoken sentence:
 - No banner or brand bar. No cute fake labels on anything. No emoji. No decorative icons. [Chase]
 - No text that only repeats his sentence word for word: show the thing he is talking about. [Chase, from the shorts: a panel that only repeats his words is boring]
 - Plain words on screen. No hype words, no exclamation marks.
-- Vary the scenes inside a chapter. Do not use the same layout twice in a row.
+- Choose the layout to fit the idea. Keeping the same position across a change can help viewers see the difference.
 - Background texture is judged at the size he watches, not at full size. [Chase: "I can't see anything on the ASCII horizon or the dots. It's that subtle."]
 - An image shown larger than its page size needs a denser capture: at k times page size it needs 2k source pixels per page pixel for a 4K final. `capture_docs.mjs` already does this for the lifted excerpt.
 
@@ -132,4 +134,4 @@ npx hyperframes snapshot --at t1,t2,...
 - `check`: fix every `error` in lint, runtime, layout and motion. Contrast and craft warnings about small labels, silence, or reading time can stay.
 - `check` on the whole page wants the clip file of every footage scene: run `python tools/make_clips.py --all` once first, or check with `--sections=` on the designed sections only.
 - Snapshot at least two moments per scene, mid-reveal and fully revealed, and look at the contact sheets. Fix overlaps, text running off the wrap or under the face window, reveals that are late or missing, and anything touching the ASCII strip. Snapshot again after fixes.
-- A section writer does not render video and does not edit `kit.mjs`, `build.mjs` or another writer's sections. A helper only this video needs goes in `tools/local.mjs`.
+- A section writer does not render video or edit another writer’s section or shared tools. Keep helpers in your section. The lead owns shared `tools/local.mjs`. See [the chapter handoff](build_kit/BUILD-BRIEF.md) for checks on a selection.

@@ -223,7 +223,8 @@ class AutofinalLook(unittest.TestCase):
         spec = self.project / "short.py"
         spec.write_text("# spec", encoding="utf8")
         self.look = {"engine": "sky", "spec": str(spec)}
-        self.built = self.tmp / "built.mp4"
+        self.built = self.project / "renders" / "built.mp4"
+        self.built.parent.mkdir()
         self.built.write_bytes(b"final")
         self.calls, self.stages = [], []
         patch.object(autofinal, "ROOT", self.tmp).start()
@@ -240,10 +241,12 @@ class AutofinalLook(unittest.TestCase):
         return fake
 
     def run_look(self, env, promote_ok=True, spec="1080p30"):
-        with patch.dict(os.environ, env), patch.object(autofinal, "step", self.step(promote_ok)):
+        with patch.dict(os.environ, env), patch.object(autofinal, "step", self.step(promote_ok)), \
+                patch.object(autofinal, "validate_look_media") as media:
             if not env:
                 os.environ.pop(look_player.PROMOTE_ENV, None)
             autofinal.run_look(self.project, "a" * 64, self.look, self.home, lambda name, **f: self.stages.append((name, f)), spec)
+            media.assert_called_once()
 
     def test_switch_off_runs_final_as_before(self):
         self.run_look(OFF)
