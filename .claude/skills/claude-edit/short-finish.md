@@ -16,6 +16,8 @@ On a new pass, use [the listening guide](../../../docs/v3/sound-by-ear.md) and [
 
 On a new Short, let the action read on first listen. Start other gestures at the measured level for their job. Use `"trim_db":-1` for a timed typing or counting run in new choices or `SOUNDS`. [Pin the setting](../../../docs/v3/sound-study.md#start-a-new-brief) before composition. Preserve explicit levels and listen for speech conflicts.
 
+The [Shorts SFX index](../../../docs/v3/shorts-sfx.md) lists 74 bundled recordings by action and duration. Use their IDs directly in the kit brief or `SOUNDS` for Sky and Blueprint. For a discrete count, supply the number of visible changes with `sound_spot.py runs count START END --ticks N`. Check the intermediate steps as well as the ending.
+
 ### Editorial kit
 
 1. Read the accepted events and previously approved choices. `python -B tools/sound_design.py inspect $P` identifies the current sheet. Select sounds by ear when available. Use `palette` to inspect an intended slice. Choose a job and the reason for each cue. The software measures the voice and fits the attack. It never invents a cue to meet a count.

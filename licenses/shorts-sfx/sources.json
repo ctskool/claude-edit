@@ -1,0 +1,1068 @@
+{
+  "c:coins": {
+    "collection": "Coin sounds",
+    "by": "syncopika",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/coin-sounds",
+    "sha256": "58ea9a7191bf7ff370bf9bb06940802b378bd32d5800adaff4ad6173d13430af",
+    "asset": "https://opengameart.org/sites/default/files/coinsounds011015.wav"
+  },
+  "c:purchase": {
+    "collection": "Purchasing Sound Effect",
+    "by": "Spring Spring",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/purchasing-sound-effect",
+    "sha256": "091bfc1a3ee7ebd7713636ec631c940b79de715e141856e6c0daf09e8868486e",
+    "asset": "https://opengameart.org/sites/default/files/snd_purchase_0.wav"
+  },
+  "g:k1": {
+    "collection": "Aula F75 Max",
+    "by": "SL4RZX (Samuel Quiceno), edited by Keygrain",
+    "license": "CC0-1.0",
+    "source": "https://github.com/MokaVision/Keygrain/tree/610a4d12e045031802e624cab256635a8e6a83bf/Support/SoundPacks/aula-f75-max",
+    "sha256": "8de6fe79ff8676cf95d6a13418854335257de2a4bb98f8138675167862bd863f",
+    "asset": "https://mechvibes.com/sound-packs/aula-f75-max-leobog-reaper-switch-2",
+    "file": "samples.pcm",
+    "mono_frames": [
+      0,
+      7200
+    ],
+    "source_sha256": "2ad2185121c51185d9b2a087fee248c8e102ed6e7cd652163b7450d29a3fcb50"
+  },
+  "g:k10": {
+    "collection": "Aula F75 Max",
+    "by": "SL4RZX (Samuel Quiceno), edited by Keygrain",
+    "license": "CC0-1.0",
+    "source": "https://github.com/MokaVision/Keygrain/tree/610a4d12e045031802e624cab256635a8e6a83bf/Support/SoundPacks/aula-f75-max",
+    "sha256": "49a19de806756f6dd807218842be57bb15c454750eaa8e357a7d26301ee3eeae",
+    "asset": "https://mechvibes.com/sound-packs/aula-f75-max-leobog-reaper-switch-2",
+    "file": "samples.pcm",
+    "mono_frames": [
+      79072,
+      7440
+    ],
+    "source_sha256": "2ad2185121c51185d9b2a087fee248c8e102ed6e7cd652163b7450d29a3fcb50"
+  },
+  "g:k4": {
+    "collection": "Aula F75 Max",
+    "by": "SL4RZX (Samuel Quiceno), edited by Keygrain",
+    "license": "CC0-1.0",
+    "source": "https://github.com/MokaVision/Keygrain/tree/610a4d12e045031802e624cab256635a8e6a83bf/Support/SoundPacks/aula-f75-max",
+    "sha256": "872717f3195ea83716758ab909ec83987a86b4cf47fb6825734a785adafa11d4",
+    "asset": "https://mechvibes.com/sound-packs/aula-f75-max-leobog-reaper-switch-2",
+    "file": "samples.pcm",
+    "mono_frames": [
+      29760,
+      6480
+    ],
+    "source_sha256": "2ad2185121c51185d9b2a087fee248c8e102ed6e7cd652163b7450d29a3fcb50"
+  },
+  "g:k5": {
+    "collection": "Aula F75 Max",
+    "by": "SL4RZX (Samuel Quiceno), edited by Keygrain",
+    "license": "CC0-1.0",
+    "source": "https://github.com/MokaVision/Keygrain/tree/610a4d12e045031802e624cab256635a8e6a83bf/Support/SoundPacks/aula-f75-max",
+    "sha256": "f6b4b1aa49c1c7bf29118f614e8cc94060395b3945378bc8a1720dbd38ab5024",
+    "asset": "https://mechvibes.com/sound-packs/aula-f75-max-leobog-reaper-switch-2",
+    "file": "samples.pcm",
+    "mono_frames": [
+      36240,
+      5392
+    ],
+    "source_sha256": "2ad2185121c51185d9b2a087fee248c8e102ed6e7cd652163b7450d29a3fcb50"
+  },
+  "g:k6": {
+    "collection": "Aula F75 Max",
+    "by": "SL4RZX (Samuel Quiceno), edited by Keygrain",
+    "license": "CC0-1.0",
+    "source": "https://github.com/MokaVision/Keygrain/tree/610a4d12e045031802e624cab256635a8e6a83bf/Support/SoundPacks/aula-f75-max",
+    "sha256": "1fa29325524a250f296a0c4b74f52d6d8ea4bd8bb8f522cb7a5d7ef27dc86f46",
+    "asset": "https://mechvibes.com/sound-packs/aula-f75-max-leobog-reaper-switch-2",
+    "file": "samples.pcm",
+    "mono_frames": [
+      41632,
+      6000
+    ],
+    "source_sha256": "2ad2185121c51185d9b2a087fee248c8e102ed6e7cd652163b7450d29a3fcb50"
+  },
+  "k:keypress-001": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "7b873548c399b9aa0efbe63052fe1344c5317a9b23455b8be3523f47d434daf1",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-001.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-002": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "f58f93430c1ad434feb341a89b89740ccad75e7a775d778d91b7f206e0acbe8e",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-002.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-003": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "d67cf9547d99fc65c815c4c68fa9181e0af71419761cbb1d1f0a10eb8491a8d2",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-003.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-004": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "29e1aea1fb841a0663ce75e9d83e675ddc7ae5cef00c623bdda65a72604fde7e",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-004.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-005": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "619eb7e26571657b76fc9e1e3d99e85c3fc2259fa91c4c45f57384a85774ac24",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-005.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-006": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "419bde001e7ed1cae63b84f60c803fb024a0254e1afe65e59d8c6d8ad4196eb7",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-006.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-007": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "522834f471e6c2935fd1e6a28042c0864925556efbec32c36d7c7a98026d4bfc",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-007.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-010": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "3a65bf93ec554b068b0a64d11d2bb521cd54e7a9e7ef3362a670efb1e410f0dc",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-010.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-012": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "79de7a9cc035ca4204600a52281129be9f258b1d903c88279b1e7128e57ba86c",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-012.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-013": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "a73d12a22403fe7b63a3da41ff07f13f956e3a30b397196288262d467f1e28c3",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-013.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-014": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "b2069e29be488a7e55b151ef458e3314ec8f138f6d5a34fe19189f4810cba098",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-014.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-015": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "39df76e16d6daa76619f17b724ed4fdcfacc3d0c311103f6d45dc23ec3634678",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-015.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-016": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "181e3c5d28d2a1ed0e953f5668391ef1f9b7cd577d33058fb62bd18473b45791",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-016.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-017": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "0f8d80d3f64328936bb699eade15cc89de12b7464833459e539bcf001101e431",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-017.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-018": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "784622e91e8797605fa76c43c0e4745663688c9faf455ff2a951d79f5f4dac65",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-018.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-019": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "9cdb32c0074eaa114f8740e80bdfc28b1b44b4c6789371e1ec872e185e92d49e",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-019.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-021": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "209c16dabc4f687a210db16db590a9e1ac40bfc2740ce569d2a9382d1e79acc7",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-021.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-022": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "8cf602c150e338a94e9c19dcf68b1d80af5adb311c84ec20590a6ab0359b91c5",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-022.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-023": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "b7395018288bc4842af0983a97d790e9db84ab65dc8ae57629dc6a9ba31ff62c",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-023.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-024": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "39f3a508a9be3bbf31f630ccf9a9413f02068965babd3885771d6060f58b388e",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-024.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-025": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "bd3f9c7f28df223592fd6b3ae3c8c6f6f0fa5d899e66492825ee7b5dd4a3a9dc",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-025.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-026": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "a7016b0c501bcc73a190bb3783626ecc6c3086e9a935e13c3828d70854e4774e",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-026.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-027": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "c0376d2249a2c6d4e79d166445bb83ca6efbdcc09518b8323499644e393dd5ab",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-027.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-028": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "a324dd279d5422bc2328e49122cdd39d071faccaf109332602f6ede13686ada7",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-028.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-029": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "248b459e92dce812858aab2498546887957828007978fa29f481ac16d799a14b",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-029.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-030": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "355fb80cc1a40165de17c7653eed643da30afbb87f444d74c2eb0119adeec4f5",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-030.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-031": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "df5718d60529e81769597226c5bce593b3a6fd6ae7aeb9b7249754059d0c464a",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-031.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "k:keypress-032": {
+    "collection": "Keyboard Soundpack 1",
+    "by": "unicaegames",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes",
+    "sha256": "569648b47017747070b6d2a6d640449030b1b70da717c1f774c76a32dd75fb6c",
+    "asset": "https://opengameart.org/sites/default/files/unicae_games_keyboard_soundpack_1_0.zip",
+    "file_in_archive": "Single Keys/keypress-032.wav",
+    "archive_sha256": "935eae2fa5c3742eacdd38c4ea0e9047f3887faa0701996498492c256db1b351"
+  },
+  "o:blanket-movement-2": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "797e3917079898e11c8597721d9747cd619fc61a59fb9bfaf0e253b72d68d65b",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Cloth, Rustle/320138__owlstorm__blanket-movement-2.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:blanket-movement-3": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "0efaa7a0397061cd1aa38a66bfed01fd7d8cee31c2f07d572a08d4143d5bfcab",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Cloth, Rustle/320141__owlstorm__blanket-movement-3.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:blanket-movement-4": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "9b3c97b7ada8ee6ba2c05df379e4d89a6f4ba715cc90cdf11d4849f3aa0e05b0",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Cloth, Rustle/320142__owlstorm__blanket-movement-4.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:blanket-movement-6": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "a082018a475c403f0168521c2bb6a443766f42a6da410a2e8a22cc3047d59ffb",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Cloth, Rustle/320144__owlstorm__blanket-movement-6.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:clamour3": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "f52f96051f7d4bc6315ae41a4a7fe612ed392e577d917265dfa802b287be8453",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Impacts/clamour3.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:clamour5": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "7385e56480b2d86644a2a7071a8fc66fce8ce27ca98a37bfaaf967d3000a9659",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Impacts/clamour5.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:clamour8": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "bb8088f97fcb8a0a09792464902b277b1b87782eeb7e67d1d00933fe79501a92",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Impacts/clamour8.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:fruit3": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "323f252f328b61b3361f5f51cf4f8c07bc59a0bab0060457a48b45556f8fb4ca",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Impacts/fruit3.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:mouse-clicks-scrolls": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "dd77764a64af240e57f15a822f48704c961008cced14a531388768c6ba15f6a8",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Technology/mouse-clicks-scrolls.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:pageturn1": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "047b4e27c77e5f7afba041365b9cba4f2306c6dd913b488fcd8b896f8adc3271",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Paper/pageturn1.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:pageturn2": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "0a1d9047a54158b43df61a20effa262f44b1639be62a419081f31f14cfca7a1f",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Paper/pageturn2.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:paper-sketchbook-page-flips-1": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "880a7342ca3e4e6e12260e0f64b1846e3e74618e4a10e2315b89243a505bbcdc",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Paper/paper-sketchbook-page-flips-1.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:paper-sketchbook-page-flips-2": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "13a71add44b38991b2c15e6dee3308d169fab560df8a694af47f4723b63d8192",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Paper/paper-sketchbook-page-flips-2.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:pencil-scratch-1": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "391d6c6bd63d4b0de754278993eca2bf0b2ece366c10d22cdcb22480b2ea2ad4",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Paper/pencil-scratch-1.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:plugpull": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "fa980264466ad8f7a7acf271104340a9f90d93a5c3559d93902c82bfdaf9b63c",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Technology/plugpull.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:tissue-pull": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "d60247a46af9e59b885da9e49d60b8f3dcb91f394093e860e3d2b3ce7ade677b",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Paper/tissue-pull.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "o:toasterstep1": {
+    "collection": "Sound Effects Pack",
+    "by": "OwlishMedia",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/node/86682",
+    "sha256": "214fc6b6ab781da501f69b64681af6bc88877168096a1c6e0503258d00c3710d",
+    "asset": "https://opengameart.org/sites/default/files/Owlish%20Media%20Sound%20Effects.zip",
+    "file_in_archive": "Impacts/toasterstep1.wav",
+    "archive_sha256": "57d7059fe2c0ea5f47c7554ace22a538ea22ab40bfc0906b71aa259afffd3d18"
+  },
+  "s:air-whoosh": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "efc25d0ede7ba62fd99cfe7d06e6f81f2981392d1bf009fe66cb51bea58b0287",
+    "asset": "https://soundza.com/soundkit/air-whoosh.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/air-whoosh.ts"
+  },
+  "s:bamboo-swing-transition": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "e035fbb8a80a9fd4db7af489c7ad220f3d27245d3c3c254220d90fa786b456ba",
+    "asset": "https://soundza.com/soundkit/bamboo-swing-transition.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/bamboo-swing-transition.ts"
+  },
+  "s:bamboo-swoosh-3": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "73d80c69e46583e37640b89353b019114ea6f0b01bd3460faff7aa8cad5b80c3",
+    "asset": "https://soundza.com/soundkit/bamboo-swoosh-3.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/bamboo-swoosh-3.ts"
+  },
+  "s:book-page-flip": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "ce98169c4425bb59e17ce359659cdaa290b6cf82383025585b389a39a342d2e0",
+    "asset": "https://soundza.com/soundkit/book-page-flip.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/book-page-flip.ts"
+  },
+  "s:breath-whoosh": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "b0e1205d72f1bfb907eaffcf8bbcc8f30c6490470cd57106ddcaca6ff5b09e3c",
+    "asset": "https://soundza.com/soundkit/breath-whoosh.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/breath-whoosh.ts"
+  },
+  "s:bubble-pop-ui-tap": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "b980f4523bfb3bca338d992dcc082e874295e5a05871c85d2b1831857c2c3125",
+    "asset": "https://soundza.com/soundkit/bubble-pop-ui-tap.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/bubble-pop-ui-tap.ts"
+  },
+  "s:camera-shutter-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "02981d8ea8920676d617a2b085a45b238a89eeb1c2b013cfabe60a21f151fd40",
+    "asset": "https://soundza.com/soundkit/camera-shutter-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/camera-shutter-click.ts"
+  },
+  "s:camera-shutter-snap": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "4853864f42bd913f9f2e22d2b43ffeea9fdef77db2d551f9c53c8e86d96c7719",
+    "asset": "https://soundza.com/soundkit/camera-shutter-snap.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/camera-shutter-snap.ts"
+  },
+  "s:cash-register-closing": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "ce379a8fc472db5e0f661b4af7427eb99d66b66706c7d495420a794d4160eb5e",
+    "asset": "https://soundza.com/soundkit/cash-register-closing.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/cash-register-closing.ts"
+  },
+  "s:clean-mouth-pop": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "cfdcbe83afa6e81f0771a934f8dc135e7c5700cf95ee3bc014eea2dc9c75dd12",
+    "asset": "https://soundza.com/soundkit/clean-mouth-pop.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/clean-mouth-pop.ts"
+  },
+  "s:clicky-keyboard-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "76303c7bada3233861c549f66ba58e805db6d77605f826854538a1f786a5f58c",
+    "asset": "https://soundza.com/soundkit/clicky-keyboard-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/clicky-keyboard-click.ts"
+  },
+  "s:computer-keyboard-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "54c85b6662b0f19e5725a66fedaaa169180ac2ac424a7148e4ab837210f37820",
+    "asset": "https://soundza.com/soundkit/computer-keyboard-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/computer-keyboard-click.ts"
+  },
+  "s:crisp-mouth-pop": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "519e68e61436163eecd3c4fa27d3bf365638536f27a7a3e7a106ef35d7ce7ebf",
+    "asset": "https://soundza.com/soundkit/crisp-mouth-pop.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/crisp-mouth-pop.ts"
+  },
+  "s:dslr-camera-shots": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "91e229db8a29a41d30201df6459305c13ada084029d21dbe3e75faf63f813171",
+    "asset": "https://soundza.com/soundkit/dslr-camera-shots.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/dslr-camera-shots.ts"
+  },
+  "s:fast-cloth-swish": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "b6041a30ace4a16451b24b33934829b491d4c84ddd5589546aa43746087613f0",
+    "asset": "https://soundza.com/soundkit/fast-cloth-swish.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/fast-cloth-swish.ts"
+  },
+  "s:fast-cloth-whoosh": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "7798990da3467e81e8979a4c73a5f0920505763ae57c19ddd59274119dcaea99",
+    "asset": "https://soundza.com/soundkit/fast-cloth-whoosh.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/fast-cloth-whoosh.ts"
+  },
+  "s:fast-metal-whoosh": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "b2459a78000bb9fa8a5b8ecebace8ab1008cfba7976d8260c2246a5a08baeabb",
+    "asset": "https://soundza.com/soundkit/fast-metal-whoosh.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/fast-metal-whoosh.ts"
+  },
+  "s:glockenspiel-chime": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "4b73f9fe3ea3a7be40fbcf7b8e99bfaaa0ef9bcbc99c3ebe93de007af68503c5",
+    "asset": "https://soundza.com/soundkit/glockenspiel-chime.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/glockenspiel-chime.ts"
+  },
+  "s:light-rope-whoosh": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "f7a3d4788d97d6070efacaa575c41d9a3fe0a0f247f68750d8da35e2cd693ad4",
+    "asset": "https://soundza.com/soundkit/light-rope-whoosh.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/light-rope-whoosh.ts"
+  },
+  "s:light-switch-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "c782d8c1ef87c037fe3329fd0ceb0b87f1bdec0e951ca6b1e1cccaaec7b2b526",
+    "asset": "https://soundza.com/soundkit/light-switch-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/light-switch-click.ts"
+  },
+  "s:light-switch-click-off": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "2e4a52184477ff70d0c4db110521a3ac454e05c4ff7fcd7a42c145a001b72c39",
+    "asset": "https://soundza.com/soundkit/light-switch-click-off.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/light-switch-click-off.ts"
+  },
+  "s:mechanical-keyboard-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "3c45b82ba056f7d7a5ffb49cf6a8cd441d86669b41e07d0873225b59d4eff8b9",
+    "asset": "https://soundza.com/soundkit/mechanical-keyboard-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/mechanical-keyboard-click.ts"
+  },
+  "s:mechanical-keyboard-keystroke": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "18f0fbeb467ed8f10aad3a6632de42019e7864e5896dc41fab0bbe7157122cc4",
+    "asset": "https://soundza.com/soundkit/mechanical-keyboard-keystroke.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/mechanical-keyboard-keystroke.ts"
+  },
+  "s:metal-skimmer-whoosh": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "ce241e1e59c708bfc7532a3f2bebf014f4c4aa86d20507113c3a96bf6cb6fa28",
+    "asset": "https://soundza.com/soundkit/metal-skimmer-whoosh.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/metal-skimmer-whoosh.ts"
+  },
+  "s:mouse-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "795959977d4aab777b1fde0106f50499fa8a99bf28736a528405b3655abf3e57",
+    "asset": "https://soundza.com/soundkit/mouse-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/mouse-click.ts"
+  },
+  "s:mouse-click-crisp": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "d082b68a93d7b51802afc993083fa6f8051a6c6dabc9981452b28d1cf75e2e54",
+    "asset": "https://soundza.com/soundkit/mouse-click-crisp.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/mouse-click-crisp.ts"
+  },
+  "s:mouse-release": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "94578a0200640d0d49cb3b089b4fb0fd45651abdabe1d059cfab2ea392e29219",
+    "asset": "https://soundza.com/soundkit/mouse-release.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/mouse-release.ts"
+  },
+  "s:olympus-camera-shutter-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "f5b9787828a97db51ef01e2f48dc02d26d06ff00e90f33592ec1ee5fb2e1b699",
+    "asset": "https://soundza.com/soundkit/olympus-camera-shutter-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/olympus-camera-shutter-click.ts"
+  },
+  "s:paper-3": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "0ee13216e475170e9e76bfab5d201b69d970b36fb0bfdffbfb37139c9aa47497",
+    "asset": "https://soundza.com/soundkit/paper-3.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/paper-3.ts"
+  },
+  "s:plastic-ruler-swoosh": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "dd4b731e5e0ab49889ddee6c1cc197fdf455d6da55fb6dcd71de3d6bd1b3b782",
+    "asset": "https://soundza.com/soundkit/plastic-ruler-swoosh.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/plastic-ruler-swoosh.ts"
+  },
+  "s:pop-lip-cork": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "eb4dad12fd057f09cb87a34df9d663c65e39d2263f89bcd44ac9229cf7e6e529",
+    "asset": "https://soundza.com/soundkit/pop-lip-cork.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/pop-lip-cork.ts"
+  },
+  "s:quick-air-whoosh": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "4255cb0da3c9470bea081cd3053c40b843bc65086e6baaa7ee720e0f9e6dcf51",
+    "asset": "https://soundza.com/soundkit/quick-air-whoosh.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/quick-air-whoosh.ts"
+  },
+  "s:reverse-reverbed-breath-whoosh": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "419b648a8c6e7b0a8e08479a5939fc07a3dd79fb71dd40222ec58589b1fb3b42",
+    "asset": "https://soundza.com/soundkit/reverse-reverbed-breath-whoosh.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/reverse-reverbed-breath-whoosh.ts"
+  },
+  "s:sharp-mouse-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "8d1f72a5b0c1688b3ec0e385cae46b6aa942e614db62eab1f9ba73e92575e341",
+    "asset": "https://soundza.com/soundkit/sharp-mouse-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/sharp-mouse-click.ts"
+  },
+  "s:soft-keyboard-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "f686eb974c1ba10d52d9212df9b73378e48435d4df4d2a109b808c2831054f05",
+    "asset": "https://soundza.com/soundkit/soft-keyboard-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/soft-keyboard-click.ts"
+  },
+  "s:soft-light-switch-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "96953daa252f0ee1ab3426b7a2c6261f910a6da51c9a9a400db9a692846bccac",
+    "asset": "https://soundza.com/soundkit/soft-light-switch-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/soft-light-switch-click.ts"
+  },
+  "s:soft-mouse-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "dd3e8af6cd17ffd1b8dd00b9cbf5aa3fe39f8de3c4402e25a0c3f3605dbeddaf",
+    "asset": "https://soundza.com/soundkit/soft-mouse-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/soft-mouse-click.ts"
+  },
+  "s:soft-ui-button-click": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "0198c31a483a9d4bbeda5949dcd6da08429877ea9cfabc6023fa2aaaab64b60e",
+    "asset": "https://soundza.com/soundkit/soft-ui-button-click.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/soft-ui-button-click.ts"
+  },
+  "s:space-bar-keystroke": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "d7bf7a8490ca4e6100187800b6e71cbae6bd8724c46d556ed4f5699ae9cf23c5",
+    "asset": "https://soundza.com/soundkit/space-bar-keystroke.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/space-bar-keystroke.ts"
+  },
+  "s:spacebar-keystroke": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "f0476e7da285a45c45ae29c974a904295c986cdf4ce3c463c91af5f7cfa678a8",
+    "asset": "https://soundza.com/soundkit/spacebar-keystroke.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/spacebar-keystroke.ts"
+  },
+  "s:typewriter-ding": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "abc1710ff6debb04ebc87b0ba3dda39d63a4fa8f53e1ce4c6209a2601a193dcf",
+    "asset": "https://soundza.com/soundkit/typewriter-ding.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/typewriter-ding.ts"
+  },
+  "s:ui-toggle-switch-on": {
+    "collection": "SoundKit",
+    "by": "Soundza and the credited contributors",
+    "license": "CC0-1.0",
+    "source": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/LICENSE-AUDIO",
+    "sha256": "28e384d3bacf8a0e4fc274fc52d96aab6374f174f005cf13a3bf343aadd6b27d",
+    "asset": "https://soundza.com/soundkit/ui-toggle-switch-on.wav",
+    "registry": "https://github.com/soundza/soundkit/blob/c9ec55f61fcbc784f1f0d1390c7a6f79b0e68cd4/registry/soundza/sounds/ui-toggle-switch-on.ts"
+  },
+  "u:click2": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "a8b35cb35ff45738a9d7fe008490ad21a3ad30417dadd544a435d8b0ea84d841",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/click2.wav"
+  },
+  "u:click3": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "8d0676a5bcbfedad3e65b7b73e93a044216d7f192c99a3a05caf21e2aa4a8dda",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/click3.wav"
+  },
+  "u:click4": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "0d80e2c82426316b140b0686e10f83924ef794e9a9dfe13aaaa794b18200b048",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/click4.wav"
+  },
+  "u:click5": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "8a6f69fef5d241794a98d0b71baf0c7f51743c9e54ee4dd010a0323a8edeca83",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/click5.wav"
+  },
+  "u:switch13": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "89f5746144f41a5dbf889d017ab549a6246922662321ddf25a76b4de69f7819c",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch13.wav"
+  },
+  "u:switch14": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "d724a9922ce3d978069b02401f6aafdb3fd247a1a55d54a7e3e3e062e400f44c",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch14.wav"
+  },
+  "u:switch15": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "f5a1a4e3e5af752cb937475dd88a0db8c7a53219c11162bc2a6800b0e54997e9",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch15.wav"
+  },
+  "u:switch16": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "f8c17ff7909677d8fe52617828dc057f62fd024603e6272c6f54baa968f5aa84",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch16.wav"
+  },
+  "u:switch17": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "67b008a68893db046e3523102a58fd41ee1b10c3dcdf7923b7b7c3b5f7b9e4a5",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch17.wav"
+  },
+  "u:switch26": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "321e5ac1799711e15acecff6a44eb20a2428af5544c41e5638bd659e28af47b5",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch26.wav"
+  },
+  "u:switch27": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "48a356dde7ccc04bcf4de1aeeb382ccd3a91e5f4d30e1c6930ce1d7cd93064df",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch27.wav"
+  },
+  "u:switch28": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "7bc5e3e6b0a2ff32afd9150a0eaaa389a34ebcc54e44591bfc089abd337e7086",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch28.wav"
+  },
+  "u:switch29": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "6403b4eeda8ee0eccbbc9c95d3e5de176126eb49754046678ecdb60991822750",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch29.wav"
+  },
+  "u:switch30": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "7cb1cf16f8fe8da66d5386dbbd1cf9eb9442abacb8c837949580c0ff67382bf6",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch30.wav"
+  },
+  "u:switch31": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "788f8f47754ff274f6c2c9b0235bb02a106258d250a49aeec391f1d1b9eeb25c",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch31.wav"
+  },
+  "u:switch34": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "9406e17254c90136b615bc010bdece30aebda5c4c6b2aa87f8055776ae5d995d",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch34.wav"
+  },
+  "u:switch7": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "7da9853cf7ca16b5b136026d77cccfc667994d38c8c23af9ef0089e90bbf9fe0",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch7.wav"
+  },
+  "u:switch8": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "da389abad1c7294cef1d4a031e0cc60963ea1df3f7d542d159435d0ffdb640a2",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch8.wav"
+  },
+  "u:switch9": {
+    "collection": "UI SFX Set",
+    "by": "Kenney Vleugels",
+    "license": "CC0-1.0",
+    "source": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/LICENSE.txt",
+    "sha256": "e006e0c0f48f1997e2dd3cc5f5b2e544848f90eb6f8da0b56aef73b44e96a9a0",
+    "asset": "https://github.com/Calinou/kenney-ui-audio/blob/8c3d81b9159d058c444f89d12d518276b0b09345/addons/kenney_ui_audio/switch9.wav"
+  }
+}

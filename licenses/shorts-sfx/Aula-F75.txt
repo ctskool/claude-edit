@@ -1,0 +1,6 @@
+Aula F75 Max (LEOBOG Reaper) by SL4RZX (Samuel Quiceno)
+Pack and license: https://mechvibes.com/sound-packs/aula-f75-max-leobog-reaper-switch-2
+CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
+
+Keygrain reduced background noise, trimmed quiet lead-ins and tails, and softened
+loud peaks. The audio is stored as 48 kHz mono PCM with adapted key mappings.

@@ -44,6 +44,32 @@ FAMILY = {
 }
 
 
+def _include_shorts_sfx():
+    """Keep the palette as the sole list of Volume 01 IDs and their uses."""
+    if not (Path(sm.SFX) / "sfx.json").is_file():
+        return {}
+    recordings = {}
+    families = {"knock", "click", "switch", "key", "type", "count", "move",
+                "paper", "mark", "camera", "pop", "ui", "amount"}
+    for name, entry in sm.palette()["sounds"].items():
+        if entry.get("collection") != "shorts-sfx/01":
+            continue
+        if entry.get("tier") != "default" or entry.get("maybe"):
+            continue
+        family = entry["family"]
+        if (family not in families or not re.fullmatch(r"iv1-[a-z0-9-]+", name)
+                or entry["file"] != name + ".wav" or not entry.get("precut")
+                or not re.fullmatch(r"[0-9a-f]{64}", entry.get("sha256", ""))):
+            raise ValueError(f"invalid Shorts SFX entry {name!r}")
+        # Append in place. MOVES must include every eligible layout cue too.
+        FAMILY.setdefault(family, []).append(name)
+        recordings[name] = entry
+    return recordings
+
+
+SHORTS_SFX = _include_shorts_sfx()
+
+
 def voice_level(voice, land):
     """The voice over the cue's first 250 ms: RMS of its voiced 20 ms frames. (dB or None, voiced frames, frames)"""
     n = int(SR * 0.02)

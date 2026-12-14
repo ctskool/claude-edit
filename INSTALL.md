@@ -132,7 +132,7 @@ The tools then transcribe on the Mac's GPU by themselves and say so; if a call f
 python tools/fetch_sounds.py
 ```
 
-Every other sound ships in `templates/ivory/sfx/`.
+The other 171 sounds are ready to use in `templates/ivory/sfx/`. That includes all 74 effects in [Shorts SFX · Volume 01](docs/v3/shorts-sfx.md). Verify the collection locally with `python -B tools/sound_bank.py verify`. The two pencil downloads are optional.
 
 ## 4. Check
 

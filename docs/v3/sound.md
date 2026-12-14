@@ -12,6 +12,8 @@ For timed typing and counting include `"trim_db":-1` and the final change time i
 
 Run `python -B tools/sound_design.py palette` to list available sounds. Two optional pencil recordings are downloaded locally with `python tools/fetch_sounds.py`. An explicit request for a missing sound will fail.
 
+[Shorts SFX · Volume 01](shorts-sfx.md) includes 74 effects organized by action. Search with `python -B tools/sound_bank.py find --query connector`. Use `python -B tools/sound_spot.py runs count 3 3.6 --ticks 4` to check four distinct changes against the full palette. Replace the example times with your actual first and last change.
+
 Set `$P` to the approved `work/<id>/v2/editorial` and use its actual `plan.json` event IDs. A first pass takes UTF-8 JSON on stdin. This example illustrates the fields. Choose the actions for the approved picture.
 
 ```json

@@ -59,6 +59,8 @@ Use [short finish](short-finish.md). Only Chase can waive findings or approve a 
 
 For a new pass, compare the decisive gesture with the voice alone. Place and check cues on the accepted picture using [sound direction](creative/sound-design.md) and [short finish](short-finish.md). Listen in the player. His sound decision can start the final immediately.
 
+[Shorts SFX · Volume 01](../../../docs/v3/shorts-sfx.md) is available across all Shorts looks. Match the recording to the movement and audition it with the actual voice. Keep existing sound choices on revisions.
+
 ## 10. Final
 
 Track the job, verify the receipt and actual media, and give Chase local links to the final and phone copy. Await acceptance. A separate instruction is required for sending, posting or publishing.

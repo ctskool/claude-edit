@@ -1,14 +1,14 @@
 # What the default palette may sound like — UNVERIFIED by ear
 
-All 37 default-tier entries in `templates/ivory/sfx/sfx.json` are measured here from the **existing cut WAVs**, not the whole source recordings. Every interpretation below is **UNVERIFIED by ear**. Chase’s source-file yes/maybe does not validate every slice/event pairing. No library file or gain was changed. Blank “Chase’s ear” cells are intentionally reserved for his comments.
+These measurements begin with the original 37 default-tier slices. For the later collection, see [Shorts SFX · Volume 01](../../../docs/v3/shorts-sfx.md). Check each proposed use by ear with the actual voice and picture.
 
 ## How to read the numbers
 
-Length is decoded sample count / 48,000. Attack is the existing tool’s first 5ms RMS window within 12dB of the slice’s maximum 5ms RMS, with 5ms resolution. It is an operational sync estimate, not a heard attack or a physical 10–90% rise time. The peak-envelope time is separately retained in [palette-measurements.json](palette-measurements.json).
+Length is decoded sample count / 48,000. Attack is the existing tool’s first 5ms RMS window within 12dB of the slice’s maximum 5ms RMS, with 5ms resolution. It is an operational sync estimate, not a heard attack or a physical 10–90% rise time. Run `python -B tools/sound_design.py palette` from the editor root to check attack and duration on the installed files.
 
 Core span is time between 5% and 95% cumulative squared-sample energy. Brightness is the power-weighted spectral centroid from 2048-sample Hann frames (50% overlap; discard frames more than 40dB below the loudest). HF is the power fraction above 4kHz. Both describe spectral distribution, not pleasantness or perceptual loudness. Peak count uses 5ms RMS envelope peaks with >=6dB prominence, >=40ms separation and within 18dB of the largest peak. It does not count heard strokes, words or clicks. Stereo was downmixed to mono consistently.
 
-`target_db` in the JSON remains the old 250ms cue-versus-voice reference target. It is not the same as integrated cue-track LU under voice. `reports/2026-11-01-sound-strategy/LEVELS.md` explains why the distinction matters.
+`target_db` in the JSON remains the old 250ms cue-versus-voice reference target. It is not the same as integrated cue-track LU under voice. See the [sound workflow](../../../docs/v3/sound.md) for the current mix checks.
 
 ## Measured catalogue
 

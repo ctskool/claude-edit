@@ -624,8 +624,12 @@ def test_local_trace_uses_visible_frames_and_crop_after_seek(tmp_path):
 
 
 def test_runs_identifies_actual_slices_without_changing_duration(kit, tmp_path):
-    assert sp.runs("count", 1.5, 2.467) == [dict(name="es-count-key-12", first_ms=67, last_ms=967, ticks=12)]
-    assert sp.runs("count", 1.5, 3) == []
+    def original(rows):
+        return [r for r in rows if not r["name"].startswith("iv1-")]
+
+    assert original(sp.runs("count", 1.5, 2.467)) == [dict(name="es-count-key-12", first_ms=67, last_ms=967, ticks=12)]
+    assert original(sp.runs("count", 1.5, 3)) == []
+    assert {r["name"] for r in sp.runs("count", 1.5, 3)} == {"iv1-decimal", "iv1-rolling", "iv1-carry"}
     assert sp.runs("typing", 1.5, 91) == []
     for kind, end in [("count", 2.07), ("typing", 3.52)]:
         fits = sp.runs(kind, 1.5, end)
@@ -648,9 +652,11 @@ def test_tick_positions_match_the_real_cropped_take(kit, tmp_path, length):
     until = 1.5 + length
     options = sp.runs("count", 1.5, until, timing=True)
     assert options
-    spec = choices(choices=[dict(name=r["name"], until=until) for r in options])
-    report = sp.audition(kit, spec, tmp_path / "audition")
-    for take, row in zip(report["takes"], options, strict=True):
+    takes = []
+    for index in range(0, len(options), 12):
+        spec = choices(choices=[dict(name=r["name"], until=until) for r in options[index:index + 12]])
+        takes.extend(sp.audition(kit, spec, tmp_path / f"audition-{index}")["takes"])
+    for take, row in zip(takes, options, strict=True):
         hits = row["ticks_ms"]
         assert len(hits) == row["ticks"]
         assert hits[0] == row["first_ms"] and hits[-1] == row["last_ms"]
@@ -918,7 +924,8 @@ def test_fixed_gain_refuses_changes_to_the_cut_while_searching():
 
 def test_first_pass_pins_only_timed_runs_and_never_rewrites_hand_choices():
     names = set(sp.ss.FAMILY["type"] + sp.ss.FAMILY["count"])
-    assert len(names) == 9
+    assert len([name for name in names if not name.startswith("iv1-")]) == 9
+    assert len(names) == 28
     extras = {"es-key-tick-r1", "es-key-down-r1", "es-typing-key-thock", "click", "es-swish-blade"}
     rows = [
         dict(name=k, event_id=str(i), job="main", why="Visible action", until=8.2)

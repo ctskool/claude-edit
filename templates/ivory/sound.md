@@ -1,4 +1,4 @@
-# Ivory sound rules
+# Sound rules for Shorts
 
 Chase wins any conflict. Tags: [Chase], [Ours], [Jason].
 "(untested on ivory)" means ivory has not proven that rule yet.
@@ -21,7 +21,7 @@ Choose sounds to support the action and leave room for the voice.
 
 **Write each cue's job in its `placement`:** main, structure or detail, the pictured action, and why sound beats silence.
 
-**Choose a sound by how it sounds, never by its name.** Read `sfx/SOUNDS-LIKE.md`: it measures every default sound. Those notes are UNVERIFIED by ear until Chase fills his column, and his ear wins. A filename proves nothing: "whoosh" was rumble and "marker" is a scribble.
+**Choose by ear.** Compare the [earlier listening notes](sfx/SOUNDS-LIKE.md) and the [Shorts SFX index](../../docs/v3/shorts-sfx.md). Test a promising recording against the visible motion and narration. A label can be misleading. One “whoosh” was rumble and “marker” was a scribble.
 
 **No fitting sound means silence and a logged gap.** If the moment truly needs one, ask Chase to audition it. Never substitute, generate or import a sound.
 
@@ -32,8 +32,8 @@ Choose sounds to support the action and leave room for the voice.
 Chase, 2026-10-31, on the HyperFrames library at 0.18-0.3 gains: "super over the top", "doesn't really sound premium at all". [Chase]
 That library, its risers, sub hits and cinematic whooshes are retired. He heard the replacement on 1030-1 v3 and called it "definitely better moving forward". [Chase]
 
-Files: `templates/ivory/sfx/` (copied into the job's `shared/sfx/`). `sfx.json` there holds each sound's source, slice and level. `python tools/sound_mix.py slices` re-cuts them.
-They are hand-vetted sounds from Jason's library, in his slices. [Jason] Pick the class from what is on screen.
+The shared Shorts palette lives in `templates/ivory/sfx/`. Its `sfx.json` records use, source and timing. Stage the chosen recordings in the current project through [the sound workflow](../../docs/v3/sound.md).
+The earlier library uses hand-picked slices. Select the material from what moves on screen.
 
 He then auditioned Jason's whole library on 2026-10-31. His picks are in `audition-picks.json`, and every yes is in `sfx.json`. [Chase]
 
@@ -65,6 +65,14 @@ He then auditioned Jason's whole library on 2026-10-31. His picks are in `auditi
 | Completion or verdict | bell, es-bell-desk (a reception desk bell, 2.4 s ring: trim `dur`) |
 | Any cut to the face, a graphic leaving (full-graphic to split), HUD steps | nothing |
 | The CTA | nothing |
+
+### Shorts SFX · Volume 01
+
+The [74 sounds in this collection](../../docs/v3/shorts-sfx.md) are eligible alongside the table above. The stable `iv1-` IDs work in every Shorts look. Use the recorded action as a guide, including the difference between one key, a timed phrase and an animated count.
+
+Keep the alternating pencils on straight strike-throughs. Use `iv1-lead` or `iv1-underline` for a visible pencil line and `iv1-felt-tip` for a highlight wipe. Save paper sounds for actual paper. A camera effect needs a visible shutter, focus or film action. Leave a simple camera move quiet. Continue to protect speech, proof and the CTA.
+
+### Special requests
 
 **Special sounds play only when Chase asks for one in a note or a plan:** impact, deep-hit, deep-hit-2, deep-hit-3, sub-drop, heartbeat, heavenly-choir.
 Why: he approved these sounds, and he also called constant hits over the top. So they are available and never a default.

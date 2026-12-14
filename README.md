@@ -42,6 +42,7 @@ Start with [the installer](INSTALL.md) or update an existing installation by rer
 - **Review exactly what changed.** Ask for [timeline highlights](docs/v3/highlights.md) and use **Play changes** to watch the revised sections in order. Highlights belong to one exact movie.
 - **Build longer videos.** Start with the storyboard and a short pilot, then review the full episode. The [long-form guide](docs/v3/long.md) covers chapter handoffs, partial renders and the approved master.
 - **Check sound separately.** [Stage and mix cues locally](docs/v3/sound.md) against the approved picture. A sound revision keeps the existing picture. [Rehearse a movement](docs/v3/sound-study.md) under the actual words, check a recorded demonstration or compare two versions in a private listening page.
+- **Browse [Shorts SFX · Volume 01](docs/v3/shorts-sfx.md).** This collection adds 74 stereo effects to the shared Shorts palette. Match a numbered sequence to its visible steps, time a burst of typing or choose the feel of a button press.
 - **Compare alternatives.** [Build an offline A/B player](tools/compare/README.md) from matched clips, then switch shots on the same frame.
 - **Reconnect safely.** [Find a running review](docs/v3/review-servers.md) when you have more than one project open.
 
@@ -290,4 +291,4 @@ For development, see the [disposable review fixtures and render tests](tools/tes
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The notices for the bundled fonts and GSAP are in [`licenses/`](licenses). The palette includes 25 new effects rendered with [Earshot 1.0](https://github.com/Leonxlnx/earshot) ([MIT notice](licenses/Earshot-MIT.txt)). Two optional pencil recordings are downloaded separately. Claude and Claude Code are Anthropic's, and this project isn't affiliated with or endorsed by Anthropic.
+MIT, see [LICENSE](LICENSE). The notices for the bundled fonts and GSAP are in [`licenses/`](licenses). The palette includes 25 new effects rendered with [Earshot 1.0](https://github.com/Leonxlnx/earshot) ([MIT notice](licenses/Earshot-MIT.txt)). See the [Shorts SFX credits and source licenses](licenses/shorts-sfx/README.md) for Volume 01. Two optional pencil recordings are downloaded separately. Claude and Claude Code are Anthropic's, and this project isn't affiliated with or endorsed by Anthropic.

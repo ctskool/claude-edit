@@ -56,6 +56,8 @@ def slice_samples(name, folder, *, with_channels=False):
     path = folder / master.name
     if not path.is_file() or not master.is_file():
         raise ValueError(f"missing {name}.wav in the palette or project")
+    if name in ss.SHORTS_SFX:
+        sm.check_precut(master, ss.SHORTS_SFX[name])
     if path.resolve() != master.resolve() and sm.file_hash(path) != sm.file_hash(master):
         raise ValueError(f"{name}.wav differs from the approved palette")
     with wave.open(str(path), "rb") as w:
@@ -554,6 +556,8 @@ def main(argv=None):
                 x = slice_samples(name, Path(sm.SFX))
                 result[name] = {"tier": palette[name]["tier"], "s": round(len(x) / SR, 3),
                                 "attack_ms": round(sm.attack(x) * 1000), **band_summary(x)}
+                if palette[name].get("collection") == "shorts-sfx/01":
+                    result[name].update(family=palette[name]["family"], use=palette[name]["use"])
         print(json.dumps(result, indent=1, allow_nan=False))
         return 0
     except (OSError, TypeError, ValueError, KeyError, subprocess.CalledProcessError, wave.Error) as exc:

@@ -2,6 +2,8 @@
 
 Use these listening notes alongside [the house palette and limits](../../templates/ivory/sound.md). Check the complete recording under the actual narration with [a short rehearsal](sound.md#try-a-moment). See [the library](../../templates/ivory/sfx/SOUNDS-LIKE.md) for measurements. The names below omit `.wav`.
 
+For the 74 new recordings, see [Shorts SFX · Volume 01](shorts-sfx.md). Match the intended material first. Then use the actual interval for a count or a typing run and listen to the words immediately after the effect.
+
 ## First listen
 
 For a timed typing phrase or count [start with `trim_db: -1`](sound-study.md#start-a-new-brief). To compare levels, keep the role, placement and recording fixed and try `-7` alongside it. The difference is 6 dB.

@@ -310,12 +310,14 @@ def draft(brief):
     return {**brief, key: rows}
 
 
-def runs(kind, start, end, *, timing=False):
+def runs(kind, start, end, *, timing=False, ticks=None):
     """Preflight run length against the recorded takes. Never change a picture or stretch audio."""
     start, end = sd.number(start, "start"), sd.number(end, "end")
     span_ms = round((end - start) * 1000)
     if start <= 0 or span_ms < 5 or kind not in {"count", "typing"}:
         raise ValueError("give count or typing and two increasing clock times after frame zero")
+    if ticks is not None and (kind != "count" or type(ticks) is not int or ticks < 2):
+        raise ValueError("use --ticks with a count and at least two visible steps")
     result = []
     for name in ss.FAMILY["count" if kind == "count" else "type"]:
         x, channels = sd.slice_samples(name, Path(sm.SFX), with_channels=True)
@@ -325,6 +327,8 @@ def runs(kind, start, end, *, timing=False):
             except ValueError:
                 continue
             beats = tick_times(x, left, right, offset - (attack - left))
+            if ticks is not None and len(beats) != ticks:
+                continue
             result.append({"name": name, "first_ms": offset, "last_ms": last, "ticks": len(beats)})
             if timing:
                 result[-1]["ticks_ms"] = beats
@@ -1068,6 +1072,7 @@ def main():
     fit.add_argument("kind", choices=["count", "typing"])
     fit.add_argument("start", type=float)
     fit.add_argument("end", type=float)
+    fit.add_argument("--ticks", type=int, help="require this many count steps after cropping")
     listen = sub.add_parser("listen")
     listen.add_argument("project", type=Path)
     listen.add_argument("destination", type=Path)
@@ -1117,7 +1122,7 @@ def main():
                 )
             print("Inspect the action. A cut, drift or occlusion also changes pixels.")
         elif args.command == "runs":
-            rows = runs(args.kind, args.start, args.end, timing=True)
+            rows = runs(args.kind, args.start, args.end, timing=True, ticks=args.ticks)
             if rows:
                 job = "detail" if args.kind == "typing" else "main"
                 print(f"First listen for a new {args.kind} run: {job}, trim_db {RUN_TRIM_DB}, until {args.end}.")

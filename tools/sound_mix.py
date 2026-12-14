@@ -70,10 +70,19 @@ def palette():
     return json.loads((Path(SFX) / "sfx.json").read_text(encoding="utf8"))
 
 
+def check_precut(path, entry):
+    """Finished recordings ship as ready-to-play WAVs, with no external source directory."""
+    if entry.get("precut") and (not path.is_file() or file_hash(path) != entry.get("sha256")):
+        raise ValueError(f"{path.name} is missing or differs from the bundled recording")
+
+
 def slices(names=None):
     p = palette()
     for name, s in p["sounds"].items():
         if names and name not in names:
+            continue
+        if s.get("precut"):
+            check_precut(Path(SFX) / (name + ".wav"), s)
             continue
         src = os.path.join(ROOT, s.get("source_dir", p["source_dir"]), s["file"])
         dur = s["to"] - s["from"]
@@ -491,6 +500,8 @@ def check_sheet(root, *, candidate=None, plan=None):
             line("FAIL", f"{label}: missing cue media {media}")
             continue
         try:
+            if s:
+                check_precut(media, s)
             media_dur = slice_duration(media)
         except (ValueError, OSError, subprocess.CalledProcessError) as e:
             line("FAIL", f"{label}: invalid cue media {e}")
