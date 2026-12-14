@@ -81,6 +81,8 @@ Only sounds in this section play. A new one joins after Chase has heard and appr
 | structure | 11 |
 | detail | 13 |
 
+Start a fresh Short at the measured level for each job. For timed typing and counting [set the initial trim](../../docs/v3/sound-study.md#start-a-new-brief) to `-1` dB. Keep explicit levels and listen for the word next to the action. A single key or a click is its own gesture.
+
 Cap every cue's peak at -8 dBFS, so sharp sounds can't spike. Some land quieter than their target because of it, which is fine.
 A whole-track LU figure can't show a short cue is audible, so never pull cues down to hit one. 1030-2 landed at 11.4 LU this way.
 **Check where a sound's energy sits before raising it.** Small speakers play little below about 200 Hz, and exact limits vary by device. whoosh-a, b and c hold 69-96% of their energy there, so they stay in the library but are out of the layout default. pop, pop-soft and pop-hero sit inside the voice's range and can be covered by it. More gain fixes neither.

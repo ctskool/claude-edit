@@ -41,7 +41,7 @@ Start with [the installer](INSTALL.md) or update an existing installation by rer
 - **Resume an edit.** Run `python -B tools/project.py status <id> --json` from the checkout to see the current cut, outstanding notes and next decision.
 - **Review exactly what changed.** Ask for [timeline highlights](docs/v3/highlights.md) and use **Play changes** to watch the revised sections in order. Highlights belong to one exact movie.
 - **Build longer videos.** Start with the storyboard and a short pilot, then review the full episode. The [long-form guide](docs/v3/long.md) covers chapter handoffs, partial renders and the approved master.
-- **Check sound separately.** [Stage and mix cues locally](docs/v3/sound.md) against the approved picture. A sound revision keeps the existing picture.
+- **Check sound separately.** [Stage and mix cues locally](docs/v3/sound.md) against the approved picture. A sound revision keeps the existing picture. [Rehearse a movement](docs/v3/sound-study.md) under the actual words, check a recorded demonstration or compare two versions in a private listening page.
 - **Compare alternatives.** [Build an offline A/B player](tools/compare/README.md) from matched clips, then switch shots on the same frame.
 - **Reconnect safely.** [Find a running review](docs/v3/review-servers.md) when you have more than one project open.
 

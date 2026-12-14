@@ -2,6 +2,12 @@
 
 Read [sound direction](../../.claude/skills/claude-edit/creative/sound-design.md) with the concept and [the short-form rules](../../templates/ivory/sound.md) when you place cues. Keep a useful sound idea in the concept in `RUN.md`. Choose the actual files after picture approval. Claude Code and Codex can run the same commands locally from this checkout. No second editor, service call or fresh picture render is needed for ordinary sound changes.
 
+## Try a moment
+
+Listen once to the hardest action with and without its sound. [Choose a recording by ear](sound-by-ear.md) and [rehearse the contact](sound-study.md#after-picture-approval). The [word check](sound-study.md#check-the-words) identifies quiet syllables to replay. For a long-form demonstration [compare the actual recording](sound-study.md#keep-the-demonstration-audible) to the export.
+
+For timed typing and counting include `"trim_db":-1` and the final change time in fresh briefs. [Prepare the starting mix](sound-study.md#start-a-new-brief) and preserve existing settings on revisions. If an export peaks too high, [locate the spike](sound-study.md#find-an-export-peak). The normal player and approvals stay in place.
+
 ## Editorial kit
 
 Run `python -B tools/sound_design.py palette` to list available sounds. Two optional pencil recordings are downloaded locally with `python tools/fetch_sounds.py`. An explicit request for a missing sound will fail.
@@ -11,7 +17,7 @@ Set `$P` to the approved `work/<id>/v2/editorial` and use its actual `plan.json`
 ```json
 {"cues":[
   {"event_id":"b02.e2","name":"es-knock-plastic","job":"main","why":"The latch takes the full weight."},
-  {"event_id":"b05.e3","name":"typing-es-laptop","job":"detail","why":"The last key completes the query.","until":13.23}
+  {"event_id":"b05.e3","name":"typing-es-laptop","job":"detail","why":"The last key completes the query.","until":13.23,"trim_db":-1}
 ]}
 ```
 
@@ -53,3 +59,21 @@ For a new V3 short, keep `short.py` in its own `work/<id>/v2/<look>`, set `OUT` 
 For a requested revision **after delivery**, first read `picture.file_sha256` from `tools/project.py status <id> --verify --json`. Keep the previous export. Change only `SOUNDS` and run `python -B "$P/short.py" sound --from <full-current-review-sha256>`. Use that same command with `SOUNDS = []` to remove the last cue, even during a listening round. It requires the current picture, a matching source and, for an approved mix, the verified completed V3 delivery. A busy worker, changed source, unsupported old binding or different picture blocks the shortcut. Resolve the reported issue before resuming. When returning to a voice-only picture Chase can choose **Final without sound** or **Approve picture** for another sound pass. Returning to an older mix still needs his decision. Status can list verified older exports separately in `prior_files`.
 
 The command stages a build, checks that only the cue stem changed in the render inputs, then copies the encoded review and retained master video separately. It verifies packets and timing on both, retains beat keys and publishes the review pointer last. It requires the original whole-render binding and current approval. Stop on changed sources or blocked review. A changed picture needs the usual `player` route. Existing specs without the opt-in keep the original player route. No custom look uses kit `sound.json`. Long-form edits keep their separate per-video sound decision and chapter workflow.
+
+## Compare two mixes
+
+For a requested study use a private copy of the approved composition. Keep the same 30 fps picture and narration. The baseline is the saved cue sheet or isolated effect stem. The alternative comes from a JSON request. Make the selected recordings available on the copy using the regular staging step.
+
+```powershell
+# Set $P to the composition, $Picture to its matching review and $Choices to the proposed brief.
+$Pair = Join-Path $env:TEMP ("ce-pair-" + [guid]::NewGuid())
+python -B tools/sound_audition.py "$P" "$Picture" "$Pair" --sheet-a "$P/sound.json" --choices-b "$Choices" --effects
+```
+
+For Sky or Blueprint replace `--sheet-a "$P/sound.json"` with `--stem-a "$P/assets/cues.wav"`. Use `{"actions":[[3.26,"es-knock-plastic","main","The cartridge locks in.",{"offset_ms":0}]]}` with the actual action times and names. For a kit use the same `cues` object as the regular sound pass. Use a fresh destination outside the project. The command assembles two private masters, verifies video packets, checks the audio clock and records the input hashes. It cannot approve a change.
+
+Listen to `A.mp4` and `B.mp4` or [make a blind listening page](sound-study.md#blind-comparisons) from the pair. The isolated effects use an extra 6 dB for identification. Judge level with speech. The HTML contains the selected footage and audio. Treat it like a copy of the video.
+
+## Check the tools
+
+Run `python -B -m pytest -q tools/tests/test_sound_spot.py tools/tests/test_sound_compare.py tools/tests/test_sound_handoff.py` in a development environment with pytest and FFmpeg. The tests use the included palette and synthetic fixtures. They do not require a previous edit or the optional pencil downloads.

@@ -16,6 +16,7 @@ Apply his current instructions, then the decisions for this project, then the st
 - His own screen in a split fills the top exactly, `x=0 y=0 w=1080 h=960`, square edges. No surrounding card, UI frame, labels or decorative overlays. Keep key evidence legible. The split caption may meet the seam. Never fill the top with a second transcript. A graphic may own the whole frame when the thought benefits.
 - The camera belongs below by default. Full-screen face needs explicit permission for this short. Keep the frame clean to its bottom edge. Popout requires his request and a clean camera. Follow the specific Sky or Blueprint guide when named.
 - Think about sound during direction. Execute after picture acceptance. Protect speech, proof and CTA, keep the option of silence and use the approved library. No music. A human listening decision belongs to Chase. Deliver 1080p30 unless he requests a different spec.
+- In a new Short, let a chosen action read on the first play. For timed typing and counting runs [start with a light trim](../../../docs/v3/sound-study.md#start-a-new-brief). Keep explicit levels and listen for the word next to the action.
 
 ## Long form
 

@@ -17,6 +17,8 @@ import tempfile
 import time
 from types import SimpleNamespace
 
+import numpy as np
+
 import finish
 import sound_mix as sm
 
@@ -47,14 +49,54 @@ def loudness(path):
     return float(levels[-1]), float(peaks[-1])
 
 
+def peak_time(path):
+    """Locate a replay point, in seconds from audio start. The existing true-peak meter decides."""
+    audio = [s for s in sm.probe(path)["streams"] if s["codec_type"] == "audio"]
+    if len(audio) != 1 or audio[0].get("channels") not in (1, 2):
+        raise ValueError("use one mono or stereo audio stream")
+    channels = audio[0]["channels"]
+    rate = 4 * sm.SR
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(path), "-map", "0:a:0",
+           "-af", f"aresample={rate}", "-f", "f32le", "-"]
+    # Keep channels separate. A stereo spike can disappear in a mono fold.
+    top, index, offset = 0.0, None, 0
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        while block := proc.stdout.read(4 * channels * rate):
+            values = np.abs(np.frombuffer(block, dtype="<f4"))
+            i = int(values.argmax())
+            if not np.isfinite(values[i]) or len(values) % channels:
+                raise ValueError("invalid peak scan samples")
+            if values[i] > top:
+                top, index = values[i], (offset + i) // channels
+            offset += len(values)
+        if proc.wait() or index is None:
+            raise ValueError("could not locate a peak in the audio")
+    return index / rate
+
+
 def measures(path):
     info = sm.probe(path)
     if len([s for s in info["streams"] if s["codec_type"] == "audio"]) != 1:
         raise ValueError("expected exactly one audio stream")
     lu, peak = loudness(path)
     if not math.isfinite(lu) or abs(lu + 14) > 1 or not math.isfinite(peak) or peak > -1.5:
-        raise ValueError(f"master outside house limits at {lu:.1f} LUFS, {peak:.1f} dBTP")
+        detail = ""
+        if math.isfinite(peak) and peak > -1.5:
+            try:
+                detail = f". Replay near {peak_time(path):.3f} s from audio start with the clean voice and cues"
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                pass  # A failed replay hint must not change or hide the meter failure.
+        raise ValueError(f"{Path(path).name} master outside house limits at {lu:.1f} LUFS, {peak:.1f} dBTP{detail}")
     return {"integrated_lufs": lu, "true_peak_dbtp": peak, "duration": float(info["format"]["duration"])}
+
+
+def to_picture(seconds):
+    """Use an exact-length first input. Padding after a sparse mix can end on the last cue or run on."""
+    samples = round(seconds * sm.SR)
+    if samples <= 0:
+        raise ValueError("expected a positive picture duration")
+    return (f";anullsrc=channel_layout=stereo:sample_rate={sm.SR},atrim=end_sample={samples},"
+            "aformat=sample_fmts=fltp[clock];[clock][m]amix=inputs=2:normalize=0:duration=first:dropout_transition=0")
 
 
 def mix_stem(voice, stem, seconds, wav):
@@ -64,15 +106,16 @@ def mix_stem(voice, stem, seconds, wav):
             raise ValueError(f"{Path(source).name} is not coextensive with the picture")
     graph = ("[0:a]aresample=48000,aformat=channel_layouts=stereo[v];"
              "[1:a]aresample=48000,aformat=channel_layouts=stereo[c];"
-             "[v][c]amix=inputs=2:normalize=0:dropout_transition=0,apad[m]")
-    ff("-i", voice, "-i", stem, "-filter_complex", graph, "-map", "[m]", "-t", seconds, "-c:a", "pcm_f32le", wav)
+             "[v][c]amix=inputs=2:normalize=0:dropout_transition=0[m]")
+    ff("-i", voice, "-i", stem, "-filter_complex", graph + to_picture(seconds) + "[out]",
+       "-map", "[out]", "-t", seconds, "-c:a", "pcm_f32le", wav)
 
 
 def mix_sheet(project, sheet, voice, seconds, wav):
     if sm.check_sheet(project, candidate=sheet):
         raise ValueError("sheet failed placement checks")
     args, graph = sm.cue_graph(sheet["cues"], project, voice)
-    ff(*args, "-filter_complex", graph + ";[m]apad[pad]", "-map", "[pad]", "-t", seconds,
+    ff(*args, "-filter_complex", graph + to_picture(seconds) + "[pad]", "-map", "[pad]", "-t", seconds,
        "-c:a", "pcm_f32le", wav)
 
 
@@ -98,7 +141,7 @@ def effects_track(project, path, sheet, seconds, output):
         args, graph = sm.cue_graph(choices["cues"], project)
     else:
         args, graph = ["-i", path], "[0:a]aresample=48000,aformat=channel_layouts=stereo[m]"
-    ff(*args, "-filter_complex", graph + ";[m]apad,volume=6dB[fx]", "-map", "[fx]",
+    ff(*args, "-filter_complex", graph + to_picture(seconds) + ",volume=6dB[fx]", "-map", "[fx]",
        "-t", seconds, "-ar", "48000", "-c:a", "aac", "-b:a", "256k", "-movie_timescale", "48000",
        "-movflags", "+faststart", output)
     verify_audio(output, seconds)

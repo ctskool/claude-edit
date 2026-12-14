@@ -12,6 +12,10 @@ Follow the event and current `status`. A kit picture with sound ready can go str
 
 Use [sound direction](creative/sound-design.md), `templates/ivory/sound.md` and the [exact commands and fields](../../../docs/v3/sound.md). Work with the picture he accepted and the approved local palette. No music. Respect protected evidence audio, CTA and stressed words, including tails. Choose only moments where the sound adds something. Preserve intentional silence.
 
+On a new pass, use [the listening guide](../../../docs/v3/sound-by-ear.md) and [a private listen](../../../docs/v3/sound-study.md#after-picture-approval) at the hardest action. Compare the word, the contact and the tail with the voice alone. Check the whole mix, using [the word check](../../../docs/v3/sound-study.md#check-the-words) to find soft syllables worth replaying. Keep hand edits and prior decisions. Disclose any unheard checks. Use [blind comparisons](../../../docs/v3/sound-study.md#blind-comparisons) when the user wants a sound study. Keep ordinary edits in the usual player.
+
+On a new Short, let the action read on first listen. Start other gestures at the measured level for their job. Use `"trim_db":-1` for a timed typing or counting run in new choices or `SOUNDS`. [Pin the setting](../../../docs/v3/sound-study.md#start-a-new-brief) before composition. Preserve explicit levels and listen for speech conflicts.
+
 ### Editorial kit
 
 1. Read the accepted events and previously approved choices. `python -B tools/sound_design.py inspect $P` identifies the current sheet. Select sounds by ear when available. Use `palette` to inspect an intended slice. Choose a job and the reason for each cue. The software measures the voice and fits the attack. It never invents a cue to meet a count.

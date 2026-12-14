@@ -1,0 +1,935 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+  />
+  <title>Sound check · Claude Edit</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      --ink: #16294b;
+      --blue: #214eb7;
+      --pale: #d9e4f7;
+      --fog: #eff3fa;
+      --white: #fff;
+      --muted: #506285;
+      font:
+        16px/1.4 "Segoe UI Variable",
+        "Segoe UI",
+        system-ui,
+        sans-serif;
+      color: var(--ink);
+      background: var(--fog);
+    }
+    body {
+      margin: 0;
+    }
+    button,
+    input {
+      font: inherit;
+    }
+    button {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.52em;
+      font-size: 15px;
+      font-weight: 600;
+      color: inherit;
+      min-height: 43px;
+      background: white;
+      border: 1px solid #bbc9df;
+      border-radius: 10px;
+      padding: 0.65em 1.1em;
+      transition: background 0.15s;
+    }
+    button:hover:not(:disabled) {
+      background: #dde7fc;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible {
+      outline: 3px solid #cd481d;
+      outline-offset: 3px;
+    }
+    button:disabled {
+      opacity: 0.38;
+      cursor: default;
+    }
+    button.solid,
+    button[aria-pressed="true"] {
+      background: var(--blue);
+      color: white;
+      border-color: var(--blue);
+    }
+    button.solid:hover:not(:disabled),
+    button[aria-pressed="true"]:hover:not(:disabled) {
+      background: #153d99;
+    }
+    main {
+      width: min(1024px, 92vw);
+      margin: auto;
+      padding: clamp(12px, 4vh, 44px) 0;
+    }
+    header,
+    footer,
+    .row,
+    .between,
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header,
+    footer,
+    .between {
+      justify-content: space-between;
+    }
+    header {
+      margin-bottom: clamp(14px, 3.5vh, 35px);
+    }
+    .brand {
+      font-size: 19px;
+      letter-spacing: -0.035em;
+      font-weight: 700;
+    }
+    .brand svg {
+      color: var(--blue);
+      width: 34px;
+    }
+    .brand span {
+      font-weight: 400;
+      color: var(--muted);
+      border-left: 1px solid #b3c3dc;
+      padding-left: 12px;
+    }
+    .bare {
+      background: transparent;
+      border: 0;
+      color: var(--blue);
+      padding: 0.3em 0.45em;
+    }
+    .studio {
+      display: grid;
+      grid-template-columns: min(36%, 37vh) 1fr;
+      align-items: center;
+      gap: clamp(25px, 6vw, 80px);
+      margin: auto;
+    }
+    .screen {
+      position: relative;
+      border-radius: 17px;
+      overflow: hidden;
+      aspect-ratio: 9/16;
+      background: #122442;
+      box-shadow: 0 14px 33px #18396c21;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: pointer;
+      object-fit: contain;
+    }
+    #stamp {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      background: #14223edf;
+      color: #fff;
+      font-weight: 600;
+      border: 1px solid #ffffff44;
+      border-radius: 7px;
+      padding: 5px 10px;
+      font-size: 13px;
+      pointer-events: none;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1,
+    h2 {
+      font-size: clamp(34px, 4.65vw, 60px);
+      letter-spacing: -0.054em;
+      line-height: 1.05;
+      font-weight: 670;
+      text-wrap: balance;
+    }
+    p {
+      font-size: clamp(16px, 1.6vw, 19px);
+      margin-top: 13px;
+      line-height: 1.42;
+      max-width: 48ch;
+    }
+    .prompt {
+      min-height: 3.1em;
+    }
+    #status,
+    small,
+    .note {
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .ruler {
+      position: relative;
+      height: 60px;
+      display: flex;
+      gap: 2px;
+      align-items: center;
+      margin: 15px 0 4px;
+    }
+    .ruler i {
+      flex: 1;
+      background: #abbddf;
+      min-height: 3px;
+      border-radius: 2px;
+    }
+    .ruler i.done {
+      background: var(--blue);
+    }
+    #scrub {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+    .ruler:focus-within {
+      outline: 2px solid var(--blue);
+    }
+    #pin {
+      position: absolute;
+      height: 100%;
+      width: 2px;
+      background: #bc4828;
+    }
+    #clock {
+      font:
+        14px Consolas,
+        monospace;
+      color: var(--muted);
+    }
+    .transport {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr 1fr;
+      gap: 8px;
+      margin: 16px 0 8px;
+    }
+    .transport button {
+      padding: 14px 6px;
+      font-size: 17px;
+    }
+    .icon {
+      height: 0.95em;
+      width: 0.95em;
+      fill: currentColor;
+    }
+    .solo {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .solo label {
+      font-size: 14px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .solo input {
+      accent-color: var(--blue);
+      width: 18px;
+      height: 18px;
+      margin: 0;
+    }
+    fieldset {
+      border: 0;
+      padding: 0;
+      margin: 20px 0 0;
+    }
+    legend {
+      padding: 0;
+      margin-bottom: 10px;
+      font-size: 17px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .vote {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1.4fr 1.4fr;
+      gap: 7px;
+    }
+    .vote button {
+      padding: 9px 5px;
+    }
+    footer {
+      margin-top: clamp(16px, 3.5vh, 40px);
+      border-top: 1px solid #ccdaee;
+      padding-top: 17px;
+    }
+    .steps {
+      display: flex;
+      gap: 5px;
+    }
+    .steps button {
+      font-size: 14px;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      min-width: 39px;
+      min-height: 39px;
+      border-radius: 50%;
+      position: relative;
+    }
+    .steps .marked:after {
+      content: "";
+      position: absolute;
+      bottom: 4px;
+      border-radius: 50%;
+      width: 4px;
+      height: 4px;
+      background: currentColor;
+    }
+    .steps [aria-current="true"] {
+      background: var(--ink);
+      color: white;
+    }
+    .steps [aria-current="true"]:hover:not(:disabled) {
+      background: var(--blue);
+    }
+    #feedback {
+      min-height: 1.5em;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    #results {
+      margin: 0 auto;
+      max-width: 795px;
+    }
+    #results article {
+      padding: 17px 0;
+      display: grid;
+      grid-template-columns: 1fr 1.6fr;
+      gap: 16px;
+      border-top: 1px solid #c4d4eb;
+    }
+    article .bare {
+      padding: 0;
+      text-align: left;
+      display: block;
+      min-height: 0;
+      font-size: 17px;
+    }
+    #list {
+      margin: 22px 0;
+    }
+    #results textarea {
+      background: #fff;
+      padding: 12px;
+      font: 15px/1.45 inherit;
+      width: 100%;
+      color: inherit;
+      border: 1px solid #b4c4df;
+      border-radius: 8px;
+      resize: vertical;
+    }
+    #results .between {
+      flex-wrap: wrap;
+      margin: 8px auto;
+    }
+    #clear {
+      color: #884222;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-height: 760px) and (min-width: 761px) {
+      main {
+        padding: 14px 0;
+      }
+      .studio {
+        grid-template-columns: min(34%, 40vh) 1fr;
+        gap: 5vw;
+      }
+      header {
+        margin-bottom: 12px;
+      }
+      .transport {
+        margin: 10px 0 3px;
+      }
+      fieldset {
+        margin-top: 10px;
+      }
+      .ruler {
+        height: 42px;
+        margin-top: 8px;
+      }
+      footer {
+        margin-top: 12px;
+        padding-top: 8px;
+      }
+      h1 {
+        font-size: 44px;
+      }
+    }
+    @media (max-width: 760px) {
+      main {
+        width: min(92vw, 510px);
+        padding: 8px 0 20px;
+      }
+      .brand {
+        gap: 7px;
+        font-size: 16px;
+      }
+      .brand span {
+        padding-left: 7px;
+      }
+      .brand svg {
+        width: 25px;
+      }
+      header {
+        margin-bottom: 6px;
+      }
+      .studio {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .screen {
+        width: min(44vw, 22vh);
+        border-radius: 10px;
+      }
+      .desk {
+        width: 100%;
+      }
+      h1 {
+        font-size: 30px;
+      }
+      p {
+        font-size: 16px;
+        margin-top: 7px;
+      }
+      .prompt {
+        min-height: 0;
+      }
+      .ruler {
+        height: 33px;
+        margin: 7px 0 2px;
+        gap: 1px;
+      }
+      .transport {
+        margin: 9px 0 0;
+      }
+      .transport button {
+        font-size: 15px;
+        padding: 10px 3px;
+      }
+      .solo label,
+      small,
+      #clock,
+      #status {
+        font-size: 13px;
+      }
+      .solo {
+        gap: 3px;
+      }
+      .bare {
+        font-size: 14px;
+      }
+      fieldset {
+        margin-top: 6px;
+      }
+      legend {
+        font-size: 16px;
+        margin-bottom: 6px;
+      }
+      .vote button {
+        font-size: 14px;
+      }
+      footer {
+        margin-top: 7px;
+        padding-top: 8px;
+        gap: 3px;
+      }
+      .steps {
+        gap: 0;
+      }
+      .steps button {
+        min-width: 30px;
+        min-height: 37px;
+      }
+      footer > button {
+        padding: 8px 10px;
+        font-size: 14px;
+      }
+      .steps .marked:after {
+        bottom: 2px;
+      }
+      #results article {
+        display: block;
+      }
+      article div {
+        margin-top: 6px;
+      }
+      #feedback {
+        margin-top: 6px;
+      }
+      #stamp {
+        font-size: 11px;
+        bottom: 6px;
+        right: 6px;
+        padding: 2px 6px;
+      }
+    }
+    .steps {
+      max-width: 100%;
+      overflow: auto;
+    }
+    .brand {
+      white-space: nowrap;
+    }
+    h1,
+    article {
+      overflow-wrap: anywhere;
+    }
+    #results select {
+      font: inherit;
+      max-width: 100%;
+      border: 1px solid #b4c4df;
+      border-radius: 7px;
+      color: var(--ink);
+      padding: 0.35em;
+      background: #fff;
+      margin: 6px 0;
+    }
+    #results textarea {
+      font: inherit;
+      font-size: 14px;
+    }
+    #list strong {
+      display: block;
+      margin-bottom: 6px;
+    }
+    @media (max-width: 430px) {
+      .steps {
+        max-width: 47vw;
+      }
+      .brand span {
+        display: none;
+      }
+      .vote {
+        gap: 5px;
+      }
+      .vote button {
+        padding: 9px 2px;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition: none !important;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 36 34" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+          <path d="M3 14v6m6-12v18m6-23v28m6-20v12m6-16v20m6-13v6" />
+        </svg>
+        Claude Edit
+        <span>Sound check</span>
+      </div>
+      <button class="bare" id="show">See picks</button>
+    </header>
+    <div id="playroom">
+      <div class="studio">
+        <div class="screen">
+          <video id="screen" playsinline preload="auto" aria-label="Listening excerpt"></video>
+          <span id="stamp">A</span>
+        </div>
+        <section class="desk">
+          <h1 id="title"></h1>
+          <p id="question" class="prompt"></p>
+          <div class="ruler" id="wave">
+            <span id="pin"></span>
+            <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Clip position" />
+          </div>
+          <div class="between">
+            <small id="status" aria-live="polite">Play both, then pick by ear.</small>
+            <span id="clock"></span>
+          </div>
+          <div class="transport">
+            <button id="pair" class="solid">Play both</button>
+            <button id="a">Play A</button>
+            <button id="b">Play B</button>
+          </div>
+          <div class="solo">
+            <button id="dry" class="bare">Hear voice alone</button>
+            <label>
+              <input type="checkbox" id="fx" />
+              Effects only (+6 dB)
+            </label>
+          </div>
+          <fieldset>
+            <legend>Which would you keep?</legend>
+            <div class="vote">
+              <button data-pick="A">A</button>
+              <button data-pick="B">B</button>
+              <button data-pick="voice">Just voice</button>
+              <button data-pick="tie">No lean</button>
+            </div>
+          </fieldset>
+          <div id="feedback" role="status"></div>
+        </section>
+      </div>
+      <footer>
+        <button id="prev" class="bare">Back</button>
+        <div class="steps" id="steps"></div>
+        <button id="next">Next clip</button>
+      </footer>
+    </div>
+    <section id="results" hidden>
+      <h2>Your picks</h2>
+      <p id="summary"></p>
+      <div id="list"></div>
+      <label for="text">Paste these picks in chat to guide the next pass.</label>
+      <textarea id="text" rows="5" readonly></textarea>
+      <div class="between">
+        <button id="copy" class="solid">Copy picks</button>
+        <button id="reset" class="bare">Reset picks</button>
+        <button id="return">Back to listening</button>
+      </div>
+      <small>
+        Private listening study. Picks stay in this browser when local storage is available. Nothing is sent or
+        approved.
+      </small>
+    </section>
+  </main>
+  <script type="application/json" id="takes">
+    __TRACKS__
+  </script>
+  <script>
+    const tracks = JSON.parse(document.getElementById("takes").textContent),
+      key = "sound-check-__KEY__",
+      $ = (id) => document.getElementById(id),
+      video = $("screen");
+    let id = 0,
+      side = "A",
+      other = false,
+      gap = 0,
+      answers = {},
+      reasons = {},
+      serial = 0;
+    const why = [
+      "Easier to hear the words",
+      "Clearer action",
+      "Better timing",
+      "More satisfying",
+      "Less distracting",
+    ];
+    try {
+      // Keep the flat pick format readable by earlier copies of the same listening page.
+      const saved = JSON.parse(localStorage.getItem(key) || "{}") || {};
+      const notes = JSON.parse(localStorage.getItem(key + "-why") || "{}") || {};
+      tracks.forEach((_, i) => {
+        if (["A", "B", "voice", "tie"].includes(saved[i])) answers[i] = saved[i];
+        if (answers[i] && notes[i]?.pick === answers[i] && why.includes(notes[i].reason)) {
+          reasons[i] = notes[i].reason;
+        }
+      });
+    } catch {}
+    const play = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 1L15 8L2 15Z"/></svg>';
+    const pause =
+      '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 1H6V15H2ZM10 1H14V15H10Z"/></svg>';
+    function save() {
+      try {
+        localStorage.setItem(key, JSON.stringify(answers));
+        const notes = {};
+        for (const i of Object.keys(reasons)) {
+          if (answers[i] && reasons[i]) notes[i] = { pick: answers[i], reason: reasons[i] };
+        }
+        localStorage.setItem(key + "-why", JSON.stringify(notes));
+      } catch {}
+    }
+    function stop() {
+      clearTimeout(gap);
+      gap = 0;
+      other = false;
+      serial++;
+      video.pause();
+      $("pair").innerHTML = play + "Play both";
+    }
+    function load(p) {
+      side = p;
+      const k = p === "voice" ? "voice" : p + ($("fx").checked ? "-fx" : "");
+      $("stamp").textContent = p === "voice" ? "Voice" : p + ($("fx").checked ? " · FX" : "");
+      const token = id + k;
+      if (video.dataset.take !== token) {
+        video.dataset.take = token;
+        video.src = "data:video/mp4;base64," + tracks[id].clips[k];
+      } else video.currentTime = 0;
+      update();
+    }
+    function start(p, both = false) {
+      stop();
+      other = both;
+      load(p);
+      const s = serial;
+      $("status").textContent =
+        p === "voice"
+          ? "Voice alone"
+          : ($("fx").checked ? "Effects only · " : "Playing ") + p + (both ? " then B" : "");
+      $("pair").innerHTML = pause + "Stop";
+      video.play().catch(() => {
+        if (s === serial) {
+          stop();
+          $("status").textContent = "Tap Play again to start audio.";
+        }
+      });
+    }
+    function update() {
+      let t = video.currentTime || 0,
+        dur = tracks[id].time,
+        pct = Math.min(1, t / dur);
+      $("scrub").value = Math.round(1000 * pct);
+      $("pin").style.left = pct * 100 + "%";
+      $("clock").textContent = t.toFixed(1) + " / " + dur.toFixed(1) + "s";
+      Array.from($("wave").querySelectorAll("i")).forEach((el, i) =>
+        el.classList.toggle("done", i < tracks[id].wave.length * pct),
+      );
+    }
+    video.ontimeupdate = update;
+    video.onended = () => {
+      if (other) {
+        other = false;
+        $("status").textContent = "B up next";
+        gap = setTimeout(() => start("B"), 420);
+      } else {
+        stop();
+        $("status").textContent = "Replay either take or pick below.";
+      }
+    };
+    video.onerror = () => {
+      stop();
+      $("status").textContent = "Video unavailable. Open this file in Chrome or Edge.";
+    };
+    function toggle() {
+      if (gap) {
+        stop();
+        $("status").textContent = "Stopped";
+      } else if (video.paused) {
+        if (video.ended || !video.currentTime) return start(side);
+        video.play();
+        $("pair").innerHTML = pause + "Stop";
+        $("status").textContent = "Playing " + side;
+      } else {
+        stop();
+        $("status").textContent = "Paused";
+      }
+    }
+    video.onclick = toggle;
+    $("scrub").oninput = (e) => {
+      clearTimeout(gap);
+      gap = 0;
+      other = false;
+      video.currentTime = (+e.target.value / 1000) * tracks[id].time;
+      update();
+    };
+    $("pair").onclick = () => {
+      if (!video.paused || gap) {
+        stop();
+        $("status").textContent = "Stopped";
+      } else start("A", true);
+    };
+    $("a").onclick = () => start("A");
+    $("b").onclick = () => start("B");
+    $("dry").onclick = () => {
+      $("fx").checked = false;
+      start("voice");
+    };
+    $("fx").onchange = () => {
+      stop();
+      load(side === "voice" ? "A" : side);
+      $("status").textContent = $("fx").checked ? "Solo mode. Some takes are silent." : "Full mix. Play both again.";
+    };
+    function buttons() {
+      document
+        .querySelectorAll("[data-pick]")
+        .forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pick === answers[id])));
+      $("steps").replaceChildren(
+        ...tracks.map((e, i) => {
+          let b = document.createElement("button");
+          b.textContent = i + 1;
+          b.setAttribute("aria-label", "Clip " + (i + 1) + ", " + e.title);
+          b.setAttribute("aria-current", String(i === id));
+          if (answers[i]) b.className = "marked";
+          b.onclick = () => go(i);
+          return b;
+        }),
+      );
+      $("show").textContent = "See picks (" + Object.keys(answers).length + ")";
+      $("feedback").textContent = answers[id]
+        ? "Picked. You can change it."
+        : "Same picture and voice. The treatment labels are hidden.";
+    }
+    function go(i) {
+      stop();
+      id = i;
+      $("playroom").hidden = false;
+      $("results").hidden = true;
+      $("show").hidden = false;
+      $("fx").checked = false;
+      let c = tracks[id];
+      $("title").textContent = c.title;
+      $("question").textContent = c.question;
+      $("prev").disabled = !i;
+      $("next").textContent = i === tracks.length - 1 ? "See picks" : "Next clip";
+      $("wave")
+        .querySelectorAll("i")
+        .forEach((el) => el.remove());
+      let max = Math.max(1, ...c.wave);
+      c.wave.forEach((x) => {
+        let bar = document.createElement("i");
+        bar.style.height = 100 * Math.pow(x / max, 0.65) + "%";
+        $("wave").insertBefore(bar, $("pin"));
+      });
+      load("A");
+      buttons();
+      $("status").textContent = c.then
+        ? (1 + c.then.length) + " moments per take, with a short pause."
+        : "Play both, then pick by ear.";
+    }
+    document.querySelectorAll("[data-pick]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          if (answers[id] !== b.dataset.pick) delete reasons[id];
+          answers[id] = b.dataset.pick;
+          save();
+          buttons();
+        }),
+    );
+    const desc = { voice: "Just voice", tie: "No lean" };
+    function results() {
+      stop();
+      $("results").hidden = false;
+      $("playroom").hidden = true;
+      $("show").hidden = true;
+      $("copy").textContent = "Copy picks";
+      $("list").replaceChildren();
+      let picks = [];
+      tracks.forEach((c, i) => {
+        let a = answers[i],
+          row = document.createElement("article"),
+          label = document.createElement("button");
+        label.className = "bare";
+        label.textContent = i + 1 + ". " + c.title;
+        label.onclick = () => go(i);
+        row.append(label);
+        let detail = document.createElement("div");
+        if (a) {
+          picks.push(i);
+          let pick = document.createElement("strong");
+          pick.textContent = (desc[a] || "Picked " + a) + " · " + c.new + " was the experiment";
+          detail.append(pick);
+          for (let letter of ["A", "B"]) {
+            let l = document.createElement("div");
+            l.textContent = letter + " — " + (letter === c.new ? c.after : c.before);
+            detail.append(l);
+          }
+          if (a !== "tie") {
+            let note = document.createElement("select");
+            note.setAttribute("aria-label", "Reason for clip " + (i + 1) + " (optional)");
+            note.add(new Option("Why? (optional)", ""));
+            why.forEach((s) => note.add(new Option(s, s)));
+            note.value = reasons[i] || "";
+            note.onchange = () => {
+              reasons[i] = note.value;
+              save();
+              summary();
+            };
+            detail.append(note);
+          }
+        } else detail.textContent = "Unanswered. Tap the title to listen.";
+        row.append(detail);
+        $("list").append(row);
+      });
+      function summary() {
+        $("copy").textContent = "Copy picks";
+        $("text").value = picks.length
+          ? "Claude Edit sound check · " +
+            key.slice(-8) +
+            "\n" +
+            picks
+              .map((i) => {
+                const c = tracks[i],
+                  a = answers[i],
+                  chosen = a === "A" || a === "B" ? (a === c.new ? "trial" : "original") : desc[a];
+                return (
+                  i +
+                  1 +
+                  ". " +
+                  c.title +
+                  " · " +
+                  (desc[a] || a + " (" + chosen + ")") +
+                  (reasons[i] ? " · " + reasons[i] : "") +
+                  "\nOriginal — " +
+                  c.before +
+                  "\nTrial — " +
+                  c.after
+                );
+              })
+              .join("\n")
+          : "";
+        $("copy").disabled = !picks.length;
+      }
+      summary();
+      $("summary").textContent = picks.length
+        ? "Picked " + picks.length + " of " + tracks.length + ". A reason is optional."
+        : "No picks yet. Start with any clip.";
+      window.scrollTo(0, 0);
+    }
+    $("show").onclick = results;
+    $("return").onclick = () => go(id);
+    $("prev").onclick = () => go(Math.max(0, id - 1));
+    $("next").onclick = () => (id === tracks.length - 1 ? results() : go(id + 1));
+    $("copy").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText($("text").value);
+        $("copy").textContent = "Copied";
+      } catch {
+        $("text").select();
+        $("copy").textContent = document.execCommand("copy") ? "Copied" : "Select and copy";
+      }
+    };
+    $("reset").onclick = () => {
+      if (confirm("Clear these listening picks on this device?")) {
+        answers = {};
+        reasons = {};
+        save();
+        go(0);
+      }
+    };
+    document.addEventListener("keydown", (e) => {
+      if ($("playroom").hidden || e.ctrlKey || e.metaKey || e.altKey || e.target.matches("input,textarea")) return;
+      if (e.key === "a" || e.key === "b") start(e.key.toUpperCase());
+      if (e.code === "Space" && !e.target.matches("button")) {
+        e.preventDefault();
+        toggle();
+      }
+    });
+    go(0);
+  </script>
+</html>

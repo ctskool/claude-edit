@@ -57,7 +57,7 @@ Use [short finish](short-finish.md). Only Chase can waive findings or approve a 
 
 ## 9. Sound
 
-Place and check cues on the accepted picture using [sound direction](creative/sound-design.md) and [short finish](short-finish.md). Listen in the player. His sound decision can start the final immediately.
+For a new pass, compare the decisive gesture with the voice alone. Place and check cues on the accepted picture using [sound direction](creative/sound-design.md) and [short finish](short-finish.md). Listen in the player. His sound decision can start the final immediately.
 
 ## 10. Final
 
