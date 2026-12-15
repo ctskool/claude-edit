@@ -24,6 +24,7 @@ from paths import project_root
 ROOT = project_root()
 sys.path.append(str(HERE.parent))
 import gpu_lock
+import capture_checks
 import lock as beat_lock
 import ownership
 import qos_watch
@@ -376,12 +377,15 @@ class Run:
 
     def build_record(self, beat, folder, seen, record, retries):
         video = folder / "segment.mp4"
+        digest = sound_mix.file_hash(video)
+        if seen.get("inspected_sha256", digest) != digest:
+            raise Refused("segment changed after early inspection. Retry the review.")
         content = sha("\n".join(seen["rows"]))
         (folder / "segment.framemd5").write_text("\n".join(seen["rows"]) + "\n", encoding="utf8", newline="\n")
         store.write_json(folder / "segment.json", {
             "schema": store.SCHEMA, "beat_id": beat["beat_id"], "start_frame": beat["start_frame"], "end_frame": beat["end_frame"],
             "input_key": self.keys[beat["beat_id"]], "profile": self.profile["name"], "profile_hash": self.profile_hash, "profile_full": self.profile,
-            "file": "segment.mp4", "file_sha256": sound_mix.file_hash(video), "bytes": video.stat().st_size,
+            "file": "segment.mp4", "file_sha256": digest, "bytes": video.stat().st_size,
             "decoded": {"frames": len(seen["rows"]), "content_hash": content}, "stream": seen["stream"],
             "render": {"workers": self.workers, "page_frames_before": seen["result"]["page_frames_before"], "retries": retries, "capture_ms": seen["result"]["capture_ms"], "engine_hash": self.engine},
             "sentinel": {k: record.get(k) for k in ("status", "sampled", "unsampled", "min_psnr", "min_psnr_region", "psnr_min", "max_block", "block_max", "clip_suspects")}})
@@ -406,13 +410,20 @@ class Run:
             procs.append(node(RENDER, "capture", job, tmp / f"round{number}-worker{slot}.log"))
         refs = self.start_refs(tmp, self.ref_jobs([self.beats[i] for i in todo]), f"round{number}-refs")
         watched = procs + ([refs] if refs else [])
-        codes = finish_all(watched, 300 + 3 * sum(self.beats[i]["end_frame"] - self.beats[i]["start_frame"] for i in todo))
+        early = capture_checks.CaptureChecks(self, folders)
+        overlap = (OVERLAP and number == 0 and self.frame_size == (540, 960) and self.profile["name"] == "review"
+                   and len(todo) > 1 and not self.inject and os.environ.get("CLAUDE_EDIT_EARLY_JOINS") != "0")
+        with early.during(overlap):
+            codes = finish_all(watched, 300 + 3 * sum(self.beats[i]["end_frame"] - self.beats[i]["start_frame"] for i in todo))
         self.timed("render", started)
         self.worker_results = getattr(self, "worker_results", []) + [store.read_json(tmp / f"round{number}-worker{i}-result.json") for i in range(len(procs))]
 
         started = time.perf_counter()
         with ThreadPoolExecutor(4) as pool:
-            seen = dict(zip(todo, pool.map(lambda i: self.inspect(self.beats[i], folders[i]), todo)))
+            seen = dict(zip(todo, pool.map(early.inspect, todo)))
+        if overlap:
+            self.early_checks = {"inspected": sum("inspected_sha256" in s for s in seen.values()),
+                                 "joins": early.joins, "advisories": early.alerts}
         extra = {i: [self.beats[i]["start_frame"] + n for n in s["suspects"][:SUSPECTS_MAX]] for i, s in seen.items() if s.get("suspects")}
         self.recapture(tmp, [self.beats[i] for i in todo if not seen[i]["problem"]], extra, f"round{number}-refs-again")
         with ThreadPoolExecutor(4) as pool:
@@ -589,6 +600,8 @@ class Run:
                        "wall_s": round(wall, 2), "timings": self.timings, "worker_results": getattr(self, "worker_results", [])})
         if self.hold is not None:
             change["gpu_lock"] = self.hold.record()
+        if hasattr(self, "early_checks"):
+            change["early_checks"] = self.early_checks
         path = store.next_change(self.root)
         store.write_json(path, change)
         summary = {k: v for k, v in change.items() if k not in ("rounds", "reasons", "worker_results", "invalidate")}

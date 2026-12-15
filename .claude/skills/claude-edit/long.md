@@ -6,7 +6,7 @@ Use `--format long`. Lead from [episode direction](creative/episode.md) before l
 
 Before the spine, inspect the original camera at about 10 seconds and choose a clean, unmasked 4:5 crop in camera pixels. If the face is already masked, stop and explain the recording issue. Use the shared spine and cut page. Listen to short removed gaps and recover clipped speech. Skip Shorts prep.
 
-As soon as the listen starts, run `python -B templates/charcoal/build_kit/new_project.py <id> --quick --crop W:H:X:Y`. Once draft media exist, inspect `face-check.jpg` from `new_project.py <id> --check-face --crop W:H:X:Y` in that kit before using `--refresh-media`. Prepare evidence, storyboard and draft scenes in parallel.
+As soon as the listen starts, run `python -B templates/charcoal/build_kit/new_project.py <id> --quick --crop W:H:X:Y`. Once draft media exist, inspect `face-check.jpg` from `new_project.py <id> --check-face --crop W:H:X:Y` in that kit before using `--refresh-media`. Prepare evidence, storyboard and draft scenes in parallel. Start from the stable spoken passages. Label uncertain words and timing in the existing handoff so a later trim can be traced to every affected scene.
 
 Plan once across the take. Use Chase's four questions in `RUN.md` and a short shared direction in `work/<id>/BUILD-BRIEF.md` or the existing handoff. Give the opening special attention. Preserve the camera and screen demonstration structure. Keep type off his full-frame face. The usual limit on a face-only stretch is about 12 seconds unless it earns more.
 
@@ -16,7 +16,7 @@ Keep the GPU available for corrected footage during the cut listen. Defer full s
 
 Use the [chapter brief](../../../templates/charcoal/build_kit/BUILD-BRIEF.md). One group per copy, parallel by default unless Chase requests a single builder. Give each writer and reviewer the absolute editor root, project path and assigned copy. Set the working directory for each command, including local clip preparation inside that copy. Pass along the spoken edges, real sources and any necessary connections. Every writer finds their own approach before opening the scene inventory. On resume, read the current direction and notes. When footage arrives or the timing changes, use [the chapter commands](../../../docs/v3/long.md#parallel-chapters) to sync active copies to the agreed cut. Keep writing while media refresh. Revisit only affected ideas.
 
-Start the existing independent stills review as each group clears its checks. Keep corrections parallel. Collect just the ready chapters and new assets in `full/`. At assembly check the joins between groups and any distant setups and payoffs using existing stills and playback. Keep the original independent coverage of every designed scene. No additional review team.
+As soon as one group is ready, run its build, cue, join and layout checks in that copy while the other groups continue writing. Start the existing independent stills review as each group clears its checks. Keep corrections parallel. Collect just the ready chapters and new assets in `full/`. At assembly check the joins between groups and any distant setups and payoffs using existing stills and playback. Keep the original independent coverage of every designed scene. No additional review team.
 
 ## Revise a scene
 

@@ -4,6 +4,10 @@ Renders a project one beat at a time, stitches the beats by stream copy, and re-
 
 Spec: `reports/2026-10-31-moves-plan-page/stage1/CONTRACT.md`. Measured results: `stage1/phase2-renderer.md`, and `BEAT-RENDER-RESULTS.md` for the spike. The spike's scripts are in `reports/2026-10-31-moves-plan-page/spike-scripts/`, kept as the record of how that evidence was made. They no longer run from there.
 
+## Checks during capture
+
+The 540 × 960 review can inspect closed segments as other workers finish. A result is reusable only with matching video bytes and capture receipt. The change record includes `early_checks` with the number inspected, adjacent pairs scanned and any advisory frames. A pair may finish too late for that scan. The ordinary inspection handles unfinished or changed segments. The full output scan and review still run on the stitched movie. See [first-edit controls](../../docs/v3/first-edit.md#controls).
+
 ## Commands
 
 Run from the selected editor root containing the project.

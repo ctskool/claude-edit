@@ -2,6 +2,8 @@ Use [creative direction](creative/direction.md) first. For source prep alone use
 
 ## Source prep cases (end of section 2)
 
+As each line settles, match it to the original screen recording, demonstration or other evidence. Work out the visual idea and its connection to the surrounding beats while the camera processes. The standard half-face job can now measure and encode in one pass. Check framing and motion on the result as usual. Keep any needed full-face and 4K work.
+
 For the ordinary 1080p kit use `--needed half`. Use `--needed 4k` for Sky, Blueprint or a 4K swap, `--needed full` for full-face beats, or `--needed 4k,full` for both. Keep the framing arguments unchanged. A later request can extend the same prep. See [prep and recovery](../../../docs/v3/prep.md).
 
 During his listen the same line runs with `--wait-draft` in a background task. After his answer, run it again on the cut he approved ("same cut": everything built stands; "THE CUT CHANGED": make the words again, re-time, rebuild), then the corrected words:

@@ -4,6 +4,8 @@ Use after the build checks on the approved cut. The visual reviewer gets rendere
 
 ## 5. Review render
 
+During kit capture, an `EARLY JOIN` advisory identifies a possible flash or double cut by beat and frame. Inspect those frames on the stitched review and check the surrounding motion and sound. Let capture finish before changing any inputs. Read the complete checks even when there are no early warnings.
+
 Run one heavy job at a time in a tracked background process. For the kit use `python -B tools/beat_render/run.py draft $P --profile review`. For Sky and Blueprint follow the engine's `player` command. The kit stitches every beat at review resolution, voice only. Read the generated reports before sharing.
 
 | Exit | Meaning and action |

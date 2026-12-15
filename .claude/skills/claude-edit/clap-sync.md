@@ -4,7 +4,8 @@
 
 **What he does:** right after pressing record in OBS, he looks at the camera, claps three times about a second apart with his hands at chest height in shot, then starts. This happens once per recording file, not per retake.
 
-**What you do**, right after `rawcut.py session` and before `tools/cut_review/core.py $R --video`:
+On a new session `rawcut.py prepare` runs the following measurement before starting proxies. Inspect the strips either way. For manual setup run it after `rawcut.py session` and before `tools/cut_review/core.py $R --video`.
+
 ```bash
 python tools/clap_sync.py measure $R --apply
 ```

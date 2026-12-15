@@ -24,7 +24,7 @@ import sentinel
 import sound_mix
 import stitch as stitcher
 import store
-from common import frame_of, sha
+from common import expected_cuts, sha
 
 GATES = ROOT / "tools" / "gates.py"
 FLASH = ROOT / "tools" / "flash_scan.py"
@@ -87,14 +87,6 @@ def o2_content(root, record, rows):
 def o3_timestamps(path, fps, total):
     problems = stitcher.timestamp_problems(path, fps, total)
     return result(FAIL if problems else PASS, problems=problems)
-
-
-def expected_cuts(lock, m):
-    """Every planned switch and card swap, as frame times, so a planned cut never reads as a flash."""
-    fps = lock["fps"]
-    frames = {b["start_frame"] for a, b in zip(lock["beats"], lock["beats"][1:]) if a["layout"] != b["layout"]}
-    frames |= {frame_of(t, fps) for _, a, b in m["shared"]["timing"]["windows"] for t in (a, b)}
-    return sorted(frames)
 
 
 def flash(path, lock, m, width):

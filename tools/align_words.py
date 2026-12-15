@@ -62,8 +62,27 @@ def align(proc, model, audio, text):
                                         timestamp_token_id=model.config.timestamp_token_id)[0]
 
 
+def load_models(local=False):
+    proc = AutoProcessor.from_pretrained(MODEL, local_files_only=local)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cpu":
+        print("WARN alignment on CPU is slow; Whisper times are kept if alignment fails", file=sys.stderr)
+    dtype = torch.bfloat16 if device == "cuda" and torch.cuda.is_bf16_supported() else torch.float32
+    model = AutoModelForTokenClassification.from_pretrained(MODEL, local_files_only=local, dtype=dtype).to(device)
+    return proc, model
+
+
 def main():
-    wav, path = sys.argv[1], sys.argv[2]
+    loaded = None
+    if sys.argv[1:] == ["--preload"]:
+        # The parent sends only temporary output paths. EOF cancels the job.
+        loaded = load_models(local=True)
+        request = sys.stdin.buffer.readline()
+        if not request:
+            return
+        wav, path = json.loads(request)
+    else:
+        wav, path = sys.argv[1], sys.argv[2]
     audio = read16k(wav)
     data = json.load(open(path, encoding="utf-8"))
     flat = data if isinstance(data, list) else [w for s in data["segments"] for w in s["words"]]
@@ -72,12 +91,7 @@ def main():
     starts = [w[1] if is_list else w["start"] for w in flat]
     ends = [w[2] if is_list else w["end"] for w in flat]
     U = units(tokens)
-    proc = AutoProcessor.from_pretrained(MODEL)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    if device == "cpu":
-        print("WARN alignment on CPU is slow; Whisper times are kept if alignment fails", file=sys.stderr)
-    dtype = torch.bfloat16 if device == "cuda" and torch.cuda.is_bf16_supported() else torch.float32
-    model = AutoModelForTokenClassification.from_pretrained(MODEL, dtype=dtype).to(device)
+    proc, model = loaded or load_models()
     groups = windows(U, starts, ends)
     moved, kept, new = 0, 0, {}
     for g_i, g in enumerate(groups):

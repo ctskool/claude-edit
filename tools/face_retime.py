@@ -33,6 +33,7 @@ import math
 import os
 import subprocess
 import sys
+import tempfile
 
 import numpy as np
 
@@ -50,8 +51,10 @@ SHARED_DECODE = os.environ.get("FACE_RETIME_SHARED_DECODE") == "1"
 
 # ---------------------------------------------------------------------------------------------------------------- probing
 def probe(src):
-    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                          "stream=width,height,r_frame_rate,color_range,color_space,color_transfer,color_primaries"
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                          "stream=width,height,r_frame_rate,color_range,color_space,color_transfer,color_primaries,"
+                          "avg_frame_rate,nb_frames,pix_fmt,codec_name,field_order,sample_aspect_ratio"
+                          ":stream_side_data=side_data_type"
                           ":format=duration", "-of", "json", src],
                          check=True, capture_output=True, text=True, stdin=DEVNULL).stdout
     d = json.loads(out)
@@ -64,6 +67,13 @@ def probe(src):
 
     return {"width": int(s["width"]), "height": int(s["height"]), "fps": float(num) / float(den),
             "duration": float(d["format"]["duration"]),
+            "identity_source": (len(d["streams"]) == 1 and s.get("codec_name") == "h264"
+                                and not s.get("side_data_list") and s.get("pix_fmt") == "yuv420p"
+                                and s.get("field_order") == "progressive"
+                                and s.get("sample_aspect_ratio") == "1:1" and s.get("avg_frame_rate") == "30/1"
+                                and s.get("color_range") == "tv" and s.get("color_space") == "bt709"
+                                and s.get("color_transfer") == s.get("color_primaries") == "bt709"),
+            "frames": s.get("nb_frames"),
             "color": {"color_range": tag("color_range", "tv"), "colorspace": tag("color_space", "bt709"),
                       "color_trc": tag("color_transfer", "bt709"), "color_primaries": tag("color_primaries", "bt709")}}
 
@@ -108,21 +118,27 @@ def proxy_diffs(src, crop, pw, ph):
     vf = f"{crop_vf(crop)}scale={pw}:{ph}:flags=area,format=gray"
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-i", src, "-an", "-sn", "-dn", "-fps_mode", "passthrough", "-vf", vf,
            "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    return read_proxy(cmd, pw, ph)
+
+
+def read_proxy(cmd, pw, ph):
     fs = pw * ph
-    p = subprocess.Popen(cmd, stdin=DEVNULL, stdout=subprocess.PIPE, bufsize=fs * 8)
     diffs, prev = [], None
-    while True:
-        b = p.stdout.read(fs)
-        if len(b) < fs:
-            if b:
-                raise SystemExit(f"proxy decode: truncated frame after {len(diffs)} frames")
-            break
-        cur = np.frombuffer(b, np.uint8).reshape(ph, pw).astype(np.int16)
-        diffs.append(0.0 if prev is None else float(np.abs(cur - prev).mean()))
-        prev = cur
-    p.stdout.close()
-    if p.wait() != 0:
-        raise SystemExit(f"proxy decode failed (ffmpeg exit {p.returncode})")
+    with subprocess.Popen(cmd, stdin=DEVNULL, stdout=subprocess.PIPE, bufsize=fs * 8) as p:
+        try:
+            while True:
+                b = p.stdout.read(fs)
+                if not b:
+                    break
+                if len(b) != fs:
+                    raise SystemExit(f"proxy decode: truncated frame after {len(diffs)} frames")
+                cur = np.frombuffer(b, np.uint8).reshape(ph, pw).astype(np.int16)
+                diffs.append(0.0 if prev is None else float(np.abs(cur - prev).mean()))
+                prev = cur
+        finally:
+            p.stdout.close()
+        if p.wait() != 0:
+            raise SystemExit(f"proxy decode failed (ffmpeg exit {p.returncode})")
     if not diffs:
         raise SystemExit("proxy decode produced no frames")
     return np.array(diffs)
@@ -212,10 +228,13 @@ def map_stats(fmap, diff, th, ratio):
                              "p95": round(float(np.percentile(off, 95)), 2), "max_abs": round(float(np.abs(off).max()), 2)}}
 
 
-def build_map(src, info, ticks, proxy, map_path, reuse):
+def proxy_size(proxy):
+    return PROXY_W, int(math.floor(PROXY_W * proxy[1] / proxy[0] / 2 + 0.5)) * 2
+
+
+def build_map(src, info, ticks, proxy, map_path, reuse, *, diff=None):
     ratio = info["fps"] / FPS_OUT
-    pw = PROXY_W
-    ph = int(math.floor(PROXY_W * proxy[1] / proxy[0] / 2 + 0.5)) * 2
+    pw, ph = proxy_size(proxy)
     src_size = os.path.getsize(src)
     if reuse and os.path.exists(map_path):
         d = json.load(open(map_path))
@@ -224,7 +243,8 @@ def build_map(src, info, ticks, proxy, map_path, reuse):
             print(f"face_retime: reusing {map_path}", file=sys.stderr)
             return d
         print(f"face_retime: {map_path} does not match this source / settings, solving again", file=sys.stderr)
-    diff = proxy_diffs(src, proxy, pw, ph)
+    if diff is None:
+        diff = proxy_diffs(src, proxy, pw, ph)
     N = len(diff)
     th = PARAMS[0]
     if ratio >= 1.5:
@@ -248,6 +268,53 @@ def build_map(src, info, ticks, proxy, map_path, reuse):
 
 
 # ---------------------------------------------------------------------------------------------------------------- encode
+def identity_job(info, ticks, proxy, jobs, reuse):
+    """Only the first standard, progressive 30 fps half crop can avoid a second decode."""
+    if (reuse or len(jobs) != 1 or os.environ.get("CLAUDE_EDIT_FACE_SINGLE_PASS") == "0"
+            or info["fps"] != FPS_OUT or not info.get("identity_source") or info.get("frames") != str(ticks)):
+        return False
+    crop, size, _ = jobs[0]
+    return crop == proxy and tuple(size) == tuple(parse_scale("1280x-2", *proxy[:2]))
+
+
+def encode_identity(src, info, ticks, proxy, map_path, job):
+    """Decode once to the usual gray analysis stream and an unpublished crop.
+
+    The raw pipe in encode() assigns time by frame index and carries no SAR.
+    Make both explicit here. Preserve the input matrix before the x264 encode.
+    """
+    crop, (sw, sh), out = job
+    pw, ph = proxy_size(proxy)
+    vf = (crop_vf(crop) + f"scale={sw}:{sh},format=yuv420p,setsar=0/1,settb=1/30,setpts=N,"
+          "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709")
+    with tempfile.TemporaryDirectory(prefix=".face-", dir=os.path.dirname(out)) as folder:
+        candidate = os.path.join(folder, "crop.mp4")
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", src,
+               "-map", "0:v:0", "-an", "-sn", "-dn", "-fps_mode", "passthrough",
+               "-vf", crop_vf(proxy) + f"scale={pw}:{ph}:flags=area,format=gray",
+               "-f", "rawvideo", "-pix_fmt", "gray", "-",
+               "-map", "0:v:0", "-an", "-sn", "-dn", "-fps_mode", "passthrough",
+               # The original raw pipe carries no source metadata or chapters.
+               "-map_metadata", "-1", "-map_metadata:s:v:0", "-1", "-map_chapters", "-1",
+               "-vf", vf, "-c:v", "libx264", "-crf", "16", "-g", "15", "-preset", "medium",
+               "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", candidate]
+        diff = read_proxy(cmd, pw, ph)
+        result = probe(candidate)
+        if (len(diff) != ticks or result["frames"] != str(ticks) or result["fps"] != FPS_OUT
+                or result["color"] != info["color"] or (result["width"], result["height"]) != (sw, sh)
+                or abs(result["duration"] - ticks / FPS_OUT) > .0011):
+            raise ValueError("unexpected frame count, timing, color or size")
+        mapping = os.path.join(folder, "map.json")
+        data = build_map(src, info, ticks, proxy, mapping, False, diff=diff)
+        if data["map"] != list(range(ticks)):
+            raise ValueError("camera requires retiming")
+        with open(map_path + ".part", "w") as f:
+            json.dump(data, f)
+        os.replace(map_path + ".part", map_path)
+        os.replace(candidate, out)
+        return data
+
+
 def encode(src, info, fmap, crop, size, out):
     sw, sh = size
     if sw % 2 or sh % 2:
@@ -529,7 +596,15 @@ def main(argv=None):
     else:
         proxy = [W, H, 0, 0]
 
-    d = build_map(src, info, ticks, proxy, os.path.abspath(a.map), a.reuse)
+    d = None
+    if identity_job(info, ticks, proxy, parsed, a.reuse):
+        try:
+            d = encode_identity(src, info, ticks, proxy, os.path.abspath(a.map), parsed[0])
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, SystemExit) as exc:
+            print(f"face_retime: single pass unavailable ({exc}). Using separate map and crop.", file=sys.stderr)
+    combined = d is not None
+    if not combined:
+        d = build_map(src, info, ticks, proxy, os.path.abspath(a.map), a.reuse)
     st = d["stats"]
     for label in ("fps_filter", "retime"):
         s = st[label]
@@ -545,7 +620,10 @@ def main(argv=None):
             print(f"face_retime: wrote {out} {size[0]}x{size[1]} {len(d['map'])} frames", file=sys.stderr)
         return
     for c, size, out in parsed:
-        encode(src, info, d["map"], c, size, out)
+        if not combined:
+            encode(src, info, d["map"], c, size, out)
+        else:
+            print("face_retime: verified single-pass map and crop", file=sys.stderr)
         print(f"face_retime: wrote {out} {size[0]}x{size[1]} {len(d['map'])} frames", file=sys.stderr)
 
 

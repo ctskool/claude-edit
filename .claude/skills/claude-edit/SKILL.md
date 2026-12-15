@@ -29,7 +29,7 @@ Read [intake](intake.md) for a new run. Establish format, actual take, voice, th
 
 ## 2. Spine
 
-Use [the spine](spine.md) and `templates/story.md` for recording checks, sync, take decisions, the independent read and the cut listen. **Stop for the cut listen, in the cut review page**. Work on the draft while Chase listens. Reconcile his approved cut before showing timed work. For **long form** follow [the long-form route](long.md) from the camera check. Use [episode direction](creative/episode.md) for the whole story and parallel chapter assignments. Sections 3–10 below are for Shorts.
+Use [the spine](spine.md) and `templates/story.md` for recording checks, sync, take decisions, the independent read and the cut listen. On a new recording use `rawcut.py prepare`, then `rawcut.py cut $R --verify` after take selection. **Stop for the cut listen, in the cut review page**. Work on the draft while Chase listens. Reconcile his approved cut before showing timed work. For **long form** follow [the long-form route](long.md) from the camera check. Use [episode direction](creative/episode.md) for the whole story and parallel chapter assignments. Sections 3–10 below are for Shorts.
 
 ## 3. Facts and direction
 

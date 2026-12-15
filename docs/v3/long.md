@@ -4,6 +4,8 @@ Use this with [the long-form card](../../templates/charcoal/CARD.md). Keep the c
 
 ## Parallel chapters
 
+Use the [shared first-edit commands](first-edit.md) for the cut. While the creator listens, connect each stable passage to its source material and start the pilot. Keep dependencies such as a later payoff with the chapter notes. After approval, sync the actual media, revisit every affected passage and its connections, then check the assembled episode. The full layout gate can overlap the two browser checks on separate copies. It still checks the same times and reports unresolved findings.
+
 Read [episode direction](../../.claude/skills/claude-edit/creative/episode.md) before references or scene inventory. The session leads the whole story and gives the [chapter writers](../../templates/charcoal/build_kit/BUILD-BRIEF.md) its short direction, real material and spoken edges. Preserve the four answers in `RUN.md`. One copy owns each section. A new idea can cross any number of cuts. Keep the shared commitments small enough for everyone to start together.
 
 For a new V3 scaffold the optional setup command takes the exact section names without `.mjs`. Use the real split for this episode. Stems can be new or already written.

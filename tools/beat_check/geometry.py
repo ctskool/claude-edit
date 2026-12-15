@@ -27,7 +27,7 @@ dpr (local CSS pixels). units can be image/css, origin local/page; page requires
 crop_css. ASSETS.md accepts fenced JSON {assets: {"assets/shot.png":
 {text_boxes: [...]}}}. Prose ROIs are not presumed measured text. No OCR.
 """
-import argparse, ast, hashlib, json, math, re, subprocess, sys, tempfile
+import argparse, ast, hashlib, json, math, os, re, subprocess, sys, tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -243,9 +243,10 @@ BROWSER = r'''
 import fs from 'node:fs';
 const job=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 const {hf,PINNED}=await import(job.loader);
+const {measureRows}=await import(new URL('measure.mjs',job.loader));
 const {bundleWithLocalizedFonts}=await hf('bundleWithLocalizedFonts');
 const {serveStaticProjectHtml}=await hf('staticProjectServer');
-const {openSettledCompositionPage,seekCompositionTimeline,DENSE_GEOMETRY_SEEK_OPTIONS}=await hf('captureCompositionFrame');
+const {openSettledCompositionPage}=await hf('captureCompositionFrame');
 
 // Read the authored GSAP schedule, including ancestors and nested timelines.
 // A continuous move with no hold stays unverified; it is never a bad fit.
@@ -468,25 +469,27 @@ try{
  await page.evaluate(async()=>{await document.fonts.ready;await Promise.all([...document.images].map(n=>n.decode().catch(()=>{})))});
  const ready=await page.evaluate(()=>!!(window.__player||window.__hf?.seek||Object.values(window.__timelines||{}).some(t=>typeof t.seek==='function')));
  if(!ready)throw Error('no seekable composition timeline');
- for(const [f,args] of Object.entries(job.frames).sort((a,b)=>Number(a[0])-Number(b[0]))){
-  await seekCompositionTimeline(page,Number(f)/job.fps,{...DENSE_GEOMETRY_SEEK_OPTIONS,exactTime:true});
+ const ordered=Object.entries(job.frames).sort((a,b)=>Number(a[0])-Number(b[0]));
+ async function eventAndHold([f,args],fps,seek,read){
+  await seek(Number(f)/fps);
   // Highlights keep event-time evidence; fit checks use a separate settled hold.
-  const atEvent=await page.evaluate(measure,args);
+  const atEvent=await read('measure',args);
   let settled=Number(f),timing;
   for(let attempt=0;attempt<32;attempt++){
-   timing=await page.evaluate(motion,{time:settled/job.fps,limit:args.limit,fps:job.fps,targets:args.targets});
+   timing=await read('motion',{time:settled/fps,limit:args.limit,fps:fps,targets:args.targets});
    if(timing.next===null)break;
-   const next=Math.ceil(timing.next*job.fps-1e-7);
-   if(next<=settled||next/job.fps>=args.limit)break;
+   const next=Math.ceil(timing.next*fps-1e-7);
+   if(next<=settled||next/fps>=args.limit)break;
    settled=next;
-   await seekCompositionTimeline(page,settled/job.fps,{...DENSE_GEOMETRY_SEEK_OPTIONS,exactTime:true});
+   await seek(settled/fps);
   }
-  timing=await page.evaluate(motion,{time:settled/job.fps,limit:args.limit,fps:job.fps,targets:args.targets});
-  const hold=await page.evaluate(measure,{...args,moving:timing.moving,timing_verified:timing.verified});
+  timing=await read('motion',{time:settled/fps,limit:args.limit,fps:fps,targets:args.targets});
+  const hold=await read('measure',{...args,moving:timing.moving,timing_verified:timing.verified});
   hold.frame=settled;
   hold.timing_verified=timing.verified;
-  frames[f]={...atEvent,settled:hold};
+  return [f,{...atEvent,settled:hold}];
  }
+ for(const [f,result] of await measureRows(page,ordered,job.fps,eventAndHold,{measure,motion}))frames[f]=result;
  fs.writeFileSync(job.out,JSON.stringify({hyperframes:PINNED,frames,errors}));
 }finally{
  if(browser)await browser.close();
@@ -523,12 +526,25 @@ def run_measure(project, fps, jobs, ownership):
                    fps=fps, frames=frames, out=str(temp / "measured.json"))
         (temp / "geometry.mjs").write_text(BROWSER, encoding="utf8")
         (temp / "job.json").write_text(json.dumps(job), encoding="utf8")
-        try:
-            subprocess.run(["node", str(temp / "geometry.mjs"), str(temp / "job.json")], cwd=ROOT,
-                           check=True, timeout=900, capture_output=True, text=True, encoding="utf8", errors="replace")
-        except subprocess.CalledProcessError as e:
-            raise ValueError((e.stderr or e.stdout or str(e))[-1800:]) from e
-        return read_json(temp / "measured.json")
+        env = dict(os.environ)
+        while True:
+            try:
+                subprocess.run(["node", str(temp / "geometry.mjs"), str(temp / "job.json")], cwd=ROOT, env=env,
+                               check=True, timeout=900, capture_output=True, text=True, encoding="utf8", errors="replace")
+                data = read_json(temp / "measured.json")
+                if (not isinstance(data, dict) or not isinstance(data.get("frames"), dict)
+                        or data["frames"].keys() != frames.keys()):
+                    raise ValueError("incomplete geometry scan")
+                return data
+            except (subprocess.CalledProcessError, FileNotFoundError, ValueError) as exc:
+                if env.get("CLAUDE_EDIT_BATCH_MEASURE") == "0":
+                    if isinstance(exc, subprocess.CalledProcessError):
+                        raise ValueError((exc.stderr or exc.stdout or str(exc))[-1800:]) from exc
+                    raise
+                # Repeat from a new browser. Never mix partial readings across runs.
+                print("Geometry scan incomplete. Retrying individual measurements.", file=sys.stderr)
+                (temp / "measured.json").unlink(missing_ok=True)
+                env["CLAUDE_EDIT_BATCH_MEASURE"] = "0"
 
 
 def selected_node(snapshot, selector):

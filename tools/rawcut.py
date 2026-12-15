@@ -2,10 +2,11 @@
 
 Usage (all files land in <raw_dir>, e.g. work/<id>/raw):
   python rawcut.py session    <raw_dir> <take1.mkv> <take2.mkv> ...   # stitch takes into one session timeline + audio
+  python rawcut.py prepare    <raw_dir> <take> ...                    # fresh session, clap check, proxies + transcript
   python rawcut.py transcribe <raw_dir> [--model large-v3]            # words.json, words.txt, script + hints to choose takes
   python rawcut.py move       <raw_dir> --from A --to B --before T    # a block filmed out of place: session seconds A-B go to T
   (write <raw_dir>/drops.json yourself: {"words": [[i, j], ...], "secs": [[a, b], ...]})
-  python rawcut.py cut        <raw_dir> [--gap 0.12] [--pad-out 0.10] [--pad-in 0.08] [--min-cut 0.3]
+  python rawcut.py cut        <raw_dir> [--gap 0.12] [--pad-out 0.10] [--pad-in 0.08] [--min-cut 0.3] [--verify]
   python rawcut.py verify     <raw_dir>                              # re-transcribes the edited audio and diffs it
   python rawcut.py render     <raw_dir> [--draft] [--low]            # cut.mp4 at source res/fps (NVENC), edit audio; in cached pieces (_pieces)
   python rawcut.py times      <raw_dir>                              # every join on the cut timeline, BIG = visible jump
@@ -42,6 +43,7 @@ Cut + verify logic ported (Windows, faster-whisper, NVENC) from the Creator Skil
 (explainer-panel-reel scripts 02-05).
 """
 import argparse
+from bisect import bisect_left
 import difflib
 import hashlib
 import json
@@ -63,6 +65,7 @@ if __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cut_binding
 from paths import runtime_python
+from first_speech import CACHE as VERIFY_CACHE, CHECK, SOURCE, SpeechPass, recognize
 from edit_files import exclusive, write_json, write_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -150,6 +153,66 @@ def find_main_audio(take):
     return best[1] if best else None
 
 
+def stereo_mean(x, dtype=np.float32):
+    # Each source sample is signed 16-bit PCM. Both its sum and half-sum
+    # with the other channel are exact in a float32.
+    summed = np.add(x[:, 0], x[:, 1], dtype=dtype)
+    summed *= 0.5
+    return summed
+
+
+def mix_track(A, B, L):
+    """Same original mix. Apply the 20 ms crossfade only around source switches."""
+    lo, hi = max(0, -L), min(len(A), len(B) - L)
+    ref = stereo_mean(A[lo:hi])
+    sm = stereo_mean(B[lo + L:hi + L])
+    g = float((ref * sm).sum() / ((sm * sm).sum() + 1e-9))
+    sm *= g
+    n = (hi - lo) // SR
+
+    def rms(y):
+        return np.sqrt((y[:n * SR].reshape(n, SR) ** 2).mean(1)) + 1.0
+
+    keep = rms(sm) > 2.0 * rms(ref)
+    del ref, sm
+    out = A.copy()
+    stops = np.flatnonzero(np.diff(np.r_[False, keep, False])) * SR
+    # A rectangular filter over each retained second is flat except for 960-sample edges.
+    # Compute these edges by the same convolution to retain its exact rounding.
+    if len(stops):
+        kernel = np.ones(960) / 960
+        up = np.convolve(np.r_[np.zeros(960), np.ones(960)], kernel, 'same')[480:1440, None]
+        down = np.convolve(np.r_[np.ones(960), np.zeros(960)], kernel, 'same')[480:1440, None]
+
+    def main_only(start, end):
+        block = SR * 12
+        for a in range(start, end, block):
+            z = min(a + block, end)
+            seg = B[lo + L + a:lo + L + z].astype(np.float32)
+            seg *= g
+            np.rint(seg, out=seg)
+            np.clip(seg, -32768, 32767, out=seg)
+            out[lo + a:lo + z] = seg
+
+    at = 0
+    for j, stop in enumerate(stops):
+        a, z = max(0, stop - 480), min(hi - lo, stop + 480)
+        if j % 2 == 0:
+            main_only(at, a)
+        weight = (up if j % 2 == 0 else down)[480 + a - stop:480 + z - stop]
+        scaled = B[lo + L + a:lo + L + z].astype(np.float32)
+        scaled *= g
+        mix = (scaled * (1 - weight) + A[lo + a:lo + z] * weight).astype(np.float32)
+        out[lo + a:lo + z] = np.clip(np.rint(mix), -32768, 32767)
+        at = z
+    main_only(at, hi - lo)
+    # The original seconds diagnostic truncates the summed smoothing window.
+    # A ramp clipped by either endpoint loses a fraction of a second.
+    partial = n and (keep[0] or (keep[-1] and hi - lo - n * SR < 480))
+    kept = int(np.count_nonzero(keep)) - int(bool(partial))
+    return out.astype("<i2", copy=False).tobytes(), g, kept
+
+
 def take_audio(f):
     """The take's whole audio as 48 kHz stereo s16 (session's decode). When the take has a DELETE-ME main-output file
     beside it, the voice is taken from that file, lined up to this take's own audio to the sample and level-matched,
@@ -164,8 +227,8 @@ def take_audio(f):
         A = np.frombuffer(own, np.int16).reshape(-1, 2); B = np.frombuffer(_decode48(main), np.int16).reshape(-1, 2)
         lags = []
         for k in range(1, 8):                                         # seven 20 s windows across the take
-            s0 = int(len(A) * k / 8); a = A[s0:s0 + 20 * SR].mean(1); b0 = max(0, s0 - SR)
-            b = B[b0:b0 + len(a) + 2 * SR].mean(1)
+            s0 = int(len(A) * k / 8); a = stereo_mean(A[s0:s0 + 20 * SR], np.float64); b0 = max(0, s0 - SR)
+            b = stereo_mean(B[b0:b0 + len(a) + 2 * SR], np.float64)
             if len(a) < 5 * SR or len(b) <= len(a) or np.abs(a).mean() < 30:
                 continue
             c = correlate(b, a, mode="valid", method="fft"); i = int(c.argmax())
@@ -174,18 +237,11 @@ def take_audio(f):
                 lags.append(b0 + i - s0)
         if len(lags) < 3 or max(lags) - min(lags) > 48:
             raise ValueError(f"no steady match (lags {lags})")
-        L = int(np.median(lags)); out = A.astype(np.float32).copy()
-        lo, hi = max(0, -L), min(len(A), len(B) - L)                  # A[n] ~ B[n + L]
-        seg = B[lo + L:hi + L].astype(np.float32)
-        ref = A[lo:hi].mean(1).astype(np.float32); sm = seg.mean(1)
-        g = float((ref * sm).sum() / ((sm * sm).sum() + 1e-9)); seg *= g
-        n = (hi - lo) // SR; e = lambda x: np.sqrt((x[:n * SR].reshape(n, SR) ** 2).mean(1)) + 1.0
-        keep_own = np.repeat(e(sm * g) > 2.0 * e(ref), SR)            # main > +6 dB over the take: desktop sound in it
-        keep_own = np.convolve(np.r_[keep_own, np.zeros(hi - lo - n * SR)].astype(np.float32), np.ones(960) / 960, "same")[:, None]
-        out[lo:hi] = seg * (1 - keep_own) + out[lo:hi] * keep_own
+        L = int(np.median(lags))
+        pcm, g, kept = mix_track(A, B, L)
         print(f"         voice from {os.path.basename(main)} (main output; {L:+d} samples, {20 * np.log10(g):+.1f} dB, "
-              f"{int(keep_own.sum() / SR)} s kept from the take because of desktop sound)")
-        return np.clip(np.round(out), -32768, 32767).astype("<i2").tobytes()
+              f"{kept} s kept from the take because of desktop sound)")
+        return pcm
     except Exception as ex:
         print(f"         WARNING: could not take the voice from {os.path.basename(main)} ({ex}); using the take's own audio. "
               "Source Record audio has crackled before: listen before cutting.")
@@ -206,13 +262,21 @@ def write_wav(path, a, sr):
     o.writeframes((a * 32767).astype(np.int16).tobytes()); o.close()
 
 
+_FADE = np.linspace(0, 1, int(0.008 * SR))[:, None]
+
+
+def fade_join(c):
+    if len(c) > 2 * len(_FADE):
+        c[:len(_FADE)] *= _FADE
+        c[-len(_FADE):] *= _FADE[::-1]
+
+
 def edit_audio(a, keeps, fps):
     """Concatenate the kept frame ranges of session audio with 8 ms fades at every join."""
-    X = int(0.008 * SR); r = np.linspace(0, 1, X)[:, None]; parts = []
+    parts = []
     for s, e in keeps:
         c = a[int(round(s / fps * SR)): int(round(e / fps * SR))].copy()
-        if len(c) > 2 * X:
-            c[:X] *= r; c[-X:] *= r[::-1]
+        fade_join(c)
         parts.append(c)
     return np.concatenate(parts)
 
@@ -245,24 +309,26 @@ def chunks(audio, max_s=25.0, min_sil=0.35):
     return [(cuts[k] * h, cuts[k + 1] * h) for k in range(len(cuts) - 1) if cuts[k + 1] > cuts[k]]
 
 
-def whisper(audio, model_name):
-    """faster-whisper words [[text, start, end]] for a 16 kHz mono float array (CUDA, else CPU), in short chunks."""
-    sys.path.insert(0, HERE)
+def whisper(audio, model_name, speech=None):
+    """Keep raw window results separate from merging. The merge always sees the current order and offsets."""
     from asr import load_whisper
     from prep_source import GLOSSARY
-    m = load_whisper(model_name)
+    options = dict(language="en", word_timestamps=True, vad_filter=True,
+                   condition_on_previous_text=False, initial_prompt=VERBATIM + " " + GLOSSARY)
+    windows = chunks(audio)
+    rows = speech.run(audio, windows, options) if speech is not None else None
+    if rows is None:
+        model = load_whisper(model_name)
+        rows = [words for words, _ in recognize(model, audio, windows, options)]
     out = []
-    for a0, a1 in chunks(audio):
+    for (a0, _), words in zip(windows, rows):
         off = a0 / 16000
-        segs, _ = m.transcribe(audio[a0:a1], language="en", word_timestamps=True, vad_filter=True,
-                               condition_on_previous_text=False, initial_prompt=VERBATIM + " " + GLOSSARY)
-        for s in segs:
-            for w in s.words or []:
-                t = w.word.strip()
-                if out and (t.startswith("-") or (t[:2].startswith(".") and t[1:2].isdigit() and out[-1][0][-1:].isdigit())):
-                    out[-1][0] += t; out[-1][2] = round(w.end + off, 3)  # "open" "-source", "5" ".5" -> one word
-                elif any(c.isalnum() for c in t):
-                    out.append([t, round(w.start + off, 3), round(w.end + off, 3)])
+        for word, start, end in words:
+            t = word.strip()
+            if out and (t.startswith("-") or (t[:2].startswith(".") and t[1:2].isdigit() and out[-1][0][-1:].isdigit())):
+                out[-1][0] += t; out[-1][2] = round(end + off, 3)  # "open" "-source", "5" ".5" -> one word
+            elif any(c.isalnum() for c in t):
+                out.append([t, round(start + off, 3), round(end + off, 3)])
     return out
 
 
@@ -393,9 +459,28 @@ def compatible_session(previous, record):
     return compatible
 
 
-def install_session(directory, record, audio, *, captured=None):
+def guide_mono(audio):
+    # Keep exactly the 16 kHz sample positions used for verification.
+    frame = audio[:: SR // 16000]
+    if frame.dtype == np.float32 and frame.ndim == 2 and frame.shape[1] == 2:
+        mono = stereo_mean(frame)
+        # np.mean starts its sum at +0. A fade can leave two negative
+        # zeros. Keep the original bits, including in speech cache keys.
+        mono += np.float32(0.0)
+        return mono
+    return frame.mean(1)
+
+
+def require_new_session(directory):
+    existing = ("session.json", "words.json", "words.txt", "drops.json", "edl.json", "edl.auto.json",
+                "cut_review.json", "rendered.json", "a48.wav", "a16.wav")
+    if any((Path(directory) / name).exists() for name in existing):
+        raise ValueError("existing session. Continue from its current stage or use the separate session command.")
+
+
+def install_session(directory, record, audio, *, captured=None, fresh=False):
     d = Path(directory)
-    m16 = audio.mean(1)[:: SR // 16000]
+    m16 = guide_mono(audio)
     with tempfile.TemporaryDirectory(prefix=".session-", dir=d) as temp:
         write_wav(os.path.join(temp, "a48.wav"), audio, SR)
         write_wav(os.path.join(temp, "a16.wav"), m16, 16000)
@@ -403,6 +488,9 @@ def install_session(directory, record, audio, *, captured=None):
         if bound:
             record = dict(record, audio_hashes=cut_binding.audio_hashes(temp))
         with exclusive(d / ".cut-review.lock"):
+            if fresh:
+                # A second command may have created a session while media were being read.
+                require_new_session(d)
             previous = load(d, "session.json")
             if bound:
                 record["media_stamps"] = cut_binding.source_stamps(record)
@@ -421,7 +509,7 @@ def install_session(directory, record, audio, *, captured=None):
                     keep_history(d, ("words.json", "words.txt", "words.whisper.json", "drops.json",
                                      "cut_review.json", "edl.json", "cuts.json", "cut_words.json",
                                      "edl.auto.json", "cut_words.auto.json", "cuts.auto.json",
-                                     "verify_words.json", "edit.txt", "rendered.json", "session.json"),
+                                     "verify_words.json", VERIFY_CACHE, "edit.txt", "rendered.json", "session.json"),
                                  retire=True)
                 elif same_audio:
                     # A refresh of the same recording preserves manual word timing and approvals.
@@ -437,7 +525,7 @@ def video_format(stream):
     return [stream.get(k) for k in ("codec_name", "pix_fmt", "field_order")]
 
 
-def session(a):
+def session(a, *, fresh=False):
     os.makedirs(a.dir, exist_ok=True)
     files, audio, frames0, fps0, size0 = [], [], 0, None, None
     pulled = {}
@@ -527,7 +615,7 @@ def session(a):
                   f"{lag:+d} ({how} match {corr:.2f}{note})")
         frames0 += n
     record = {"fps": fps0, "width": size0[0], "height": size0[1], "frames": frames0, "files": files}
-    install_session(a.dir, record, np.concatenate(audio), captured=captured)
+    install_session(a.dir, record, np.concatenate(audio), captured=captured, fresh=fresh)
     print(f"session: {len(files)} takes, {frames0 / fps0:.1f}s at {fps0:g} fps, {size0[0]}x{size0[1]}")
 
 
@@ -552,17 +640,62 @@ def file_of(S, t):
     return next((k for k, f in enumerate(S["files"]) if f["start"] <= t < f["start"] + f["dur"]), len(S["files"]) - 1)
 
 
+def prepare(a):
+    """For new takes only. Keep manual sync checks, take selection and the listen separate."""
+    require_new_session(a.dir)
+    from cut_review.core import videos
+    with SpeechPass(a.dir, a.model, align_python=MATTE_PY) as speech:
+        session(a, fresh=True)
+        record = load(a.dir, "session.json")
+        for take in record["files"]:
+            camera = take.get("camera", {})
+            if camera.get("sync") == "motion" and camera.get("corr", 0) < 0.5:
+                raise ValueError("weak camera match. Check microphone audio and inspect sync before continuing.")
+        print("[first edit] checking claps. Inspect each strip before relying on the delay.", flush=True)
+        with exclusive(Path(a.dir) / ".cut-review.lock"):
+            if load(a.dir, "session.json") != record:
+                raise ValueError("session changed before clap measurement. Inspect the current session.")
+            subprocess.run([sys.executable, "-B", os.path.join(HERE, "clap_sync.py"), "measure", a.dir, "--apply"],
+                           check=True)
+        session_now = load(a.dir, "session.json")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            camera = pool.submit(videos, a.dir, session_now, lambda k: print(f"camera copy {k + 1} ready", flush=True))
+            _transcribe(a, speech)
+            camera.result()
+
+
 def transcribe(a):
+    with SpeechPass(a.dir, a.model, align_python=MATTE_PY) as speech:
+        _transcribe(a, speech)
+
+
+def _transcribe(a, speech):
     S = load(a.dir, "session.json")
     audio_stamp = cut_binding.stamp(Path(a.dir) / "a16.wav")
     if not S or (S.get("audio_hashes") and S["audio_hashes"]["a16.wav"] != cut_binding.sha(Path(a.dir) / "a16.wav")):
         raise ValueError("restore or rebuild the session before transcription")
     x, _ = read_wav(os.path.join(a.dir, "a16.wav"))
-    words = whisper(x[:, 0], a.model)
+    words = whisper(x[:, 0], a.model, speech)
     with tempfile.TemporaryDirectory(prefix=".transcript-", dir=a.dir) as tmp:
+        wav, path = os.path.join(a.dir, "a16.wav"), os.path.join(tmp, "words.json")
         save(tmp, "words.json", words)
-        if subprocess.run([MATTE_PY, os.path.join(HERE, "align_words.py"), os.path.join(a.dir, "a16.wav"),
-                           os.path.join(tmp, "words.json")]).returncode == 0:
+        aligned = speech.align(wav, path)
+        if aligned:
+            try:
+                candidate = load(tmp, "words.json")
+                aligned = (load(tmp, "words.whisper.json") == words
+                           and [w[0] for w in candidate] == [w[0] for w in words]
+                           and all(len(w) == 3 and np.isfinite(w[1:]).all() for w in candidate))
+            except (OSError, ValueError, TypeError, IndexError, KeyError):
+                aligned = False
+            if not aligned:
+                print("[speech] incomplete alignment. Retrying with the original transcript.", file=sys.stderr)
+        if not aligned:
+            # A failed worker might have written only part of its temporary output.
+            save(tmp, "words.json", words)
+            (Path(tmp) / "words.whisper.json").unlink(missing_ok=True)
+            aligned = subprocess.run([MATTE_PY, os.path.join(HERE, "align_words.py"), wav, path]).returncode == 0
+        if aligned:
             words = load(tmp, "words.json")
         else:
             print("!!! alignment failed; keeping Whisper's word times", file=sys.stderr)
@@ -739,6 +872,102 @@ def _move(a):
         print(f"  piece {i + 1}: session {f['start']:8.2f}s, {f['dur']:8.2f}s long, from {f['first'] / FPS:8.2f}s of {os.path.basename(f['path'])}")
 
 
+def read_session_s16(path, hz, channels):
+    """A read-only view of the session files produced by install_session."""
+    with open(path, "rb") as source:
+        with wave.open(source, "rb") as wav:
+            if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getcomptype()) != (hz, channels, 2, "NONE"):
+                return None
+            n = wav.getnframes()
+            offset = source.tell()
+            if n == 0:
+                return np.empty((0, channels), dtype="<i2")
+            return np.memmap(source, dtype="<i2", mode="r", offset=offset, shape=(n, channels))
+
+
+def cut_energy(directory):
+    pcm = read_session_s16(os.path.join(directory, "a48.wav"), SR, 2)
+    if pcm is None:
+        samples, _ = read_wav(os.path.join(directory, "a48.wav"))
+        x = samples.mean(1)
+        n = len(x) // 480
+        levels = 20 * np.log10(np.sqrt((x[:n * 480].reshape(n, 480) ** 2).mean(1)) + 1e-9)
+        return len(x) / SR, np.convolve(levels, np.ones(3) / 3, "same")
+    duration = len(pcm) / SR
+    h = 480
+    m = len(pcm) // h
+    energy = np.empty(m, np.float32)
+
+    def summarize(idx):
+        end = min(idx + 1400, m)
+        stereo = pcm[idx * h:end * h]
+        x = np.add(stereo[:, 0], stereo[:, 1], dtype=np.float32)
+        x *= 1 / 65536
+        np.square(x, out=x)
+        energy[idx:end] = x.reshape(-1, h).mean(1)
+
+    blocks = range(0, m, 1400)
+    if len(blocks) < 4:
+        for start in blocks:
+            summarize(start)
+    else:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(summarize, blocks))
+    rms = 20 * np.log10(np.sqrt(energy) + 1e-9)
+    return duration, np.convolve(rms, np.ones(3) / 3, "same")
+
+
+def quiet_windows(rms, keeps, nn, min_cut):
+    """A breath needs at least 18 consecutive quiet, unvoiced frames inside one keep."""
+    mm = min(len(rms), nn)
+    candidate = np.zeros(mm, bool)
+    # An 18-tick quiet run is necessary. The cut stage then removes
+    # 50 and 40 ms at its two ends and subdivides it to protect words.
+    # Be conservative by an extra tick at floating-point boundaries.
+    needed = max(18, int((min_cut + 0.09) * 100) - 1) if 0 <= min_cut <= 3600 else 18
+    for start, end in keeps:
+        lo, hi = int(start * 100), min(int(end * 100), mm)
+        if hi - lo < needed:
+            continue
+        runs = np.flatnonzero(np.diff(np.r_[False, rms[lo:hi] < -30, False])).reshape(-1, 2)
+        for i, j in runs[runs[:, 1] - runs[:, 0] >= needed]:
+            candidate[lo + i:lo + j] = True
+    return candidate
+
+
+def quiet_breaths(directory, rms, keeps, min_cut):
+    b = read_session_s16(os.path.join(directory, "a16.wav"), 16000, 1)
+    canonical = b is not None
+    if not canonical:
+        b, _ = read_wav(os.path.join(directory, "a16.wav"))
+    b = b[:, 0]
+    hop, win = 160, 640
+    nn = max(0, (len(b) - win) // hop)
+    quiet = quiet_windows(rms, keeps, nn, min_cut)
+    wanted = np.flatnonzero(quiet)
+    if not len(wanted):
+        return quiet
+
+    def classify(s0):
+        idx = wanted[s0:s0 + 512]
+        fr = np.lib.stride_tricks.sliding_window_view(b, win)[idx * hop]
+        if canonical:
+            fr = fr.astype(np.float32) / 32768
+        fr -= fr.mean(1, keepdims=True)
+        X = np.fft.rfft(fr, n=2 * win, axis=1)
+        ac = np.fft.irfft(np.abs(X) ** 2, axis=1)[:, :win]
+        quiet[idx] = (ac / (ac[:, :1] + 1e-9))[:, 53:229].max(1).astype(np.float32) < 0.45
+
+    blocks = range(0, len(wanted), 512)
+    if len(blocks) < 4:
+        for pos in blocks:
+            classify(pos)
+    else:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(classify, blocks))
+    return quiet
+
+
 def cut(a):
     with exclusive(Path(a.dir) / ".cut-review.lock"):
         return _cut(a)
@@ -746,10 +975,21 @@ def cut(a):
 
 def _cut(a):
     bound = cut_binding.v3(a.dir)
-    fingerprint = {"inputs": cut_binding.inputs(a.dir, verify=True)} if bound else {}
+    fingerprint = {}
+    if bound:
+        # Check the entire session as before. Analyze the same read-only
+        # stereo file concurrently. A replacement during this pass is stale.
+        stereo = Path(a.dir) / "a48.wav"
+        revision = cut_binding.media_revision(stereo)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            energy = pool.submit(cut_energy, a.dir)
+            fingerprint["inputs"] = cut_binding.inputs(a.dir, verify=True)
+            DUR, rms = energy.result()
+        if revision != cut_binding.media_revision(stereo):
+            raise ValueError("session changed during analysis. Check the recording and retry.")
+    else:
+        DUR, rms = cut_energy(a.dir)
     S = load(a.dir, "session.json"); FPS = S["fps"]; words = load(a.dir, "words.json"); D = load(a.dir, "drops.json", {})
-    A48, _ = read_wav(os.path.join(a.dir, "a48.wav")); x = A48.mean(1); DUR = len(x) / SR; h = 480; m = len(x) // h
-    rms = 20 * np.log10(np.sqrt((x[: m * h].reshape(m, h) ** 2).mean(1)) + 1e-9); rms = np.convolve(rms, np.ones(3) / 3, "same")
     bounds = [f["start"] for f in S["files"][1:]]
 
     cut_binding.validate_drops(words, D, DUR, require_id=bound, session=S if bound else None)
@@ -831,13 +1071,9 @@ def _cut(a):
 
     # breaths / air between words: unvoiced AND quiet for >= 0.18 s
     K = keeps_from(cuts)
-    b16, _ = read_wav(os.path.join(a.dir, "a16.wav")); b = b16[:, 0]
-    hop, win = 160, 640; nn = (len(b) - win) // hop; vo = np.zeros(nn, np.float32)
-    for s0 in range(0, nn, 20000):
-        idx = np.arange(s0, min(nn, s0 + 20000)); fr = np.lib.stride_tricks.sliding_window_view(b, win)[idx * hop]
-        fr = fr - fr.mean(1, keepdims=True); X = np.fft.rfft(fr, n=2 * win, axis=1); ac = np.fft.irfft(np.abs(X) ** 2, axis=1)[:, :win]
-        vo[idx] = (ac / (ac[:, :1] + 1e-9))[:, 53:229].max(1)
-    mm = min(len(rms), len(vo)); quiet = (vo[:mm] < 0.45) & (rms[:mm] < -30); breaths = []
+    quiet = quiet_breaths(a.dir, rms, K, a.min_cut)
+    mm = len(quiet)
+    breaths = []
     for ks, ke in K:
         run = 0; hi = min(int(ke * 100), mm)
         for i in range(int(ks * 100), hi + 1):
@@ -873,14 +1109,19 @@ def _cut(a):
         starts.append(acc); acc += e - s
     total = acc / FPS
 
+    # The first interval ending at or after the timestamp is the one
+    # the original linear walk selected, even at a join or inside a gap.
+    ends = [end for _, end in keeps]
+
     def cut_t(t):
         f = t * FPS
-        for (s, e), st in zip(keeps, starts):
-            if f < s:
-                return st / FPS
-            if f <= e:
-                return (st + f - s) / FPS
-        return total
+        i = bisect_left(ends, f)
+        if i == len(keeps):
+            return total
+        s = keeps[i][0]
+        if f < s:
+            return starts[i] / FPS
+        return (starts[i] + f - s) / FPS
 
     cw = [[words[i][0], round(cut_t(words[i][1]), 3), round(cut_t(words[i][2]), 3), i] for i in kept]
     joins = []
@@ -928,13 +1169,51 @@ def _cut(a):
     print("\nEDIT ( || = a big jump cut lands just before this word):\n" + "\n".join(lines))
 
 
+def edited_session_audio(directory, edl):
+    """Convert just the kept signed PCM to float. Preserve the same per-join fades and frame rounding."""
+    path = os.path.join(directory, "a48.wav")
+    pcm = read_session_s16(path, SR, 2)
+    keeps, fps = edl["keeps"], edl["fps"]
+    if pcm is None:
+        return edit_audio(read_wav(path)[0], keeps, fps)
+    ranges = [pcm[round(s / fps * SR):round(e / fps * SR)] for s, e in keeps]
+    out = np.empty((sum(map(len, ranges)), 2), dtype=np.float32)
+    pos = 0
+    for part in ranges:
+        buf = out[pos:pos + len(part)]
+        np.divide(part, 32768, dtype=np.float32, out=buf)
+        fade_join(buf)
+        pos += len(part)
+    return out
+
+
+def cut_and_verify(a):
+    with SpeechPass(a.dir, CHECK) as speech:
+        cut(a)
+        _verify(argparse.Namespace(dir=a.dir, model=CHECK), speech)
+
+
 def verify(a):
-    E = load(a.dir, "edl.json"); cw = load(a.dir, "cut_words.json"); FPS = E["fps"]
+    with SpeechPass(a.dir, a.model) as speech:
+        _verify(a, speech)
+
+
+def _verify(a, speech):
+    E = load(a.dir, "edl.json")
     cut_binding.validate_cut(a.dir, E, verify=True)
-    A48, _ = read_wav(os.path.join(a.dir, "a48.wav"))
-    ed = edit_audio(A48, E["keeps"], FPS)
-    write_wav(os.path.join(a.dir, "edit.wav"), ed, SR)
-    V = whisper(ed.mean(1)[:: SR // 16000], a.model); save(a.dir, "verify_words.json", V)
+    cw = load(a.dir, "cut_words.json")
+    joins = load(a.dir, "cuts.json", []) or []
+    ed = edited_session_audio(a.dir, E)
+    V = whisper(guide_mono(ed), a.model, speech)
+    if not V:
+        raise ValueError("verification found no speech. Listen to the audio and check the cut.")
+    with exclusive(Path(a.dir) / ".cut-review.lock"):
+        if (load(a.dir, "edl.json") != E or load(a.dir, "cut_words.json") != cw
+                or (load(a.dir, "cuts.json", []) or []) != joins):
+            raise ValueError("cut changed during verification. Recheck the current cut.")
+        cut_binding.validate_cut(a.dir, E, verify=True)
+        write_wav(os.path.join(a.dir, "edit.wav"), ed, SR)
+        save(a.dir, "verify_words.json", V)
     toks = lambda L: [(norm(p), k) for k, w in enumerate(L) for p in w[0].split("-") if norm(p)]   # "open-source" == "open source"
     TA, TB = toks(cw), toks(V); A, B = [t for t, _ in TA], [t for t, _ in TB]; issues = 0
     ctx = lambda L, T, i, j: " ".join(y[0] for y in L[max(0, T[min(i, len(T) - 1)][1] - 3): T[min(max(j - 1, i), len(T) - 1)][1] + 4])
@@ -949,7 +1228,7 @@ def verify(a):
             issues += 1; print(f"PAUSE    at {p[2]:7.2f}s  {q[1] - p[2]:.2f}s between \"{p[0]}\" and \"{q[0]}\"")
         if norm(p[0]) == norm(q[0]):
             print(f"REPEAT   at {p[1]:7.2f}s  \"{p[0]} {q[0]}\"  (fine if meant)")
-    for c in load(a.dir, "cuts.json", []) or []:                      # found by `cut`; repeated here so the verify log holds it
+    for c in joins:  # found by `cut`; repeated here so the verify log holds it
         for r in c.get("runon", []):
             issues += 1
             print(f"RUN-ON   at {c['t']:7.2f}s  {r['secs']:.2f}s of untimed sound is cut {'after' if r['side'] == 'out' else 'before'} \"{r['word']}\" (word {r['word_i']})")
@@ -1060,8 +1339,7 @@ def _render(a):
     for f in os.listdir(pdir):                                        # what a stopped render left half written
         if re.fullmatch(r"[cs]-[a-f0-9]{16}\.part\.mp4", f) or f in ("list.txt", "edit.wav"):
             os.remove(os.path.join(pdir, f))
-    A48, _ = read_wav(os.path.join(a.dir, "a48.wav"))
-    write_wav(os.path.join(pdir, "edit.wav"), edit_audio(A48, E["keeps"], FPS), SR)
+    write_wav(os.path.join(pdir, "edit.wav"), edited_session_audio(a.dir, E), SR)
     want = sum(e - s for s, e in E["keeps"]); G = int(round(20 * FPS)); used = set(); count = {"made": 0, "reused": 0}
 
     def piece(kind, path, seek_off, lf, n, total):
@@ -1272,6 +1550,10 @@ def times(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prepare", help="new session with clap measurement, proxies and transcription")
+    p.add_argument("dir"); p.add_argument("files", nargs="+")
+    p.add_argument("--no-camera", action="store_true", help="ignore CAMERA-* Source Record files")
+    p.set_defaults(model=SOURCE, pic_delay=0.0)
     p = sub.add_parser("session"); p.add_argument("dir"); p.add_argument("files", nargs="+")
     p.add_argument("--no-camera", action="store_true", help="ignore CAMERA-* Source Record files")
     p.add_argument("--pic-delay", type=float, default=0.0, help="seconds the picture runs behind the voice (see `sync`)")
@@ -1281,8 +1563,9 @@ def main():
     p.add_argument("--take", type=int, nargs="*", help="take numbers from 1 (default: all)")
     for name in ("transcribe", "verify"):
         p = sub.add_parser(name); p.add_argument("dir")
-        p.add_argument("--model", default="large-v3" if name == "transcribe" else "large-v3-turbo")
+        p.add_argument("--model", default=SOURCE if name == "transcribe" else CHECK)
     p = sub.add_parser("cut"); p.add_argument("dir")
+    p.add_argument("--verify", action="store_true", help="verify this cut with the independent speech model")
     p.add_argument("--gap", type=float, default=0.12); p.add_argument("--pad-out", type=float, default=0.10,
                                                                      help="air kept after a word before a cut (lets the sentence land)")
     p.add_argument("--pad-in", type=float, default=0.08, help="air kept before a word after a cut (a join is ~0.2 s of silence)")
@@ -1297,8 +1580,11 @@ def main():
             p.add_argument("--low", action="store_true", help="below-normal priority and two encodes at once (he is in the cut review page)")
     a = ap.parse_args()
     try:
-        {"session": session, "sync": sync, "transcribe": transcribe, "move": move, "cut": cut, "verify": verify, "render": render,
-         "times": times}[a.cmd](a)
+        if a.cmd == "cut" and a.verify:
+            cut_and_verify(a)
+        else:
+            {"session": session, "prepare": prepare, "sync": sync, "transcribe": transcribe, "move": move,
+             "cut": cut, "verify": verify, "render": render, "times": times}[a.cmd](a)
     except (ValueError, OSError) as exc:
         ap.error(str(exc))
 

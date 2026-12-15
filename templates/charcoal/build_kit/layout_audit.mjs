@@ -12,12 +12,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {hf,PINNED} from '../../../tools/beat_render/hf.mjs';
+import {measureRows} from '../../../tools/beat_render/measure.mjs';
 
 const job=JSON.parse(fs.readFileSync(process.argv[2]));
 const project=path.resolve(job.project);
 const {bundleWithLocalizedFonts}=await hf('bundleWithLocalizedFonts');
 const {serveStaticProjectHtml}=await hf('staticProjectServer');
-const {openSettledCompositionPage,seekCompositionTimeline,DENSE_GEOMETRY_SEEK_OPTIONS}=await hf('captureCompositionFrame');
+const {openSettledCompositionPage}=await hf('captureCompositionFrame');
 
 // Runs in the page at one moment. Everything it reports is something on screen then.
 function audit(opts){
@@ -305,14 +306,18 @@ try{
  page.setDefaultTimeout?.(60000);
  const started=performance.now(),findings=[],dumps={};
  let texts=0;
- for(const time of [...new Set(job.times)].sort((a,b)=>a-b)){
-  await seekCompositionTimeline(page,time,{...DENSE_GEOMETRY_SEEK_OPTIONS,exactTime:true});
-  const r=await page.evaluate(audit,{minPad:job.minPad,dump:job.dump});
+ const times=[...new Set(job.times)].sort((a,b)=>a-b);
+ async function atTime(time,options,seek,read){
+  await seek(time);
+  return [time,await read('audit',options)];
+ }
+ const rows=await measureRows(page,times,{minPad:job.minPad,dump:job.dump},atTime,{audit});
+ for(const [time,r] of rows){
   texts+=r.texts;
   for(const f of r.findings)findings.push({time,...f});
   if(r.dump.length)dumps[time]=r.dump;
  }
- result={hyperframes:PINNED,errors,failed_requests:[...new Set(failed)],samples:job.times.length,texts,findings,dumps,audit_ms:Math.round(performance.now()-started)};
+ result={hyperframes:PINNED,errors,failed_requests:[...new Set(failed)],samples:rows.length,texts,findings,dumps,audit_ms:Math.round(performance.now()-started)};
 }finally{
  if(browser)await browser.close();
  await server.close();

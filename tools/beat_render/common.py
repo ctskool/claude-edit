@@ -31,3 +31,11 @@ def source_frame_time(t, source_fps=30):
 def overlaps(frames, beat):
     """True if any half-open interval in frames meets the beat's own half-open range."""
     return any(a < beat["end_frame"] and beat["start_frame"] < b for a, b in frames)
+
+
+def expected_cuts(lock, m):
+    """Every planned switch and card swap, as frame times, so a planned cut never reads as a flash."""
+    fps = lock["fps"]
+    frames = {b["start_frame"] for a, b in zip(lock["beats"], lock["beats"][1:]) if a["layout"] != b["layout"]}
+    frames |= {frame_of(t, fps) for _, a, b in m["shared"]["timing"]["windows"] for t in (a, b)}
+    return sorted(frames)

@@ -365,7 +365,8 @@ def check_layout(root):
               "templates/HOUSE.md", "templates/ivory/TEMPLATE.md", "templates/ivory/build_kit",
               "templates/ivory/build_kit/assets/fonts", "templates/ivory/build_kit/assets/vendor/gsap.min.js",
               "templates/ivory/sfx/sfx.json", "tools/asr.py", "tools/project.py", "tools/editor_defaults.json",
-              "tools/sound_design.py", "package.json", "package-lock.json")
+              "tools/sound_design.py", "tools/first_speech.py", "tools/beat_render/capture_checks.py",
+              "tools/beat_render/measure.mjs", "docs/v3/first-edit.md", "package.json", "package-lock.json")
     missing = [p for p in needed if not (root / p).exists()]
     return result("FAIL" if missing else "PASS", "project files", "missing: " + ", ".join(missing) if missing else str(root),
                   same("git clone https://github.com/ctskool/claude-edit.git"),

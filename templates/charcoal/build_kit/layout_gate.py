@@ -29,6 +29,7 @@ the scene. Measured on four approved videos and 82 re-injected defects (2026-11-
 """
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -114,25 +115,91 @@ def working_copy(full):
     return dst
 
 
-def run_check(copy, times, end, start=0):
-    cmd = ["node", str(HF_BIN), "check", str(copy), "--json", "--no-contrast",
-           "--range", f"{start},{end}", "--at", ",".join(str(t) for t in times), "--max-issues", "5000"]
-    p = subprocess.run(cmd, cwd=SHORTS, capture_output=True)       # not from inside the copy: a browser child that lingers would hold the folder
-    txt = p.stdout.decode("utf-8", "replace")
+FAST_CHECK = AUDIT.with_name("layout_fast.mjs")
+
+
+def fast_layout(times):
+    return len(times) >= 96 and os.environ.get("CLAUDE_EDIT_FAST_LAYOUT") != "0"
+
+
+def room_for_audit():
+    """A second browser project is optional. Keep sequential checking on smaller machines."""
+    if (os.cpu_count() or 1) < 4:
+        return False
+    # Use the checker runtime so even minimal installations need no extra package.
+    probe = "Math.min(require('node:os').freemem(),process.availableMemory?.()??Infinity)"
     try:
-        return json.loads(txt[txt.index("{"):])
-    except ValueError:
-        sys.exit("hyperframes check gave no report:\n" + p.stderr.decode("utf-8", "replace")[-2000:])
+        available = subprocess.check_output(["node", "-p", probe], cwd=SHORTS, timeout=5, stderr=subprocess.DEVNULL)
+        return int(available) >= 4 * 1024**3
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def complete_check(report, times):
+    """Worker crashes and partial browser reports cannot count as a completed scan."""
+    if not isinstance(report, dict):
+        return False
+    layout, runtime = report.get("layout"), report.get("runtime")
+    if not isinstance(layout, dict) or not isinstance(runtime, dict):
+        return False
+    samples = layout.get("samples")
+    return (report.get("browserSkipped") is False and layout.get("truncated") is False
+            and isinstance(layout.get("findings"), list) and isinstance(runtime.get("findings"), list)
+            and isinstance(samples, list) and all(type(t) in (int, float) and math.isfinite(t) for t in samples)
+            and set(times).issubset({round(t, 3) for t in samples}))
+
+
+def run_check(copy, times, end, start=0):
+    args = [str(HF_BIN), "check", str(copy), "--json", "--no-contrast",
+            "--range", f"{start},{end}", "--at", ",".join(str(t) for t in times), "--max-issues", "5000"]
+    # Use the ordinary CLI, including its archive and project-wide checks.
+    # No reuse between invocations or write to the installed package.
+    for fast in ([True, False] if fast_layout(times) and FAST_CHECK.is_file() else [False]):
+        cmd, env = ["node"], dict(os.environ)
+        if fast:
+            cmd += ["--import", FAST_CHECK.as_uri()]
+            # A pre-existing warm CLI process would not have this invocation's loader.
+            env.update(CLAUDE_EDIT_LAYOUT_PYTHON=sys.executable, CI="1")
+        p = subprocess.run(cmd + args, cwd=SHORTS, capture_output=True, env=env)
+        text = p.stdout.decode("utf-8", "replace")
+        detail = p.stderr.decode("utf-8", "replace")
+        if os.environ.get("CLAUDE_EDIT_LAYOUT_TRACE") == "1":
+            for line in detail.splitlines():
+                if line.startswith("[layout]"):
+                    print(line, file=sys.stderr)
+        try:
+            report = json.loads(text[text.index("{"):])
+        except ValueError:
+            report = None
+        if p.returncode in (0, 1) and complete_check(report, times):
+            return report
+        if fast:
+            print("Incomplete layout scan. Retrying the regular HyperFrames command.", file=sys.stderr)
+    sys.exit("hyperframes check gave no complete report:\n" + detail[-2000:])
 
 
 def run_audit(copy, times):
     out = copy / "_layout_audit.json"
     job = copy / "_layout_audit.job.json"
     job.write_text(json.dumps({"project": str(copy), "times": times, "out": str(out)}), encoding="utf8")
-    p = subprocess.run(["node", str(AUDIT), str(job)], cwd=SHORTS, capture_output=True)
-    if p.returncode != 0 or not out.is_file():
-        sys.exit("layout_audit.mjs failed:\n" + p.stderr.decode("utf-8", "replace")[-2000:])
-    return json.loads(out.read_text(encoding="utf8"))
+    env = dict(os.environ)
+    if env.get("CLAUDE_EDIT_FAST_LAYOUT") == "0":
+        env["CLAUDE_EDIT_BATCH_MEASURE"] = "0"
+    while True:
+        # This is a disposable working copy. Ignore any report from an earlier build.
+        out.unlink(missing_ok=True)
+        p = subprocess.run(["node", str(AUDIT), str(job)], cwd=SHORTS, capture_output=True, env=env)
+        try:
+            audit = json.loads(out.read_text(encoding="utf8")) if p.returncode == 0 else None
+        except (OSError, ValueError):
+            audit = None
+        if (isinstance(audit, dict) and audit.get("samples") == len(times)
+                and all(isinstance(audit.get(key), list) for key in ("findings", "errors", "failed_requests"))):
+            return audit
+        if env.get("CLAUDE_EDIT_BATCH_MEASURE") == "0":
+            sys.exit("layout_audit.mjs returned an incomplete scan:\n" + p.stderr.decode("utf-8", "replace")[-2000:])
+        print("Incomplete layout audit. Retrying individual measurements.", file=sys.stderr)
+        env["CLAUDE_EDIT_BATCH_MEASURE"] = "0"
 
 
 # Only the hosts emitted by the Charcoal builder are safe to isolate. Preserve
@@ -207,21 +274,33 @@ def preview_copy(full, dst, slices, only):
         shutil.copytree(assets, dst / "assets", ignore=skip_media)
 
 
+def parallel_checks(copy, times, end, start=0, keep=False):
+    """Independent browser caches, same copy of authored inputs and exact sample list."""
+    other = working_copy(copy)
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            audit = pool.submit(run_audit, other, times)
+            rep = run_check(copy, times, end, start)
+            aud = audit.result()
+        if keep:
+            if (other / "_layout_audit.json").is_file():
+                shutil.copy2(other / "_layout_audit.json", copy / "_layout_audit.json")
+            if (other / "_layout_audit.job.json").is_file():
+                # A kept job can be replayed after the auxiliary copy is gone.
+                job = {"project": str(copy), "times": times, "out": str(copy / "_layout_audit.json")}
+                (copy / "_layout_audit.job.json").write_text(json.dumps(job), encoding="utf8")
+        return rep, aud
+    finally:
+        shutil.rmtree(other, ignore_errors=True)
+
+
 def preview_checks(copy, times, slices, only, duration):
     chosen = [s for s in slices if s["id"] in only]
     if not times or not chosen or max(s["end"] for s in chosen) > duration + .001:
         raise ValueError("Preview selection is outside the project clock. Rebuild and use --scenes.")
     start = max(0, round(min(s["start"] for s in chosen) - .05, 3))
     end = min(duration, round(max(s["end"] for s in chosen) + .05, 3))
-    # Independent browser caches, but both see the same immutable input.
-    other = working_copy(copy)
-    try:
-        with ThreadPoolExecutor(2) as pool:
-            audit = pool.submit(run_audit, other, times)
-            rep = run_check(copy, times, end, start)
-            aud = audit.result()
-    finally:
-        shutil.rmtree(other, ignore_errors=True)
+    rep, aud = parallel_checks(copy, times, end, start)
     layout = rep.get("layout") or {}
     runtime = rep.get("runtime") or {}
     if (rep.get("browserSkipped") is not False or layout.get("truncated") is not False
@@ -307,6 +386,7 @@ def main():
     t0 = time.time()
     copy = Path(tempfile.mkdtemp(prefix="layout_preview_")) if preview else working_copy(full)
     rows, missing = [], []
+    parallel = not preview and not a.no_audit and fast_layout(times) and room_for_audit()
     try:
         if preview:
             try:
@@ -314,6 +394,8 @@ def main():
                 rep, aud = preview_checks(copy, times, slices, only, duration)
             except (ValueError, TypeError, OSError) as error:
                 sys.exit(f"Cannot preview layout. {error}")
+        elif parallel:
+            rep, aud = parallel_checks(copy, times, duration, keep=a.keep)
         else:
             rep = run_check(copy, times, duration)
         t1 = time.time()
@@ -327,8 +409,11 @@ def main():
                          "text": f.get("text") or "", "n": len(set(ts)), "tool": "check", "against": f.get("containerSelector") or ""})
         missing = sorted({x.get("message", "") for x in (rep.get("runtime") or {}).get("findings") or [] if x.get("code") in ("http_error", "request_failed")})
         if not a.no_audit:
-            if not preview:
+            if not preview and not parallel:
                 aud = run_audit(copy, times)
+            if aud.get("errors") or aud.get("failed_requests"):
+                sys.exit("Incomplete layout audit. Inspect page errors and missing assets: "
+                         + str([aud.get("errors"), aud.get("failed_requests")])[:1200])
             agg = {}
             for f in aud["findings"]:
                 sc = by_id.get(f["host"]) or next((s for s in slices if s["start"] <= f["time"] < s["end"]), None)
@@ -367,7 +452,7 @@ def main():
         Path(a.json_out).write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf8")
     scenes_hit = sorted({r["scene"] for r in failing}, key=order.get)
     label = "isolated preview (assembled layout still unchecked)" if preview else "layout gate"
-    timing = f"both checks {t2 - t0:.1f} s" if preview else f"check {t1 - t0:.0f} s, audit {t2 - t1:.0f} s"
+    timing = f"both checks {t2 - t0:.1f} s" if preview or parallel else f"check {t1 - t0:.0f} s, audit {t2 - t1:.0f} s"
     print(f"\n{label}: {len(failing)} failing finding(s) in {len(scenes_hit)} scene(s) ({len(rows) - len(failing)} more below the gate, --all shows them); "
           f"{len(times)} samples over {len(per_scene)} scenes; {timing}", file=sys.stderr)
     if missing:

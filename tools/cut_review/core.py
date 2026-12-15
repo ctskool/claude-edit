@@ -60,12 +60,17 @@ def open_audio(d):
 
 
 def peaks(A):
-    """Loudest sample per 10 ms of the session as bytes 0-255 (square-root scale, so quiet speech still shows)."""
-    h = SR // 100; out = []
-    for i in range(0, len(A) - h + 1, SR * 60):
-        c = np.abs(A[i:i + SR * 60].astype(np.int32)).max(1); m = len(c) // h
-        out.append(c[: m * h].reshape(m, h).max(1))
-    p = np.concatenate(out) if out else np.zeros(0)
+    """One peak per 10 ms. The loudest absolute sample can be in any channel."""
+    h = SR // 100
+    n = len(A) // h
+    if not n:
+        return b""
+    # Reduce both channels together while data is still int16. Widen before
+    # negating so that a full-scale -32768 sample is handled correctly.
+    samples = A[:n * h].reshape(n, h * A.shape[1])
+    high = samples.max(axis=1)
+    low = samples.min(axis=1).astype(np.int32)
+    p = np.maximum(high, -low)
     return (np.sqrt(np.minimum(p, 32767) / 32767) * 255).astype(np.uint8).tobytes()
 
 
