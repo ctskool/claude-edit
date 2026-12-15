@@ -40,6 +40,7 @@ Start with [the installer](INSTALL.md) or update an existing installation by rer
 
 - **Resume an edit.** Run `python -B tools/project.py status <id> --json` from the checkout to see the current cut, outstanding notes and next decision.
 - **Review exactly what changed.** Ask for [timeline highlights](docs/v3/highlights.md) and use **Play changes** to watch the revised sections in order. Highlights belong to one exact movie.
+- **Revise a Short.** In a new kit project, [graphics and camera punch-ins](tools/beat_render/README.md#punch-in-revisions) can be tracked separately. A small graphic change can reuse later beats while the stitched video still gets checked.
 - **Build longer videos.** Start with the storyboard and a short pilot, then review the full episode. The [long-form guide](docs/v3/long.md) covers chapter handoffs, partial renders and the approved master.
 - **Check sound separately.** [Stage and mix cues locally](docs/v3/sound.md) against the approved picture. A sound revision keeps the existing picture. [Rehearse a movement](docs/v3/sound-study.md) under the actual words, check a recorded demonstration or compare two versions in a private listening page.
 - **Browse [Shorts SFX · Volume 01](docs/v3/shorts-sfx.md).** This collection adds 74 stereo effects to the shared Shorts palette. Match a numbered sequence to its visible steps, time a burst of typing or choose the feel of a button press.

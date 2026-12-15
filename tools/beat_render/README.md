@@ -49,6 +49,10 @@ If O5 fails on a beat that did not render in this run, that beat's references ar
 
 Tests: `python tools/tests/test_beat_render.py`, `python tools/tests/test_beat_ownership.py`.
 
+## Punch-in revisions
+
+The kit builder opts into separate fingerprints for simple camera moves. When a confined scene has only `#face` as an extra root and all writes are independent literals, its full scene hash applies to each beat overlapping a visible window. Its ordered camera writes still affect every later beat. A changed camera, an unsupported block or a missing map retains the broader dependency. Existing builders keep their original output so frozen projects rebuild byte for byte. Run `tools/project.py impact <id>` after rebuilding. The owner audit and checks on the stitched file run even when most segments are reused.
+
 ## Checks
 
 `draft`, `change` and `stitch` run Workstream C's two checks on every stitched picture. Exit 0 is PASS, 1 FAIL, 3 UNVERIFIED, and only 0 counts as a pass. Exit 4 means it never got to look: `conform.py` could not measure the page, or `output.py` had no file. `run.py` treats that, and a hang, as a check that did not finish.
@@ -58,6 +62,10 @@ python tools/beat_check/conform.py work/<id>/v2/editorial --all
 python tools/beat_check/conform.py work/<id>/v2/editorial --beats b02,b03
 python tools/beat_check/output.py work/<id>/beat/stitched/<name>/review.mp4
 ```
+
+The source check seeks frames in order, 64 at a time on the same page. Set `CLAUDE_EDIT_BATCH_MEASURE=0` for an unbatched diagnostic run. In either mode, the browser must report every requested measurement. The output check overlaps the flash scan, reference comparison and media checks after decoding. All three finish before the verdict.
+
+For an optional comparison of two review files at the same resolution, run `python -B tools/beat_review/approval.py compare before.mp4 after.mp4 --out rows.json`. It compares every decoded pair in order. It grants no approval. The normal deep check still requires a fresh render and applies its qualified thresholds.
 
 - `conform.py` measures the page against `events.json`, which the build writes. Reports go to `beat/checks/<rev16>/source.json`, with the file's hash in the name when `--render` names one. `--audit` is the owner audit alone, which `run.py` runs before it renders. On a `change` its scope is every touched beat, including one that reused its segment.
 - The audit also watches the page build its timeline. A `to`, `from`, `set` or `fromTo` on it placed by anything but a number fails, whoever called it, shell included.

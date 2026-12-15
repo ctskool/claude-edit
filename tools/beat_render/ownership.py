@@ -168,7 +168,45 @@ def project_files(project):
             yield path.relative_to(project).as_posix()
 
 
-def scene_owners(doms, blocks, windows, extra_roots, total, fps, hash_of):
+# A small, closed subset of the kit timeline. No computed selectors,
+# callbacks, labels, expressions or custom helpers.
+_NUM = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
+_PROP = (rf'(?:(?:x|y|scale|scaleX|scaleY|rotation|opacity|duration|strokeDashoffset)\s*:\s*{_NUM}'
+         r'|immediateRender\s*:\s*(?:true|false)|ease\s*:\s*"(?:none|linear|power[1-4]\.(?:in|out|inOut))"'
+         r'|transformOrigin\s*:\s*"[0-9]+% [0-9]+%"|backgroundColor\s*:\s*"#[A-Fa-f0-9]{3,8}")')
+_VARS = rf"\{{\s*{_PROP}(?:\s*,\s*{_PROP})*\s*\}}"
+_WRITE = re.compile(r'(tl\.(?:set|to|fromTo)|show|hide)\(\s*"#([a-zA-Z_][\w-]*)"\s*,\s*'
+                    rf'((?:{_VARS}\s*,\s*){{0,2}})(?:{_NUM}|A\(\s*{_NUM}\s*\))\s*\);', re.ASCII)
+_KIT = ("const tl = gsap.timeline({ paused: true });", "const A = (t) => t - 0.004;",
+        "function show(sel, t) { tl.set(sel, { opacity: 1 }, A(t)); }",
+        "function hide(sel, t) { tl.set(sel, { opacity: 0 }, A(t)); }")
+
+
+def face_writes(id_, dom, block):
+    """Ordered #face writes, or None unless every other write is independent and local."""
+    lines = block.strip().splitlines()
+    if not lines or lines[0] != f'own("{id_}");':
+        return None
+    children = set(confine.read_region(id_, dom).ids) - {confine.root_of(id_)}
+    face = []
+    for line in lines[1:]:
+        line = line.strip()
+        if not line:
+            continue
+        match = _WRITE.fullmatch(line)
+        if not match:
+            return None
+        verb, target, values = match.groups()
+        if values.count("{") != {"tl.set": 1, "tl.to": 1, "tl.fromTo": 2, "show": 0, "hide": 0}[verb]:
+            return None
+        if target == "face":
+            face.append(line)
+        elif target not in children:
+            return None
+    return face or None
+
+
+def scene_owners(doms, blocks, windows, extra_roots, total, fps, hash_of, split=()):
     frames = {}
     for sel, a, b in windows:
         frames.setdefault("scene." + sel.lstrip("#"), []).append([frame_of(a, fps), min(frame_of(b, fps), total)])
@@ -178,14 +216,22 @@ def scene_owners(doms, blocks, windows, extra_roots, total, fps, hash_of):
         raise ValueError(f"windows and owners differ: {sorted(set(frames) ^ set(doms))}")
     owners = []
     for id_ in sorted(doms):
-        spans = merge(frames[id_])
+        visible = spans = merge(frames[id_])
         extra = extra_roots.get(id_, [])
         if extra:
             # A write into shared DOM is seen past the scene's own window, and nothing here proves when it stops, so it reaches the end.
             spans = merge(spans + [[spans[0][0], total]])
         assets = {rel: hash_of(rel) for rel in sorted(set(ASSET.findall(doms[id_])))}
         body = {"kind": "scene", "frames": spans, "dom": doms[id_], "js": blocks[id_], "assets": assets}
-        owners.append({"id": id_, "kind": "scene", "frames": spans, "roots": ["#" + id_.split(".", 1)[1], *extra], "hash": sha(body), "assets": assets})
+        owner = {"id": id_, "kind": "scene", "frames": spans, "roots": ["#" + id_.split(".", 1)[1], *extra], "hash": sha(body), "assets": assets}
+        # Keep the full extent for the runtime audit and the full dependency
+        # for any beat showing this scene. Only the hidden part can be cheaper.
+        if id_ in split and extra == ["#face"] and visible != spans:
+            writes = face_writes(id_, doms[id_], blocks[id_])
+            if writes:
+                owner["visible_frames"] = visible
+                owner["face_hash"] = sha({"face": writes, "frames": spans, "windows": visible})
+        owners.append(owner)
     return owners
 
 
@@ -223,12 +269,13 @@ def chain_owners(rows, declared, total, fps, evidence):
     return owners, chains
 
 
-def emit(project, lock, chains, extra_roots, cap_beats, evidence=None, library=(), helpers=()):
+def emit(project, lock, chains, extra_roots, cap_beats, evidence=None, library=(), helpers=(), *, split_punches=False):
     """Writes ownership.json from the index.html on disk. Any bad marker raises and leaves no map, and no map means everything.
 
     library: declared folders of stills. A file there that the page never names is out of the picture, so it stays out of the shared files,
     and pointing a card at another still does not touch everything. A page that may build a path at runtime gets no such exemption.
     helpers: shell helpers a confined block may call, name to the arguments it needs before it has a time. A block calling anything else is not confined.
+    split_punches: opt in from the project builder so old frozen projects still rebuild byte for byte.
     """
     project = Path(project)
     (project / NAME).unlink(missing_ok=True)
@@ -260,7 +307,12 @@ def emit(project, lock, chains, extra_roots, cap_beats, evidence=None, library=(
     unconfined.update({id_: ["markup beyond <b>"] for id_ in loose_caps})
     shell = blank(html, [s for s in dom_spans + js_spans if s[2] not in unconfined] + ([] if loose_caps else [caps_span]) + [hud_span])
 
-    owners = scene_owners(doms, blocks, windows, extra_roots, total, fps, hash_of)
+    split = set()
+    if split_punches and extra_roots:
+        script = confine.no_comments(script_of(closed))
+        if all(script.count(part) == 1 for part in _KIT):
+            split = set(extra_roots) - set(unconfined)
+    owners = scene_owners(doms, blocks, windows, extra_roots, total, fps, hash_of, split)
     owners += caption_owners(caps, cap_beats, total, fps)
     linked, chains_out = chain_owners(hud, chains, total, fps, evidence)
     owners += linked
@@ -427,11 +479,15 @@ def invalidate(old, new, lock, changed_files=None):
     rows, changed = [], []
     for id_ in sorted(set(owners0) | set(owners1)):
         a, b = owners0.get(id_), owners1.get(id_)
-        if a and b and a["hash"] == b["hash"]:
+        same_face = a and b and a.get("face_hash") == b.get("face_hash") and a.get("visible_frames") == b.get("visible_frames")
+        if same_face and a["hash"] == b["hash"]:
             continue
         changed.append(id_)
         kind = "added" if a is None else "removed" if b is None else "changed"
-        frames = merge((a["frames"] if a else []) + (b["frames"] if b else []))
+        if same_face and a.get("face_hash") and a["frames"] == b["frames"]:
+            frames = a["visible_frames"]
+        else:
+            frames = merge((a["frames"] if a else []) + (b["frames"] if b else []))
         for beat in lock["beats"]:
             if overlaps(frames, beat):
                 rows.append({"beat": beat["beat_id"], "owner": id_, "change": kind, "frames": frames, "files": sorted(noted)})
@@ -450,7 +506,12 @@ def invalidate(old, new, lock, changed_files=None):
 
 def input_key(beat, lock, m, profile_hash, engine_hash):
     """A moved or deleted owner changes deps on both its old and new beats, so the key covers old and new with no history."""
-    deps = sorted([o["id"], o["hash"]] for o in m["owners"] if overlaps(o["frames"], beat))
+    def dependency(owner):
+        if owner.get("face_hash") and not overlaps(owner["visible_frames"], beat):
+            return owner["face_hash"]
+        return owner["hash"]
+
+    deps = sorted([o["id"], dependency(o)] for o in m["owners"] if overlaps(o["frames"], beat))
     return sha({"v": 1,
                 "beat": [beat["beat_id"], beat["start_frame"], beat["end_frame"]],
                 "grid": [lock["fps"], lock["total_frames"]],

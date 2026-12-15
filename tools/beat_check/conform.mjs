@@ -10,7 +10,7 @@ const job=JSON.parse(fs.readFileSync(process.argv[2]));
 const project=path.resolve(job.project);
 const {bundleWithLocalizedFonts}=await hf('bundleWithLocalizedFonts');
 const {serveStaticProjectHtml}=await hf('staticProjectServer');
-const {openSettledCompositionPage,seekCompositionTimeline,DENSE_GEOMETRY_SEEK_OPTIONS}=await hf('captureCompositionFrame');
+const {openSettledCompositionPage,seekCompositionTimeline,seekInPage,DENSE_GEOMETRY_SEEK_OPTIONS}=await hf('captureCompositionFrame');
 
 // measure.mjs's visible() and own-text rule. A word counts only through the element that holds its text node, so a sized parent cannot vouch for a hidden child.
 function install(){
@@ -126,6 +126,22 @@ function values(rows){
  });
 }
 
+// Use the pinned HyperFrames seek in the page. Dense geometry needs exact
+// timeline state and the seek barrier, with no video, font or paint wait.
+// Keep each ordered batch small so the browser can report errors and requests.
+async function measureBatch({seek,readValues,shown},rows,fps){
+ const frames={},resets={},roots={};
+ for(const [frame,sels,props,selectors] of rows){
+  seek(frame/fps,true,true,true); // fallback to bridge, exact time, skip WebGL draws
+  const wait=window.__hfWaitForSeekCompletion;
+  if(typeof wait==='function')await wait.call(window,{videoFrames:false,timeoutMs:170000});
+  if(sels)frames[frame]=window.__measure(sels);
+  if(props)resets[frame]=readValues(props);
+  if(selectors)roots[frame]=shown(selectors);
+ }
+ return {frames,resets,roots};
+}
+
 const html=await bundleWithLocalizedFonts(project),server=await serveStaticProjectHtml(project,html);
 const errors=[],failed=[];
 let browser,result;
@@ -147,11 +163,26 @@ try{
  const frames={},resets={},roots={};
  const wanted=new Set([...Object.keys(job.frames),...Object.keys(job.root_frames)].map(Number));
  // In time order on one page, so the node serials cover every frame the run saw.
- for(const frame of [...wanted].sort((a,b)=>a-b)){
-  await seekCompositionTimeline(page,frame/job.fps,{...DENSE_GEOMETRY_SEEK_OPTIONS,exactTime:true});
-  if(job.frames[frame])frames[frame]=await page.evaluate(sels=>window.__measure(sels),job.frames[frame]);
-  if(job.resets?.[frame])resets[frame]=await page.evaluate(values,job.resets[frame]);
-  if(job.root_frames[frame])roots[frame]=await page.evaluate(shownRoots,job.root_frames[frame]);
+ const ordered=[...wanted].sort((a,b)=>a-b);
+ if(process.env.CLAUDE_EDIT_BATCH_MEASURE==='0'){
+  for(const frame of ordered){
+   await seekCompositionTimeline(page,frame/job.fps,{...DENSE_GEOMETRY_SEEK_OPTIONS,exactTime:true});
+   if(job.frames[frame])frames[frame]=await page.evaluate(sels=>window.__measure(sels),job.frames[frame]);
+   if(job.resets?.[frame])resets[frame]=await page.evaluate(values,job.resets[frame]);
+   if(job.root_frames[frame])roots[frame]=await page.evaluate(shownRoots,job.root_frames[frame]);
+  }
+ }else if(ordered.length){
+  // Only bundled functions go into the expression. Project data travels as arguments.
+  const helpers=await page.evaluateHandle(`({seek:${seekInPage},readValues:${values},shown:${shownRoots}})`);
+  try{
+   for(let i=0;i<ordered.length;i+=64){
+    const rows=ordered.slice(i,i+64).map(f=>[f,job.frames[f],job.resets?.[f],job.root_frames[f]]);
+    const part=await page.evaluate(measureBatch,helpers,rows,job.fps);
+    Object.assign(frames,part.frames);
+    Object.assign(resets,part.resets);
+    Object.assign(roots,part.roots);
+   }
+  }finally{await helpers.dispose()}
  }
  result={hyperframes:PINNED,errors,failed_requests:failed,audit:auditResult,images:imageResult,frames,resets,roots_shown:roots,seek_ms:Math.round(performance.now()-started)};
 }finally{

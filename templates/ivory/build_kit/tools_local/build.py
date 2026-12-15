@@ -251,7 +251,7 @@ tmp = ED / "index.html.tmp"
 tmp.write_text(html, encoding="utf8", newline="\n")
 os.replace(tmp, ED / "index.html")
 try:
-    m = ownership.emit(ED, beat_lock, owners.CHAINS, owners.EXTRA_ROOTS, {cap[4]: c["beat"] for cap, c in zip(caps, words_txt)}, library=owners.LIBRARY, helpers=owners.BLOCK_HELPERS)
+    m = ownership.emit(ED, beat_lock, owners.CHAINS, owners.EXTRA_ROOTS, {cap[4]: c["beat"] for cap, c in zip(caps, words_txt)}, library=owners.LIBRARY, helpers=owners.BLOCK_HELPERS, split_punches=True)
     events.emit(ED, plan, beat_lock, m, owners.EVENT_BINDS, owners.COPY_BINDS, owners.HUD_BINDS, {cap[4]: c for cap, c in zip(caps, words_txt)})
 except ValueError as e:
     stop([e])
@@ -265,8 +265,11 @@ for sel, a, b in owners.WINDOWS:
             print(f"BEAT JOIN: {sel} is up across the join at {y['start']} ({x['id']} into {y['id']}). Each beat renders on its own, so its picture can jump on that frame. Make the two beats one, or give the scene one window per beat")
 for id_, why in m["shared"]["unconfined"].items():
     print(f"WHOLE RENDER: {id_} stays in the shell, so a note on it re-renders every beat: {'; '.join(why)}")
+split_punches = {o["id"] for o in m["owners"] if "face_hash" in o}
 for id_, roots in owners.EXTRA_ROOTS.items():
-    if roots:
+    if id_ in split_punches:
+        print(f"PUNCH-IN: {id_} has separate #face motion. Graphic-only changes follow its visible windows. Camera changes reach the end.")
+    elif roots:
         print(f"WHOLE RENDER: {id_} has extra roots {roots}, so a note on it re-renders from its first window to the end, even after its scene is hidden")
 for sel, t in confine.frame_gaps(js):
     print(f"FRAME GAP: show({sel}, {t}) lands before its tween at {t}, so a 60 fps final can flash it for one frame. Give the tween A({t})")

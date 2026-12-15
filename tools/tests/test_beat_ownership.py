@@ -424,9 +424,9 @@ class Emit(unittest.TestCase):
         (self.project / "plan.json").write_text(json.dumps(PLAN), encoding="utf8")
         self.lock = lock.derive(PLAN, 4, 30)
 
-    def build(self, html=PAGE, chains=CHAINS, extra_roots=None, evidence=None, library=None, helpers=None):
+    def build(self, html=PAGE, chains=CHAINS, extra_roots=None, evidence=None, library=None, helpers=None, split_punches=False):
         (self.project / "index.html").write_text(html, encoding="utf8", newline="\n")
-        return ownership.emit(self.project, self.lock, chains, extra_roots or {}, {"cap.w0000-0001": "b1"}, evidence, library or (), helpers or ())
+        return ownership.emit(self.project, self.lock, chains, extra_roots or {}, {"cap.w0000-0001": "b1"}, evidence, library or (), helpers or (), split_punches=split_punches)
 
     def test_owners_and_frames(self):
         m = self.build()
@@ -532,6 +532,72 @@ class Emit(unittest.TestCase):
         m = self.build(extra_roots={"scene.sc-a": ["#cab"]})
         o = next(x for x in m["owners"] if x["id"] == "scene.sc-a")
         self.assertEqual((o["frames"], o["roots"]), ([[0, 120]], ["#sc-a", "#cab"]))
+
+    def punch(self, *, extra=("#face",), split=True, card="card", write='tl.to("#card", { x: 10 }, A(0.5));',
+              zoom="1.08", reset="1.8", helper=None, windows=None):
+        html = PAGE.replace('<img src="assets/a.png">', f'<div id="card">{card}</div><img src="assets/a.png">')
+        html = html.replace("        function own(id)", """        const tl = gsap.timeline({ paused: true });
+        const A = (t) => t - 0.004;
+        function show(sel, t) { tl.set(sel, { opacity: 1 }, A(t)); }
+        function hide(sel, t) { tl.set(sel, { opacity: 0 }, A(t)); }
+        function own(id)""")
+        html = html.replace('        const LOCAL = 1;\n        tl.to("#a", { x: LOCAL }, 0.5);',
+                            f'''        tl.set("#face", {{scale:{zoom},transformOrigin:"50% 50%"}}, A(0.25));
+        {write}
+        tl.set("#face", {{scale:1}}, A({reset}));''')
+        if helper:
+            html = html.replace("opacity: 1 }, A(t)", helper)
+        if windows:
+            html = html.replace('["#sc-a", 0, 2]', windows)
+        return self.build(html, extra_roots={"scene.sc-a": list(extra)}, helpers={"A": 1, "show": 2, "hide": 2}, split_punches=split)
+
+    def assert_scope(self, before, after, wanted):
+        result = ownership.invalidate(before, after, self.lock)
+        self.assertEqual(result["beats"], wanted, result)
+        self.assertFalse(result["all"])
+        def key(m, beat):
+            return ownership.input_key(beat, self.lock, m, PROFILE, ENGINE)
+        self.assertEqual([b["beat_id"] for b in self.lock["beats"] if key(before, b) != key(after, b)], wanted)
+
+    def test_only_the_visible_beats_depend_on_an_independent_graphic(self):
+        old = self.punch()
+        scene = owner(old, "scene.sc-a")
+        self.assertEqual(scene["frames"], [[0, 120]])  # full audit coverage
+        self.assertEqual(scene["visible_frames"], [[0, 60]])
+        self.assertEqual(ownership.load(self.project), old)
+        self.assert_scope(old, self.punch(card="different"), ["b1"])
+        self.assert_scope(old, self.punch(write='hide("#card",0.9);\n        show("#card",1);'), ["b1"])
+        self.assert_scope(old, self.punch(write='tl.fromTo("#card",{y:12},{y:0,duration:.4,ease:"power2.out",immediateRender:false},A(1));'), ["b1"])
+        (self.project / "assets/a.png").write_bytes(b"a different still")
+        self.assert_scope(old, self.punch(), ["b1"])
+
+    def test_motion_timing_and_unproven_writes_reach_the_end(self):
+        old = self.punch()
+        for kwargs in (dict(zoom="1.09"), dict(reset="1.6"), dict(extra=("#face", "#second"), card="edited"),
+                       dict(write='const LOCAL_OFFSET = 2;\n        tl.to("#card", { x: LOCAL_OFFSET }, 0.5);'),
+                       dict(write='tl.to("#another", { x: 3 }, 0.5);'),
+                       dict(write='tl.set("#face", { scale: 1.1 }, 1.5);')):
+            with self.subTest(kwargs=kwargs):
+                self.assert_scope(old, self.punch(**kwargs), ["b1", "b2"])
+
+    def test_old_builder_and_uncertain_blocks_keep_the_conservative_map(self):
+        before = self.punch(split=False)
+        self.assertNotIn("face_hash", owner(before, "scene.sc-a"))
+        self.assert_scope(before, self.punch(split=False, card="different"), ["b1", "b2"])
+        self.assertEqual(before, self.punch(split=False))
+        self.assertNotIn("face_hash", owner(self.punch(helper="opacity: 0.9 }, A(t)"), "scene.sc-a"))
+        self.assertNotIn("face_hash", owner(self.punch(write='tl.set("#card", { opacity: .8 }, 1); // unknown'), "scene.sc-a"))
+        self.assertNotIn("face_hash", owner(self.punch(extra=("#face", "#face-fg")), "scene.sc-a"))
+        # Transition to the new builder must account for every changed key.
+        new = self.punch(card="new")
+        self.assert_scope(before, new, ["b1", "b2"])
+        self.assert_scope(new, before, ["b1", "b2"])
+
+    def test_each_visible_window_keeps_the_full_scene_dependency(self):
+        windows = '["#sc-a", 0, 1], ["#sc-a", 1.5, 2.1]'
+        before = self.punch(windows=windows)
+        self.assertEqual(owner(before, "scene.sc-a")["visible_frames"], [[0, 30], [45, 63]])
+        self.assert_scope(before, self.punch(windows=windows, card="new"), ["b1", "b2"])
 
     def test_chain_change_touches_every_link(self):
         old = self.build()

@@ -12,6 +12,9 @@ A record is written once, beat/approvals/<file_sha16>.json, and never overwritte
 """
 import argparse, json, os, re, shutil, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from functools import lru_cache
 import numpy as np
 from PIL import Image
 
@@ -59,43 +62,80 @@ def approvals(root):
 
 def frames_of(path, width, height):
     size = sentinel.frame_bytes(width, height)
+    # Double buffering keeps the current frame valid while the next pair
+    # is read. Only frame_pairs advances these iterators.
+    data, other = bytearray(size), bytearray(size)
     with subprocess.Popen(["ffmpeg", "-v", "error", "-threads", "2", "-i", str(path), "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
-        while True:
-            data = p.stdout.read(size)
-            if len(data) < size:
-                return
+        while p.stdout.readinto(data) == size:
             yield data
+            data, other = other, data
 
 
-def planes(data, width, height):
+def frame_pairs(approved, fresh, width, height):
+    """One pair ahead, in decoded order. Consume each pair before advancing."""
+    with closing(frames_of(approved, width, height)) as left, closing(frames_of(fresh, width, height)) as right:
+        pairs = zip(left, right)
+        with ThreadPoolExecutor(max_workers=1) as reader:
+            pair = next(pairs, None)
+            while pair is not None:
+                pending = reader.submit(next, pairs, None)
+                yield pair
+                pair = pending.result()
+
+
+def planes(data, width, height, *, signed=True):
     n, c = width * height, (width // 2) * (height // 2)
-    y = np.frombuffer(data, np.uint8, n, 0).reshape(height, width).astype(np.int16)
-    u = np.frombuffer(data, np.uint8, c, n).reshape(height // 2, width // 2).astype(np.int16)
-    v = np.frombuffer(data, np.uint8, c, n + c).reshape(height // 2, width // 2).astype(np.int16)
-    return y, u, v
+    y = np.frombuffer(data, np.uint8, n, 0).reshape(height, width)
+    u = np.frombuffer(data, np.uint8, c, n).reshape(height // 2, width // 2)
+    v = np.frombuffer(data, np.uint8, c, n + c).reshape(height // 2, width // 2)
+    return tuple(p.astype(np.int16) for p in (y, u, v)) if signed else (y, u, v)
 
 
-def worst_window(d, side):
+@lru_cache(maxsize=32)
+def _grid(length, side):
+    # Include the far edge even when it falls between half-window steps.
+    return np.append(np.arange(0, length - side, side // 2), length - side)
+
+
+def worst_window(d, side, *, total=None):
     """The worst mean over any side by side window, stepping half a side, with the last row and column of windows on the frame's edge. Returns value, y, x."""
     h, w = d.shape
-    total = np.pad(d.astype(np.int64).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
-    ys = np.unique(np.r_[np.arange(0, h - side, side // 2), h - side])
-    xs = np.unique(np.r_[np.arange(0, w - side, side // 2), w - side])
-    sums = total[np.ix_(ys + side, xs + side)] - total[np.ix_(ys, xs + side)] - total[np.ix_(ys + side, xs)] + total[np.ix_(ys, xs)]
+    if total is None:
+        total = np.pad(d.astype(np.int64).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    ys, xs = _grid(h, side), _grid(w, side)
+    step = side // 2
+    if (h - side) % step == (w - side) % step == 0:
+        # Both far edges land on the grid for the standard review profiles.
+        sums = (total[side::step, side::step] - total[:-side:step, side::step]
+                - total[side::step, :-side:step] + total[:-side:step, :-side:step])
+    else:
+        sums = total[np.ix_(ys + side, xs + side)] - total[np.ix_(ys, xs + side)] - total[np.ix_(ys + side, xs)] + total[np.ix_(ys, xs)]
     at = np.unravel_index(int(sums.argmax()), sums.shape)
     return float(sums[at]) / (side * side), int(ys[at[0]]), int(xs[at[1]])
 
 
-def frame_row(a, b, width, height):
+def _buffers(width, height):
+    return (sentinel.block_buffers(width, height), sentinel.block_buffers(width // 2, height // 2),
+            np.empty((height, width), dtype=np.float32))
+
+
+def frame_row(a, b, width, height, *, buffers=None):
     """[psnr, block, fine, chroma, y, x], where y and x are the worst block's corner."""
-    ya, ua, va = planes(a, width, height)
-    yb, ub, vb = planes(b, width, height)
-    d = np.abs(ya - yb)
-    mse = float((d.astype(np.float32) ** 2).mean())
-    block, y, x = worst_window(d, max(4, BLOCK_PX * width // 1080))
-    fine = worst_window(d, max(4, FINE_PX * width // 1080))[0]
+    ya, ua, va = planes(a, width, height, signed=False)
+    yb, ub, vb = planes(b, width, height, signed=False)
+    luma, colour, squared = buffers or _buffers(width, height)
+    # The two luma grids share one integral image. Keep the qualified
+    # float32 reduction for PSNR and the same row-major tie break.
+    d, total = sentinel.difference_table(ya, yb, luma)
+    np.square(d, dtype=np.float32, out=squared)
+    mse = float(squared.mean())
+    block, y, x = worst_window(d, max(4, BLOCK_PX * width // 1080), total=total)
+    fine = worst_window(d, max(4, FINE_PX * width // 1080), total=total)[0]
     side = max(4, BLOCK_PX * width // 2160)
-    chroma = max(worst_window(np.abs(ua - ub), side)[0], worst_window(np.abs(va - vb), side)[0])
+    chroma = 0.0
+    for first, second in ((ua, ub), (va, vb)):
+        d, total = sentinel.difference_table(first, second, colour)
+        chroma = max(chroma, worst_window(d, side, total=total)[0])
     return [99.0 if mse == 0 else round(float(10 * np.log10(255 * 255 / mse)), 2), round(block, 2), round(fine, 2), round(chroma, 2), y, x]
 
 
@@ -108,11 +148,14 @@ def compare(approved, fresh, on_frame=None):
         raise ValueError(f"{other['width']}x{other['height']} against {width}x{height}: not the same profile")
     rows = {}
     n = identical = 0
-    for a, b in zip(frames_of(approved, width, height), frames_of(fresh, width, height)):
+    buffers = None
+    for a, b in frame_pairs(approved, fresh, width, height):
         if a == b:
             identical += 1
         else:
-            rows[n] = frame_row(a, b, width, height)
+            if buffers is None:
+                buffers = _buffers(width, height)
+            rows[n] = frame_row(a, b, width, height, buffers=buffers)
         n += 1
         if on_frame and n % 300 == 0:
             on_frame(n)

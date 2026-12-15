@@ -9,6 +9,7 @@ A waiver names a check, its exact frames and why. A waived finding no longer fai
 the project's notes.jsonl, never inside v2/editorial, where any new file stales the build, and from the "waivers" rows of a fixture's fixture.json that name frames.
 """
 import argparse, json, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -306,10 +307,16 @@ def check(path, project=None, root=None, scan=None, gates=None, o6_file=None):
     report["checks"]["O1"] = o1_frames(rows, total, stream, first["stream"] if first else None)
     report["checks"]["O2"], segments = o2_content(root, record, rows)
     report["checks"]["O3"] = o3_timestamps(path, fps, total)
-    report["checks"]["O4"] = o4_joins(record, rows, segments, path, lock, m, width)
-    report["checks"]["O5"] = o5_samples(root, record, lock, picked, suspects, width, height, events or [])
     is_final = record["profile"] != "review"
-    report["checks"]["O6"] = o6_gates(o6_file or path, width, is_final, done=gates) if (gates or o6_file) else o6_gates(path, width, is_final)
+    # The flash scan and media gates read the finished file. The reference
+    # comparison reads the sampled frames and JPEGs. Join all three before
+    # applying waivers or publishing a verdict, in the original report order.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        joins = pool.submit(o4_joins, record, rows, segments, path, lock, m, width)
+        media = (pool.submit(o6_gates, o6_file or path, width, is_final, done=gates)
+                 if gates or o6_file else pool.submit(o6_gates, path, width, is_final))
+        samples = o5_samples(root, record, lock, picked, suspects, width, height, events or [])
+        report["checks"].update(O4=joins.result(), O5=samples, O6=media.result())
     if not is_final:
         report["checks"]["loudness"] = result(UNVERIFIED, why="the review bed is unmastered, because finish.py runs only in delivery")
     if events is None:

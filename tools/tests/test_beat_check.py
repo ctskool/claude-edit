@@ -457,6 +457,16 @@ class SourceFaults(unittest.TestCase):
         self.assertEqual(report["status"], "UNVERIFIED")
         write_record("clean scope b11", overall=report["status"], counts=report["counts"])
 
+    def test_batched_and_single_seeks_measure_the_same_page(self):
+        m = ownership.load(self.project)
+        selected = events.load(self.project)["events"][:8]
+        def measure(mode):
+            with mock.patch.dict(os.environ, {"CLAUDE_EDIT_BATCH_MEASURE": mode}):
+                got = conform.run_measure(self.project, m, selected, m["chains"], lambda *args: self.fail(args))
+            self.assertGreater(len(set(got["frames"]) | set(got["roots_shown"])), 64)
+            return {k: v for k, v in got.items() if k not in ("seek_ms", "measurement_retry")}
+        self.assertEqual(measure("0"), measure("1"))
+
     def test_label_that_never_appears(self):
         sub(self.project, TIMELINE, WORD_LINE, "")
         report, rows = self.check("b11")

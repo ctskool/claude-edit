@@ -15,6 +15,8 @@ Run one heavy job at a time in a tracked background process. For the kit use `py
 
 `beat/current.json` advances after completed checks without a failure. `beat/last_attempt.json` may contain a newer attempt. Check `tools/project.py status <id> --verify` and `review.state(project)`. Explain any remaining uncertainty.
 
+The kit measures exact timeline positions in batches on one page. The full set of requested frames, owner audit, sample comparisons, jump scan and visual review still apply. For an unexpected source finding, rerun the same `conform.py` command with `CLAUDE_EDIT_BATCH_MEASURE=0` in that process to compare single seeks. Investigate any disagreement before sharing.
+
 ### One independent visual review
 
 Inspect the entire stitched picture on one-frame-per-second contact sheets. Run `python -B tools/beat_check/jumps.py $P` on a kit picture. Inspect every named frame. A JOIN line is a defect. Check the frame before, the switch and two frames after each layout change at full size. Look especially for empty first frames, a caption on the wrong side, double cuts, clipping and face framing. A sheet can miss a one-frame snap. Verify the opening in motion. Keep uninspected stretches marked UNVERIFIED.

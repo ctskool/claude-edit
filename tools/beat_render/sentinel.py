@@ -6,6 +6,8 @@ that lasts less than the gap between samples can pass, and each report says how 
 A whole-frame number averages a small change away, so each compared frame also has its worst block measured. A wrong word in a small label scores 36 dB whole and fails only there.
 """
 import hashlib, json, subprocess, tempfile
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
 
@@ -31,27 +33,37 @@ def scan(path, width, height, wanted=(), keep_suspects=0):
     size = frame_bytes(width, height)
     wanted = set(wanted)
     rows, picked, suspects = [], {}, []
-    n = 0
+
+    def collect(entry):
+        frame, digest = entry
+        n = len(rows)
+        rows.append(digest.result().hexdigest())
+        suspect = clipped(frame, width, height)
+        if suspect:
+            suspects.append(n)
+        if n in wanted or (suspect and len(suspects) <= keep_suspects):
+            picked[n] = bytes(frame)  # the decoder will refill this buffer
+        return frame
     # passthrough, or rawvideo's default constant rate pads a gap and the count is no longer what decoded. stderr goes to a file, or a damaged file fills its pipe and ffmpeg never finishes
     with tempfile.TemporaryFile() as log:
         with subprocess.Popen(["ffmpeg", "-v", "error", "-threads", "2", "-i", str(path), "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"], stdout=subprocess.PIPE, stderr=log) as p:
-            while True:
-                data = p.stdout.read(size)
-                if len(data) < size:
-                    break
-                rows.append(hashlib.md5(data).hexdigest())
-                if n in wanted:
-                    picked[n] = data
-                if clipped(data, width, height):
-                    suspects.append(n)
-                    if len(suspects) <= keep_suspects:
-                        picked[n] = data
-                n += 1
+            # Bound the working set to three frames. Hash in parallel with
+            # decoding and collect in decode order, including the last rows.
+            pending = deque()
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                while True:
+                    frame = collect(pending.popleft()) if len(pending) == 3 else bytearray(size)
+                    trailing = p.stdout.readinto(frame)
+                    if trailing != size:
+                        break
+                    pending.append((frame, pool.submit(hashlib.md5, frame)))
+                for entry in pending:
+                    collect(entry)
         log.seek(0, 2)
         log.seek(max(0, log.tell() - 2000))
         err = log.read()
-    if p.returncode or data:
-        raise RuntimeError(f"decode of {path} failed: {err.decode(errors='replace')} trailing bytes {len(data)}")
+    if p.returncode or trailing:
+        raise RuntimeError(f"decode of {path} failed: {err.decode(errors='replace')} trailing bytes {trailing}")
     return rows, picked, suspects
 
 
@@ -62,6 +74,11 @@ def luma(data, width, height):
 def clipped(data, width, height):
     y = luma(data, width, height)
     below = y[int(height * CLIP_BOTTOM):, ::4]
+    # A subset can prove variation, never flatness. On typical footage this
+    # avoids two strided reductions over nearly a fifth of every frame.
+    sample = below[::16, ::8]
+    if int(sample.max()) - int(sample.min()) > FLAT_RANGE:
+        return False
     right = y[::4, int(width * CLIP_RIGHT):]
     return int(below.max()) - int(below.min()) <= FLAT_RANGE and int(right.max()) - int(right.min()) <= FLAT_RANGE
 
@@ -76,21 +93,38 @@ def psnr(a, b, width, height, top=0):
     chroma = (width // 2) * (height // 2)
     start = (top // 2) * (width // 2)
     keep = [(top * width, y_end), (y_end + start, y_end + chroma), (y_end + chroma + start, y_end + 2 * chroma)]
-    x = np.concatenate([aa[s:e] for s, e in keep]).astype(np.int32)
-    w = np.concatenate([bb[s:e] for s, e in keep]).astype(np.int32)
-    mse = float(np.mean((x - w) ** 2))
+    import cv2
+    # cv2 sums byte differences squared into a double. The integer sum fits
+    # exactly, even at 4K. Pass each plane as one contiguous row, then
+    # round off any last-bit floating error before taking the weighted mean.
+    squared = sum(round(cv2.norm(aa[None, s:e], bb[None, s:e], cv2.NORM_L2SQR)) for s, e in keep)
+    mse = squared / sum(e - s for s, e in keep)
     return 99.0 if mse == 0 else min(99.0, 10 * float(np.log10(255 ** 2 / mse)))
 
 
-def worst_block(a, b, width, height, size=None):
+def block_buffers(width, height):
+    # Every partial sum is a nonnegative integer bounded by 255 * area.
+    dtype = np.int32 if width * height * 255 <= np.iinfo(np.int32).max else np.float64
+    return np.empty((height, width), np.uint8), np.empty((height + 1, width + 1), dtype)
+
+
+def difference_table(a, b, buffers):
+    """Absolute byte differences and their integral image, valid until the next call on these buffers."""
+    import cv2
+    d, total = buffers
+    d = cv2.absdiff(a, b, dst=d)
+    total = cv2.integral(d, total, sdepth=cv2.CV_32S if total.dtype == np.int32 else cv2.CV_64F)
+    return d, total
+
+
+def worst_block(a, b, width, height, size=None, *, buffers=None):
     """Largest mean absolute luma difference over any block, on a half-block grid, so a word on a block edge is not split in two."""
     size = size or max(8, round(BLOCK_PX * width / 1080))
-    d = np.abs(luma(a, width, height).astype(np.int32) - luma(b, width, height).astype(np.int32))
-    total = np.zeros((height + 1, width + 1), dtype=np.int64)
-    total[1:, 1:] = d.cumsum(0).cumsum(1)
+    _, total = difference_table(luma(a, width, height), luma(b, width, height), buffers or block_buffers(width, height))
     step = max(1, size // 2)
-    ys, xs = np.arange(0, height - size + 1, step), np.arange(0, width - size + 1, step)
-    s = total[np.ix_(ys + size, xs + size)] - total[np.ix_(ys, xs + size)] - total[np.ix_(ys + size, xs)] + total[np.ix_(ys, xs)]
+    # Same half-block grid, including the last block if it fits exactly.
+    s = (total[size::step, size::step] - total[:-size:step, size::step]
+         - total[size::step, :-size:step] + total[:-size:step, :-size:step])
     return float(s.max()) / (size * size)
 
 
@@ -152,12 +186,19 @@ def compare(picked, stills, frames, width, height, region_top, minimum=PSNR_MIN,
     Returns a sentinel record for those frames. A failed frame is FAIL. A frame with no valid reference leaves the rest UNVERIFIED.
     """
     failed, unverified, whole, region, blocks = [], [], [], [], []
+    # Reuse this comparison's scratch space across frames. Parallel beats
+    # must not share it.
+    buffers = None
     for frame in frames:
         still = stills.get(frame)
         if still is None:
             unverified.append(frame)
             continue
-        w, r, k = psnr(picked[frame], still, width, height), psnr(picked[frame], still, width, height, region_top), worst_block(picked[frame], still, width, height)
+        if buffers is None:
+            buffers = block_buffers(width, height)
+        w = psnr(picked[frame], still, width, height)
+        r = psnr(picked[frame], still, width, height, region_top)
+        k = worst_block(picked[frame], still, width, height, buffers=buffers)
         whole.append(w)
         region.append(r)
         blocks.append(k)

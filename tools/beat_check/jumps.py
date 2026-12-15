@@ -17,6 +17,7 @@ are skipped, and so is his footage.
 """
 import argparse, json, re, subprocess, sys
 from pathlib import Path
+import numpy as np
 
 W, H = 270, 480
 SEAM, TAKEOVER_CHIP = 904 / 1920, 1470 / 1920  # just above the chip in each layout
@@ -36,7 +37,10 @@ def frames(path):
 
 def change(a, b, rows):
     n = rows * W
-    return sum(abs(x - y) for x, y in zip(a[:n], b[:n])) / n
+    # W * H * 255 fits in int32. Widen before subtracting so a darkening
+    # pixel has the same weight as a brightening one.
+    x, y = (np.frombuffer(data, np.uint8, count=n) for data in (a, b))
+    return int(np.abs(np.subtract(x, y, dtype=np.int16)).sum(dtype=np.int32)) / n
 
 
 def main():
