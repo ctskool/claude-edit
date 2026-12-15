@@ -1,4 +1,5 @@
 """Exercise the real Charcoal writer handoff without a host or private footage."""
+import base64
 import importlib.util
 import json
 from pathlib import Path
@@ -17,8 +18,10 @@ import doctor
 import edit_evidence
 import joins_check
 import layout_gate
+import long_evidence
 import project
 import run_state
+import scene_still
 import storyboard
 import writers
 
@@ -111,6 +114,180 @@ def test_selection_never_replaces_a_full_check_and_failed_build_is_stale(episode
     assert not chapter_scope.is_selection(f)
     assert len(chapter_scope.current_slices(f)) == 4
     assert json.loads((f / "tools/clips.json").read_bytes()) == []
+
+
+def test_chapter_still_binds_bytes_without_invalidating_other_pictures(episode, capsys):
+    full = episode / "full"
+    save(episode / "run.json", {"id": episode.name, "editor": {"version": 3, "format": "long"}})
+    source = ROOT / "templates/ivory/build_kit/looks/collage/assets/vox/torn-strip.png"
+    chapter = full / "tools/sections/01-look.mjs"
+    original = chapter.read_text()
+
+    def keys():
+        build(full)
+        rows = chapter_scope.current_slices(full)
+        long_evidence.bind_cache(episode, long_evidence.media(episode), rows)
+        return {r["id"]: (r["key"], r["pg"]["pkey"]) for r in rows}
+
+    before = keys()
+    scene_still.main([str(episode), str(source)])
+    printed = capsys.readouterr()
+    assert not printed.err
+    dest = scene_still.pack(episode, source)
+    assert dest.name in printed.out
+    assert chapter.read_text() == original
+    assert keys() == before
+    url = json.loads(dest.read_bytes())
+    assert url.startswith("data:image/png;base64,")
+    assert base64.b64decode(url.split(",")[1]) == source.read_bytes()
+    assert dest.relative_to(full).as_posix() in edit_evidence.long_build_sources(episode)
+    chapter.write_text(printed.out + original.replace('"<div>Read this</div>"', '`<img src="${still}">`'))
+    after = keys()
+    assert {k for k in before if before[k] != after[k]} == {"look"}
+    assert all(x != y for x, y in zip(before["look"], after["look"]))
+    assert url in (full / "compositions/look.html").read_text(encoding="utf8")
+    slot = writers.prepare(episode, ["A=01-look"], copy_assets=True)["A"]
+    build(slot, "--sections=01")
+    assert url in (slot / "compositions/look.html").read_text(encoding="utf8")
+    bound = edit_evidence.long_sources(episode)
+    dest.write_text('"changed"')
+    assert edit_evidence.long_sources(episode) != bound
+    with pytest.raises(ValueError, match="Preserving"):
+        scene_still.pack(episode, source)
+    assert dest.read_text() == '"changed"'
+
+
+def test_still_import_warns_about_edits_inside_shared_assets(episode, capsys):
+    save(episode / "run.json", {"editor": {"version": 3}})
+    src = episode / "full/assets/image.png"
+    shutil.copyfile(ROOT / "templates/ivory/build_kit/looks/collage/assets/vox/torn-strip.png", src)
+    scene_still.main([str(episode), str(src)])
+    result = capsys.readouterr()
+    assert "shared cache" in result.err and result.out.startswith("import still")
+
+
+def test_still_package_requires_working_v3_project_and_picture(episode):
+    with pytest.raises(ValueError, match="working V3"):
+        scene_still.pack(episode, episode / "BUILD-BRIEF.md")
+    save(episode / "run.json", {"editor": {"version": 3}})
+    with pytest.raises(OSError):
+        scene_still.pack(episode, episode / "BUILD-BRIEF.md")
+    assert not (episode / "full/tools/scene-stills").exists()
+
+
+@pytest.mark.parametrize("sections", [(), ("--sections=01,03",)])
+def test_isolated_preview_keeps_selected_timing_and_owns_its_media(episode, sections):
+    full = episode / "full"
+    build(full, *sections)
+    wanted = {"exit", "look"}
+    for name in ("face.mp4", "voice.m4a", "vendor/gsap.min.js", "clips/unused.mp4"):
+        path = full / "assets" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"private test media")
+    rows = chapter_scope.current_slices(full)
+    page = (full / "index.html").read_bytes()
+    dst = episode / "preview"
+    layout_gate.preview_copy(full, dst, rows, wanted)
+    preview = (dst / "index.html").read_text(encoding="utf8")
+    assert layout_gate.HOST.findall(preview) == ["look", "exit"]
+    assert {p.stem for p in (dst / "compositions").glob("*")} == wanted
+    assert 'src="outputs/assets/face.mp4"' in preview
+    assert 'src="outputs/assets/voice.m4a"' in preview
+    assert 'src="assets/vendor/gsap.min.js"' in preview
+    assert (dst / "assets/vendor/gsap.min.js").exists()
+    assert not list(dst.rglob("unused.mp4"))
+    assert not (dst / "outputs/assets/face.mp4").samefile(full / "assets/face.mp4")
+    assert (full / "index.html").read_bytes() == page
+    assert chapter_scope.current_slices(full) == rows
+    assert layout_gate.sample_times(rows, wanted)[0] == ("look", 4.5)
+
+
+def test_preview_rejects_stale_hosts_or_missing_media(episode):
+    full = episode / "full"
+    build(full)
+    rows = chapter_scope.current_slices(full)
+    dst = episode / "preview"
+    with pytest.raises(ValueError, match="hosts"):
+        layout_gate.preview_copy(full, dst, rows[::-1], {"look"})
+    with pytest.raises(ValueError, match="clock"):
+        layout_gate.preview_copy(full, dst, [{**r, "end": r["end"] + 1} for r in rows], {"look"})
+    with pytest.raises(ValueError, match="media"):
+        layout_gate.preview_copy(full, dst, rows, {"look"})
+    (full / "compositions/look.html").write_text('<div data-composition-src="child.html"></div>')
+    with pytest.raises(ValueError, match="Nested"):
+        layout_gate.preview_copy(full, dst, rows, {"look"})
+
+
+def test_preview_runs_both_checks_and_distinguishes_full_report(episode, monkeypatch):
+    full = episode / "full"
+    build(full)
+    (full / "assets/face.mp4").write_bytes(b"camera")
+    (full / "assets/voice.m4a").write_bytes(b"voice")
+    calls = {}
+
+    def check(folder, times, end, start=0):
+        calls["check"] = (folder, times, start, end)
+        return {"browserSkipped": False, "layout": {"samples": times, "truncated": False, "findings": []},
+                "runtime": {"ok": True, "findings": []}}
+
+    def audit(folder, times):
+        calls["audit"] = (folder, times)
+        return {"samples": len(times), "errors": [], "failed_requests": [],
+                "findings": [{"host": "look", "time": t, "code": "text_cut", "selector": "#label",
+                              "text": "Cut"} for t in times]}
+
+    monkeypatch.setattr(layout_gate, "run_check", check)
+    monkeypatch.setattr(layout_gate, "run_audit", audit)
+    report = episode / "result.json"
+    rows = chapter_scope.current_slices(full)
+    times = sorted({t for _, t in layout_gate.sample_times(rows, {"look"})})
+    for option in ("--preview-scenes", "--scenes"):
+        monkeypatch.setattr(sys, "argv", ["layout", str(episode), option, "look", "--json", str(report)])
+        with pytest.raises(SystemExit) as result:
+            layout_gate.main()
+        assert result.value.code == 1
+        data = json.loads(report.read_bytes())
+        assert data["samples"] == len(times) and data["rows"][0]["fail"]
+        isolated = option == "--preview-scenes"
+        assert ("scope" in data) == isolated
+        if isolated:
+            assert data["scope"] == "isolated-preview" and data["scenes"] == ["look"]
+        assert calls["check"][1] == calls["audit"][1] == times
+        assert calls["check"][2:] == ((3.95, 7.05) if isolated else (0, 13))
+        assert (calls["check"][0] != calls["audit"][0]) == isolated
+        assert all(not call[0].exists() for call in calls.values())
+    for args in (["--no-audit"], ["--scenes", "look"]):
+        monkeypatch.setattr(sys, "argv", ["layout", str(episode), "--preview-scenes", "look", *args])
+        with pytest.raises(SystemExit) as result:
+            layout_gate.main()
+        assert result.value.code == 2
+
+
+@pytest.mark.parametrize("bad", ["browser", "truncated", "missing", "audit", "request", "pageerror", "runtime", "fields"])
+def test_incomplete_preview_never_passes(tmp_path, monkeypatch, bad):
+    layout = {"samples": [1.0], "truncated": False, "findings": []}
+    report = {"browserSkipped": False, "layout": layout, "runtime": {"ok": True, "findings": []}}
+    audit = {"samples": 1, "errors": [], "failed_requests": [], "findings": []}
+    if bad == "browser":
+        report["browserSkipped"] = True
+    if bad == "truncated":
+        layout["truncated"] = True
+    if bad == "missing":
+        layout["samples"] = []
+    if bad == "audit":
+        audit["samples"] = 0
+    if bad == "request":
+        report["runtime"]["findings"].append({"code": "http_error"})
+    if bad == "pageerror":
+        audit["errors"].append("bad script")
+    if bad == "runtime":
+        report["runtime"]["ok"] = False
+    if bad == "fields":
+        del audit["findings"]
+    monkeypatch.setattr(layout_gate, "run_check", lambda *_: report)
+    monkeypatch.setattr(layout_gate, "run_audit", lambda *_: audit)
+    with pytest.raises(ValueError, match="Incomplete preview"):
+        layout_gate.preview_checks(tmp_path, [1.0], [{"id": "look", "start": 0, "end": 2}], {"look"}, 2)
 
 
 def test_staged_copy_detects_conflict_but_updated_direction_is_advisory(episode, capsys):
@@ -266,6 +443,17 @@ def test_parallel_and_creative_direction_are_shared_on_both_hosts():
             assert phrase not in text
     assert "One builder when he asks" in (KIT.parent / "CARD.md").read_text(encoding="utf8")
     assert "--writer X" in brief
+
+
+def test_long_revision_tools_are_reachable_from_the_skill_and_writer_brief():
+    route = (ROOT / ".claude/skills/claude-edit/long.md").read_text(encoding="utf8")
+    guide = (ROOT / "docs/v3/long.md").read_text(encoding="utf8")
+    assert "long.md#fast-feedback-during-revisions" in route and "## Fast feedback during revisions" in guide
+    for script in ("layout_gate.py", "scene_still.py"):
+        assert script in route and f"templates/charcoal/build_kit/{script} " in guide and (KIT / script).is_file()
+    for doc in (KIT / "BUILD-BRIEF.md", KIT.parent / "CARD.md"):
+        instructions = doc.read_text(encoding="utf8")
+        assert "--preview-scenes" in instructions and "--scenes" in instructions
 
 
 def test_default_copies_isolate_artwork_from_the_lead_and_peer_during_render(episode):

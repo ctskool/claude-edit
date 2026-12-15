@@ -408,8 +408,10 @@ def render(a, job):
         print(f"  {s['id']:10s} {s['start']:8.2f}-{s['end']:8.2f}  {s['kind']}", flush=True)
     if a.dry:
         return
-    # The clips designed scenes show (kit.mjs clipTag), at this render's size. Before the worker copy links the media.
-    if (FULL / 'tools' / 'make_clips.py').exists() and json.loads((FULL / 'tools' / 'clips.json').read_text()):
+    # Only a fresh browser capture consumes clipTag files. A cached join, raw
+    # footage or a kept reel must not rebuild clips at the other resolution.
+    if ((count('reel') or count('page')) and (FULL / 'tools' / 'make_clips.py').exists()
+            and json.loads((FULL / 'tools' / 'clips.json').read_text())):
         r = subprocess.run([sys.executable, 'tools/make_clips.py'], cwd=FULL, capture_output=True, text=True, env=job.clip_env(K))
         print('clips: ' + (r.stdout.strip().splitlines() or ['none'])[-1], flush=True)
         if r.returncode:

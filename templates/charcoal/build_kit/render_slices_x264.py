@@ -121,7 +121,8 @@ def render(a, job):
     if a.dry:
         return
     # The clips the page route needs (kit.mjs clipTag), at this render's size: every clip with --no-ff, else only designed scenes'.
-    if (FULL / 'tools' / 'make_clips.py').exists() and json.loads((FULL / 'tools' / 'clips.json').read_text()):
+    if (not pages.empty() and (FULL / 'tools' / 'make_clips.py').exists()
+            and json.loads((FULL / 'tools' / 'clips.json').read_text())):
         r = subprocess.run([sys.executable, 'tools/make_clips.py'] + (['--all'] if a.no_ff or FPS != 30 else []), cwd=FULL, capture_output=True, text=True,
                            env=job.clip_env(K))
         print('clips: ' + (r.stdout.strip().splitlines() or ['none'])[-1], flush=True)

@@ -49,6 +49,28 @@ Sync leaves chapter files and artwork alone. It checks for conflicting local edi
 
 Use the ordinary numbered storyboard. When a distant return is worth seeing together, the [optional linked view](../../templates/charcoal/build_kit/README.md#storyboardpy) reuses those rows. The lead checks the handoffs between chapter writers, the promise against its payoff and the sound across cuts in the existing pilot and review. Send only concrete fixes back, in parallel. No second overall still review for unchanged scenes.
 
+## Fast feedback during revisions
+
+While a cut is still open, keep the GPU available for corrected footage. A full speculative render takes the same GPU lock as the accepted cut. Build the chapter pages and inspect the pilot while the edit is moving. Once the current picture is in review, the ordinary 4K warm-up below is useful.
+
+For a local layout change, rebuild the page in the working copy. Prepare any needed preview media as usual. From the editor root, run the following with the actual scene IDs.
+
+```powershell
+python -B templates/charcoal/build_kit/layout_gate.py work/my-video --preview-scenes title,quote
+```
+
+This keeps the full clock, camera and sample times, and runs both checks with only the selected scene hosts mounted. Its JSON says `isolated-preview`. It can miss interactions with another scene or global CSS. Use `--scenes title,quote` for those interactions, custom markup or dynamic video paths. Always run the ordinary assembled layout gate and visual review before sharing.
+
+For a small static PNG, JPEG or WebP used in a few scenes, put the replacement outside `full/assets`. Have the lead package it before staging writers or after assembly. Leave the old file in place. Adding, removing or replacing any file in `full/assets/stills` can invalidate every designed background and footage card.
+
+```powershell
+python -B templates/charcoal/build_kit/scene_still.py work/my-video work/my-video/replacement.webp
+```
+
+Copy the printed import into the consuming chapter under `full/tools/sections/`. Use the imported URL in the scene, for example `<img src="${still}" alt="">` inside a JavaScript template literal. Rebuild and inspect the result. The content-addressed JSON under `full/tools/scene-stills/` is an authored project input. Each scene that renders the image contains its bytes in the generated HTML. This makes the ordinary slice and browser caches track exactly those uses. A new replacement gets a new import. Give each import its own variable name if the chapter uses several stills. Keep shared styles, fonts, large media and animation in the existing shared asset workflow. Writer integration collects chapter files and shared artwork only.
+
+To see how much work remains after a change, run `python -B templates/charcoal/build_kit/render_slices.py work/my-video --rev check1 --dry` on the lead copy when no writer is building there. This runs the builder and reports the planned work without rendering a movie. Cached joins now leave prepared clips at their current resolution. Prepare clips explicitly for browser previews as usual.
+
 ## Render and review
 
 Use a new revision label for each distinct cut. Run from the editor root. Substitute the project's actual name for `my-video`.

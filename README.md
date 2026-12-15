@@ -144,7 +144,7 @@ The `charcoal` template edits a widescreen YouTube video: your screen recording 
 2. **A stills storyboard** of the whole video, approved before anything renders.
 3. **A pilot** of the intro and first chapter in the player.
 4. **The build:** your screen full frame with your face in a corner, or your camera full frame, and a designed graphic for each idea.
-5. **Notes by segment** in the player. Rendering is by slice, so a note on one graphic re-renders that slice, not the video.
+5. **Notes by segment** in the player. [Preview a few scenes or replace a still](docs/v3/long.md#fast-feedback-during-revisions) without rebuilding unrelated scenes. Run the assembled layout check before sharing the revision.
 6. **The 4K final**, with chapters and captions for the upload.
 
 The [Charcoal card](templates/charcoal/CARD.md) covers scene direction. The [V3 guide](docs/v3/long.md) explains the production steps and approval checks.

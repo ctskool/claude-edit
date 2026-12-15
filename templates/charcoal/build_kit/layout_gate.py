@@ -3,9 +3,13 @@
 text against a card edge. Run it after `node tools/build.mjs`, before Chase sees a frame.
 
   python templates/charcoal/build_kit/layout_gate.py work/<id>
-  python templates/charcoal/build_kit/layout_gate.py work/<id> --scenes tk-cnt,fu-flow     only these scenes (fast, for a fix round)
+  python templates/charcoal/build_kit/layout_gate.py work/<id> --scenes tk-cnt,fu-flow     sample these scenes in the assembled page
+  python templates/charcoal/build_kit/layout_gate.py work/<id> --preview-scenes tk-cnt     isolated layout feedback while writing
   python templates/charcoal/build_kit/layout_gate.py work/<id> --all                       also print the classes that do not fail the gate
   python templates/charcoal/build_kit/layout_gate.py work/<id> --json out.json --keep      keep the working copy and the raw findings
+
+Use --preview-scenes only for quick feedback while writing. It keeps the same sampling
+clock but removes other scene hosts. Cross-scene interactions need the assembled check.
 
 What it does
   1. Sample the full or selected scenes at their current playback frames: every scene on a 1 s grid (first sample 0.5 s in) plus 1.0, 0.4 and
@@ -32,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from chapter_scope import current_slices
@@ -109,8 +114,9 @@ def working_copy(full):
     return dst
 
 
-def run_check(copy, times, duration):
-    cmd = ["node", str(HF_BIN), "check", str(copy), "--json", "--no-contrast", "--range", f"0,{duration}", "--at", ",".join(str(t) for t in times), "--max-issues", "5000"]
+def run_check(copy, times, end, start=0):
+    cmd = ["node", str(HF_BIN), "check", str(copy), "--json", "--no-contrast",
+           "--range", f"{start},{end}", "--at", ",".join(str(t) for t in times), "--max-issues", "5000"]
     p = subprocess.run(cmd, cwd=SHORTS, capture_output=True)       # not from inside the copy: a browser child that lingers would hold the folder
     txt = p.stdout.decode("utf-8", "replace")
     try:
@@ -127,6 +133,106 @@ def run_audit(copy, times):
     if p.returncode != 0 or not out.is_file():
         sys.exit("layout_audit.mjs failed:\n" + p.stderr.decode("utf-8", "replace")[-2000:])
     return json.loads(out.read_text(encoding="utf8"))
+
+
+# Only the hosts emitted by the Charcoal builder are safe to isolate. Preserve
+# their absolute times, main timeline, camera moves, real clips and narration.
+HOST = re.compile(r'<div id="([\w.-]+)" class="scene" data-composition-id="\1" '
+                  r'data-composition-src="compositions/\1\.html" [^>]*></div>')
+HOST_TIME = re.compile(r'data-start="([\d.]+)" data-duration="([\d.]+)"')
+MEDIA = re.compile(r'(\bsrc=["\'])((?:assets|writer-clips)/[\w./-]+\.(?:mp4|m4a|webm|mov))(["\'])', re.I)
+
+
+def preview_copy(full, dst, slices, only):
+    """An isolated preview is never an assembled layout report or a player input."""
+    page = (full / "index.html").read_text(encoding="utf8")
+    hosts = list(HOST.finditer(page))
+    ids = [m[1] for m in hosts]
+    if (not only or not only.issubset(ids) or len(set(ids)) != len(ids)
+            or ids != [s["id"] for s in slices] or page.count("data-composition-src=") != len(ids)):
+        raise ValueError("Unrecognized scene hosts or stale build. Rebuild and use --scenes.")
+    for host, row in zip(hosts, slices):
+        clock = HOST_TIME.search(host[0])
+        if not clock:
+            raise ValueError("Unknown scene clock. Use --scenes.")
+        start, length = map(float, clock.groups())
+        # The builder rounds HTML to milliseconds but snaps slices to the
+        # next 30 fps frame, a difference of up to one frame plus rounding.
+        if (length <= 0 or row["end"] <= row["start"] or abs(start - row["start"]) > .035
+                or abs(start + length - row["end"]) > .035):
+            raise ValueError("Stale scene clock. Rebuild before previewing.")
+    page = HOST.sub(lambda m: m[0] if m[1] in only else "", page)
+    docs = {"index.html": page}
+    for sid in only:
+        rel = f"compositions/{sid}.html"
+        docs[rel] = (full / rel).read_text(encoding="utf8")
+        if "data-composition-src=" in docs[rel]:
+            raise ValueError("Nested compositions need --scenes.")
+
+    # HyperFrames archives every file in its project before and after a
+    # check. These derived media belong in the scratch project's outputs/
+    # directory. Use private copies so NTFS link changes don't invalidate
+    # the editor's source fingerprints. Never change the authored pages.
+    media = set()
+    for rel, html in docs.items():
+        media.update(m[2] for m in MEDIA.finditer(html))
+        target = dst / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(MEDIA.sub(r"\1outputs/\2\3", html), encoding="utf8")
+    for rel in sorted(media):
+        source = full / rel
+        if ".." in Path(rel).parts or source.resolve() != source.absolute() or not source.is_file():
+            raise ValueError(f"Missing or redirected preview media: {rel}")
+        target = dst / "outputs" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    for rel in ("hyperframes.json", "package.json", "meta.json"):
+        if (full / rel).is_file():
+            shutil.copyfile(full / rel, dst / rel)
+    # Keep static assets available to CSS, scripts and fonts, even for
+    # computed names. Dynamic video paths require the assembled check.
+    def skip_media(folder, names):
+        skip = []
+        for name in names:
+            src = Path(folder) / name
+            if src.suffix.lower() in {".mp4", ".mov", ".webm", ".m4a"}:
+                skip.append(name)
+            elif src.resolve() != src.absolute():
+                raise ValueError(f"Redirected asset {name}. Use --scenes.")
+        return skip
+    assets = full / "assets"
+    if assets.is_dir():
+        if assets.resolve() != assets.absolute():
+            raise ValueError("Redirected assets. Use --scenes.")
+        shutil.copytree(assets, dst / "assets", ignore=skip_media)
+
+
+def preview_checks(copy, times, slices, only, duration):
+    chosen = [s for s in slices if s["id"] in only]
+    if not times or not chosen or max(s["end"] for s in chosen) > duration + .001:
+        raise ValueError("Preview selection is outside the project clock. Rebuild and use --scenes.")
+    start = max(0, round(min(s["start"] for s in chosen) - .05, 3))
+    end = min(duration, round(max(s["end"] for s in chosen) + .05, 3))
+    # Independent browser caches, but both see the same immutable input.
+    other = working_copy(copy)
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            audit = pool.submit(run_audit, other, times)
+            rep = run_check(copy, times, end, start)
+            aud = audit.result()
+    finally:
+        shutil.rmtree(other, ignore_errors=True)
+    layout = rep.get("layout") or {}
+    runtime = rep.get("runtime") or {}
+    if (rep.get("browserSkipped") is not False or layout.get("truncated") is not False
+            or not isinstance(layout.get("findings"), list) or not isinstance(aud.get("findings"), list)
+            or not isinstance(runtime.get("findings"), list) or runtime.get("ok") is not True
+            or {round(t, 3) for t in layout.get("samples", [])} != set(times)
+            or aud.get("samples") != len(times) or aud.get("errors") != [] or aud.get("failed_requests") != []
+            or any(f.get("severity") == "error" or f.get("code") in ("request_failed", "http_error")
+                   for f in runtime["findings"])):
+        raise ValueError("Incomplete preview or missing media. Run --scenes in the assembled page.")
+    return rep, aud
 
 
 def kit_offset(f):
@@ -163,7 +269,9 @@ def main():
             stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("project", help="work/<id> (or its full/ folder)")
-    ap.add_argument("--scenes", help="comma-separated scene ids")
+    scope = ap.add_mutually_exclusive_group()
+    scope.add_argument("--scenes", help="comma-separated scene ids")
+    scope.add_argument("--preview-scenes", help="isolate scenes for quick feedback, then check the assembled edit as usual")
     ap.add_argument("--all", action="store_true", help="also print the classes that do not fail the gate")
     ap.add_argument("--json", dest="json_out", help="write every finding here")
     ap.add_argument("--keep", action="store_true", help="keep the working copy")
@@ -178,7 +286,11 @@ def main():
     except (ValueError, TypeError, OSError) as error:
         sys.exit(f"Cannot check layout. {error}")
     by_id = {s["id"]: s for s in slices}
-    only = set(a.scenes.split(",")) if a.scenes else None
+    preview = a.preview_scenes is not None
+    if preview and (not a.preview_scenes or a.no_audit):
+        ap.error("--preview-scenes needs scene ids and both checks")
+    selection = a.preview_scenes if preview else a.scenes
+    only = set(selection.split(",")) if selection else None
     if not 0 < a.step < float("inf"):
         sys.exit("--step must be a positive finite number")
     if only and only - set(by_id):
@@ -193,10 +305,17 @@ def main():
     times = [t for t in times if t <= duration]
 
     t0 = time.time()
-    copy = working_copy(full)
+    copy = Path(tempfile.mkdtemp(prefix="layout_preview_")) if preview else working_copy(full)
     rows, missing = [], []
     try:
-        rep = run_check(copy, times, duration)
+        if preview:
+            try:
+                preview_copy(full, copy, slices, only)
+                rep, aud = preview_checks(copy, times, slices, only, duration)
+            except (ValueError, TypeError, OSError) as error:
+                sys.exit(f"Cannot preview layout. {error}")
+        else:
+            rep = run_check(copy, times, duration)
         t1 = time.time()
         for f in (rep.get("layout") or {}).get("findings") or []:
             mm = re.search(r"compositions/([^/\\]+)\.html$", (f.get("sourceFile") or "").replace("\\", "/"))
@@ -208,7 +327,8 @@ def main():
                          "text": f.get("text") or "", "n": len(set(ts)), "tool": "check", "against": f.get("containerSelector") or ""})
         missing = sorted({x.get("message", "") for x in (rep.get("runtime") or {}).get("findings") or [] if x.get("code") in ("http_error", "request_failed")})
         if not a.no_audit:
-            aud = run_audit(copy, times)
+            if not preview:
+                aud = run_audit(copy, times)
             agg = {}
             for f in aud["findings"]:
                 sc = by_id.get(f["host"]) or next((s for s in slices if s["start"] <= f["time"] < s["end"]), None)
@@ -241,10 +361,15 @@ def main():
         k = sum(1 for r in rows if r["scene"] == sid and (r["code"] in FAIL or r["code"] in LAYERING))
         print(f"{sid:<12}      -  layered_scene      {k} findings, not judged: look at this scene by eye (--all lists them)", file=sys.stderr)
     if a.json_out:
-        Path(a.json_out).write_text(json.dumps({"project": str(H), "samples": len(times), "rows": rows, "missing_media": missing}, indent=1, ensure_ascii=False), encoding="utf8")
+        report = {"project": str(H), "samples": len(times), "rows": rows, "missing_media": missing}
+        if preview:
+            report.update(scope="isolated-preview", scenes=sorted(only))
+        Path(a.json_out).write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf8")
     scenes_hit = sorted({r["scene"] for r in failing}, key=order.get)
-    print(f"\nlayout gate: {len(failing)} failing finding(s) in {len(scenes_hit)} scene(s) ({len(rows) - len(failing)} more below the gate, --all shows them); "
-          f"{len(times)} samples over {len(per_scene)} scenes; check {t1 - t0:.0f} s, audit {t2 - t1:.0f} s", file=sys.stderr)
+    label = "isolated preview (assembled layout still unchecked)" if preview else "layout gate"
+    timing = f"both checks {t2 - t0:.1f} s" if preview else f"check {t1 - t0:.0f} s, audit {t2 - t1:.0f} s"
+    print(f"\n{label}: {len(failing)} failing finding(s) in {len(scenes_hit)} scene(s) ({len(rows) - len(failing)} more below the gate, --all shows them); "
+          f"{len(times)} samples over {len(per_scene)} scenes; {timing}", file=sys.stderr)
     if missing:
         print(f"note: {len(missing)} file(s) did not load (text over a missing video is not judged): " + "; ".join(x.replace('404 loading ', '') for x in missing[:6]) + (" ..." if len(missing) > 6 else ""), file=sys.stderr)
     sys.exit(1 if failing else 0)

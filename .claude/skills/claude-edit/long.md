@@ -12,9 +12,15 @@ Plan once across the take. Use Chase's four questions in `RUN.md` and a short sh
 
 ## Write in parallel
 
+Keep the GPU available for corrected footage during the cut listen. Defer full speculative renders until the cut settles.
+
 Use the [chapter brief](../../../templates/charcoal/build_kit/BUILD-BRIEF.md). One group per copy, parallel by default unless Chase requests a single builder. Give each writer and reviewer the absolute editor root, project path and assigned copy. Set the working directory for each command, including local clip preparation inside that copy. Pass along the spoken edges, real sources and any necessary connections. Every writer finds their own approach before opening the scene inventory. On resume, read the current direction and notes. When footage arrives or the timing changes, use [the chapter commands](../../../docs/v3/long.md#parallel-chapters) to sync active copies to the agreed cut. Keep writing while media refresh. Revisit only affected ideas.
 
 Start the existing independent stills review as each group clears its checks. Keep corrections parallel. Collect just the ready chapters and new assets in `full/`. At assembly check the joins between groups and any distant setups and payoffs using existing stills and playback. Keep the original independent coverage of every designed scene. No additional review team.
+
+## Revise a scene
+
+Use [fast feedback during revisions](../../../docs/v3/long.md#fast-feedback-during-revisions) when iterating on a few scenes. Run `layout_gate.py --preview-scenes` for quick layout feedback. For a small replacement still, keep the original shared file intact and use `scene_still.py` on the lead copy before staging writers or after assembly. Keep the new file outside `full/assets`. Run the usual assembled checks and visual review before sharing.
 
 ## Show and finish
 

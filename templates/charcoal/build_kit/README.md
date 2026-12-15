@@ -12,7 +12,8 @@ HyperFrames stays 0.9.13. Every Python and `capture_docs.mjs` line runs from the
 | `writers.py` | [Prepare parallel chapter copies](../../../docs/v3/long.md#parallel-chapters) and sync updated timing with `--sync A B C`. The lead can collect checked chapters with `--integrate A B` |
 | `tools/kit.mjs`, `tools/build.mjs` | The look, the scene helpers, the build. Copied into each project |
 | `tools/local.mjs` | Empty: a project's own one-off helpers go in its copy |
-| `tools/make_clips.py` | Cuts the clips designed scenes show (`clipTag`). The renderers run it |
+| `tools/make_clips.py` | Prepares clips for fresh browser captures. Cached joins leave prepared clips alone |
+| `scene_still.py` | [Package a small replacement image](../../../docs/v3/long.md#fast-feedback-during-revisions) for the scenes that display it. Leave shared artwork intact |
 | `capture_docs.mjs` | Real docs-page captures with measured sentences |
 | `chapter_scope.py`, `assemble_chapters.py` | Check a partial build against its own page and bring the selected work into the episode |
 | `storyboard.py`, `storyboard.html` | A self-contained numbered storyboard with optional comparisons of distant moments |
@@ -22,7 +23,7 @@ HyperFrames stays 0.9.13. Every Python and `capture_docs.mjs` line runs from the
 | `face_track.py` | Builds `assets/face.mp4` on the GPU and repairs it by splice |
 | `to_player.py` | Loads a render into the review player |
 | `BUILD-BRIEF.md`, `REVIEW-BRIEF.md` | The standing brief for whoever builds (one agent, or a chapter writer), and the outside reviewer's task. Both from 1128-motion |
-| `layout_gate.py`, `layout_audit.mjs` | The layout check, a fixed step before the still review [Chase, 2026-11-29]: text out of its box, things on text, lines through text, text against a card edge. Exit 1 on a failing finding. `CARD.md` has the rule and what it does not catch |
+| `layout_gate.py`, `layout_audit.mjs` | The layout check, a fixed step before the still review [Chase, 2026-11-29]: text out of its box, things on text, lines through text, text against a card edge. Exit 1 on a failing finding. Use `--preview-scenes a,b` for isolated feedback while writing. See `CARD.md` for the required assembled checks |
 | `capture_page.mjs` | Any public or localhost page as a dense still (3x at 1440 wide by default) |
 | `examples/` | Two approved section files from 1109-fable (another video's facts: read, never copy) |
 

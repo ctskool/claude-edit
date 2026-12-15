@@ -99,6 +99,78 @@ def home(tmp_path, seeds, monkeypatch):
     return home
 
 
+@pytest.mark.parametrize("gpu", [False, True])
+def test_cached_join_leaves_other_resolution_clips_alone(home, seeds, gpu):
+    """Switch from a 4K warm-up to a cached HD review, then change a clip."""
+    tools = home / "full/tools"
+    clip = {"id": "scene-v", "src": "screen", "start": 0, "end": 1,
+            "file": "assets/clips/scene-v.mp4", "crop": [0, 0, 640, 360], "w": 320, "h": 180}
+    write_json(tools / "clips.json", [clip])
+    (tools / "make_clips.py").write_text("raise SystemExit('browser clip requested')\n")
+    rows = evidence.read(tools / "slices.json")
+    long.bind_cache(home, long.media(home), rows)
+    store = home / "slices" / ("nv-1080" if gpu else "1080")
+    cached = store / (rows[0]["key"] + ".mp4")
+    seed_slice(seeds / "1080.mp4", cached, 1)
+    prior = home / "full" / clip["file"]
+    prior.parent.mkdir()
+    shutil.copyfile(seeds / "4k.mp4", prior)
+    result = render(home, opts("cached"), gpu)
+    assert render_slices.frames(result, 1, 30) == 30
+    assert evidence.sha(prior) == evidence.sha(seeds / "4k.mp4")
+
+    # A different source recipe must still request the browser input before capture.
+    write_json(tools / "clips.json", [{**clip, "start": 2, "end": 3}])
+    with pytest.raises(SystemExit, match="browser clip requested"):
+        render(home, opts("changed"), gpu)
+
+
+def test_software_footage_needs_clips_only_for_forced_page_render(home, seeds, monkeypatch):
+    tools = home / "full/tools"
+    row, = evidence.read(tools / "slices.json")
+    row["ff"] = {"src": "screen", "t0": 0, "h": 1080, "crop": [0, 0, 1920, 1080]}
+    write_json(tools / "slices.json", [row])
+    write_json(tools / "clips.json", [{"id": "scene-v", "src": "screen", "footage": "scene"}])
+    (tools / "make_clips.py").write_text("import sys\nassert '--all' in sys.argv\nraise SystemExit('need all clips')\n")
+    forced = opts("page")
+    forced.no_ff = True
+    with pytest.raises(SystemExit, match="need all clips"):
+        render(home, forced)
+
+    def encode(_home, _full, _row, _scale, _cfg, _holds, tmp, _log):
+        shutil.copyfile(seeds / "1080.mp4", tmp)
+        return 0
+
+    monkeypatch.setattr(render_slices_x264, "ff_slice", encode)
+    assert render_slices.frames(render(home, opts("footage")), 1, 30) == 30
+
+
+def test_kept_reel_recomposites_without_touching_browser_clips(home, seeds, monkeypatch):
+    tools = home / "full/tools"
+    row, = evidence.read(tools / "slices.json")
+    row["pg"] = {"pkey": "1234567890abcdef", "win": None, "place": "off", "moves": False}
+    write_json(tools / "slices.json", [row])
+    write_json(tools / "clips.json", [{"id": "scene-v", "src": "screen", "start": 0, "end": 1}])
+    (tools / "make_clips.py").write_text("raise SystemExit('unexpected clip rebuild')\n")
+    long.bind_cache(home, long.media(home), [row])
+    cache = SliceCache(home / "slices/nv-1080", 1, 30, render_slices.frames)
+    cache.reels.mkdir()
+    reel = cache.reels / "1234123412341234.mp4"
+    staged = cache.store / "_source.mp4"
+    shutil.copyfile(seeds / "1080.mp4", staged)
+    cache.publish(staged, reel, 30, pages={row["pg"]["pkey"]: [reel.name, 0, 30]})
+
+    def encode(cmd, *_args, **_kwargs):
+        assert str(reel) in cmd
+        shutil.copyfile(reel, cmd[-1])
+        return 0
+
+    monkeypatch.setattr(render_slices, "run_watched", encode)
+    args = opts("recomposite")
+    args.no_gpu_decode = True
+    assert render_slices.frames(render(home, args, gpu=True), 1, 30) == 30
+
+
 def test_browser_worker_owns_its_assets_and_leaves_source_revisions_alone(tmp_path):
     from edit_files import media_revision
 
