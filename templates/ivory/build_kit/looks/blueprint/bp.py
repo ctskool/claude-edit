@@ -316,6 +316,7 @@ def finish(raw, final):
 
 def run(spec, argv, build, engine):
     """The commands every hand-built look shares (sky calls this with its own build):
+      preflight [3.9 8.2 ...] [--serial]           one build for timing, layout checks and stills together
       check | stills 3.9 8.2 ... | render [4k]     as before: <OUT>/<NAME>[_4k30].mp4
       player                                       review render at 1080, loaded into the beat review player (tools/look_player.py)
       sound [--from <picture_sha>]                 SOUND_V3 only. Pin the full current review hash to revise a delivered mix or remove all cues.
@@ -339,6 +340,10 @@ def run(spec, argv, build, engine):
         except (look_player.Refused, OSError, ValueError, subprocess.CalledProcessError) as e:
             sys.exit(f"sound-only refused: {e}")
     out = build(spec)
+    if cmd == "preflight":
+        sys.path.insert(0, str(REPO / "tools"))
+        import edit_checks, look_player
+        sys.exit(edit_checks.cli(lambda: look_player.preflight(spec, out, argv[1:])))
     if cmd == "check":
         sys.exit(hf("check", out))
     elif cmd == "stills":
@@ -388,7 +393,7 @@ def run(spec, argv, build, engine):
         except look_player.Refused as e:
             sys.exit(f"promote refused: {e}")
     else:
-        sys.exit(f"unknown command {cmd}: check | stills | render [4k] | player | sound | final <rev> [4k]")
+        sys.exit(f"unknown command {cmd}: preflight | check | stills | render [4k] | player | sound | final <rev> [4k]")
 
 
 def main(spec, argv):

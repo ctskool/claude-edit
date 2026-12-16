@@ -4,6 +4,19 @@ Renders a project one beat at a time, stitches the beats by stream copy, and re-
 
 Spec: `reports/2026-10-31-moves-plan-page/stage1/CONTRACT.md`. Measured results: `stage1/phase2-renderer.md`, and `BEAT-RENDER-RESULTS.md` for the spike. The spike's scripts are in `reports/2026-10-31-moves-plan-page/spike-scripts/`, kept as the record of how that evidence was made. They no longer run from there.
 
+## Before capture
+
+After `tools_local/build.py` use the current project directory as `$P`. Run from the editor root.
+
+```bash
+python -B tools/beat_render/preflight.py "$P" --beats b01,b02
+python -B tools/beat_render/preflight.py "$P" --all --at 0.2,1.3,3.5
+```
+
+Choose the built beats for early timing and geometry feedback. For a complete build use `--all`. Pick snapshot times in seconds on this cut or omit `--at` for automatic coverage. The full pass keeps the selected times and fills uncovered beat and scene windows. It runs the existing source check (including ownership and motion), geometry, lint and stills while `run.py plan <project> --profile review` prepares reusable media under the usual locks. Use `--serial` to run those jobs one at a time. The draft validates the plan again against its current inputs.
+
+Look in the printed `preflight-*/` folder under the revision's checks. It includes logs, geometry, the requested stills for a full pass and `preflight.json` with timings and exit codes. Exit 0 means the requested checks completed cleanly. Exit 1 means a source or lint failure. Exit 3 calls for inspection of missing render references or advisory geometry. Exit 4 means incomplete evidence or changed inputs. Read every finding and inspect all stills. Correct defects and check the current build before `draft`. The preflight never advances the player, creates a review or grants approval.
+
 ## Checks during capture
 
 The 540 × 960 review can inspect closed segments as other workers finish. A result is reusable only with matching video bytes and capture receipt. The change record includes `early_checks` with the number inspected, adjacent pairs scanned and any advisory frames. A pair may finish too late for that scan. The ordinary inspection handles unfinished or changed segments. The full output scan and review still run on the stitched movie. See [first-edit controls](../../docs/v3/first-edit.md#controls).

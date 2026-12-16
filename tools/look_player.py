@@ -242,6 +242,41 @@ def moved_beats(out, hf, rows, named, before, fps):
     return moved
 
 
+def preflight(spec, out, at):
+    """Sky and Blueprint share one build for the normal HyperFrames check and all stills."""
+    import edit_checks
+    from edit_files import media_revision
+
+    def stamp():
+        files = [out / name for name in ("index.html", "package.json", "hyperframes.json", "short.py")]
+        files.extend((out / "assets").rglob("*"))
+        return {path: media_revision(path) for path in files if path.is_file()}
+
+    if not getattr(spec, "BEATS", None) or spec.BEATS[0] != 0:
+        raise ValueError("BEATS must cover the opening frame")
+    fps, total = 30, round(spec.END * 30)
+    rows = beat_rows(spec, fps, total)
+    serial = "--serial" in at
+    at = [t for t in at if t != "--serial"]
+    times = edit_checks.snapshot_times(",".join(at) if at else None, fps, total, rows)
+    before = stamp()
+    parent = store.root_of(out) / "checks" if out.parent.name == "v2" else out / "checks"
+    folder = edit_checks.output_dir(parent)
+    package = ROOT / "node_modules/hyperframes"
+    if store.read_json(package / "package.json", {}).get("version") != "0.9.13":
+        raise ValueError("install the pinned HyperFrames version before preflight")
+    jobs = [edit_checks.Check("layout", ["node", package / "bin/hyperframes.mjs", "check"], out),
+            edit_checks.stills(out, folder, times)]
+    report = edit_checks.run(jobs, folder, serial)
+    report.update(times=times, beats=rows)
+    code = max(row["exit"] for row in report["checks"].values())
+    if stamp() != before or not edit_checks.complete_stills(folder, times):
+        print("Inputs changed or snapshots are missing. Rebuild and recheck.")
+        code = 4
+    print("Inspect the stills and findings. Run the separate player command after review.")
+    return edit_checks.finish(folder, report, code)
+
+
 def picture(spec, out, hf, finish, names=()):
     """Renders the review picture and returns the finished file. names: the beats a note touched; none means the whole short."""
     project = project_of(spec)

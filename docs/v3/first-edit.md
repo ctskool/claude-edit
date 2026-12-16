@@ -50,7 +50,19 @@ Start with the actual words and evidence. Keep draft work private. Reconcile tim
 - **Shorts.** Start the [requested framing](prep.md) on draft footage. An eligible 30 fps camera crop can create its timing map and half-face video with a single decode. Inspect the real framing. The [kit review](../../tools/beat_render/README.md#checks-during-capture) can flag a suspect join during capture. Check the complete stitched review, including sound and the surrounding motion.
 - **Long form.** Gather original examples and start [independent chapters](long.md#parallel-chapters) as passages settle. Run each chapter's checks and stills review as soon as it is ready. Keep the GPU available for the accepted cut. Sync changed inputs, check connections across chapters, and run the full checks on the assembled scope before each handoff. Preserve the storyboard, pilot and full review.
 
-To measure time on a real edit, use the existing handoff to note when the take arrived, the verified listen was ready, each group was ready for review, rendering began and the first checked picture was playable. Separate waiting for decisions and the GPU queue from machine work. Count simultaneous work once.
+## After the cut listen
+
+Keep the approved timing and creative direction. Check a finished group as soon as it builds. On the stable build run the full preflight before starting the separate review render.
+
+| Project | First feedback | Complete pass |
+| --- | --- | --- |
+| [Kit Short](../../tools/beat_render/README.md#before-capture) | `python -B tools/beat_render/preflight.py "$P" --beats b01,b02` | `python -B tools/beat_render/preflight.py "$P" --all --at 0.2,1.3,3.5` |
+| Sky or Blueprint | Choose real times for important reveals in the localized spec | `python -B "$P/short.py" preflight 0.2 1.3 3.5` |
+| [Long form](long.md#parallel-chapters) | `python -B templates/charcoal/build_kit/preflight.py work/my-video --writer A` | `python -B templates/charcoal/build_kit/preflight.py work/my-video` |
+
+Run from the editor root. Substitute actual beat IDs, project paths and times. Use `--partial` on the lead copy for the built long pilot. Inspect every still and finding, keep the independent reviews and review the actual motion and sound. After changes rebuild and check again. Each command accepts `--serial` to run its jobs one at a time.
+
+In the existing handoff note when the take arrived, the listen was ready, the cut was accepted, each group was ready, rendering began and the first checked picture was playable. Use `preflight.json` for the start time, elapsed seconds and each check's start offset and duration. Separate authoring and fixes, review, checks, rendering, GPU queue time and waits for decisions. Count overlapping work once. A faster check measures only that part of the edit.
 
 ## Controls
 

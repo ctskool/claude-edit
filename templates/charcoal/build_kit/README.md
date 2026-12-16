@@ -12,6 +12,7 @@ HyperFrames stays 0.9.13. Every Python and `capture_docs.mjs` line runs from the
 | `writers.py` | [Prepare parallel chapter copies](../../../docs/v3/long.md#parallel-chapters) and sync updated timing with `--sync A B C`. The lead can collect checked chapters with `--integrate A B` |
 | `tools/kit.mjs`, `tools/build.mjs` | The look, the scene helpers, the build. Copied into each project |
 | `tools/local.mjs` | Empty: a project's own one-off helpers go in its copy |
+| `preflight.py` | Run cues, joins and preview preparation on the current build. Check layout as soon as the clips are ready. |
 | `tools/make_clips.py` | Prepares clips for fresh browser captures. Cached joins leave prepared clips alone |
 | `scene_still.py` | [Package a small replacement image](../../../docs/v3/long.md#fast-feedback-during-revisions) for the scenes that display it. Leave shared artwork intact |
 | `capture_docs.mjs` | Real docs-page captures with measured sentences |
@@ -61,10 +62,16 @@ Each pull gets the article column at 3x with every sentence's line boxes, and th
 node tools/build.mjs --sections=00,01     # while working on a part
 node tools/build.mjs --partial            # a pilot: the sections written so far
 node tools/build.mjs                      # the whole video: stops on a gap, an overlap, or a last scene that misses the cut's end
-npx hyperframes check --json > check.json
+# From the editor root after building, choose the matching scope
+python -B templates/charcoal/build_kit/preflight.py work/<id> --writer A
+python -B templates/charcoal/build_kit/preflight.py work/<id> --partial
+python -B templates/charcoal/build_kit/preflight.py work/<id>
+
+# Inspect the current scenes in the corresponding full or full-X directory
 npx hyperframes snapshot --at 12.5,31
-python templates/charcoal/build_kit/layout_gate.py work/<id>   # from the repo root, after a build: the layout check (--scenes a,b after a fix)
 ```
+
+Read [assembly checks](../../../docs/v3/long.md#assembly-checks) for early feedback, individual diagnostics and reuse. The preflight includes the normal `layout_gate.py` on the whole built scope unless you request isolated scenes. Use `npx hyperframes check --json > check.json` in the relevant copy for separate runtime diagnostics.
 
 A selected build (`--sections`) creates `tools/selection.json` for the writer’s joins, preview clips, layout and stills checks. The page and the map belong together. Use `frame0` and `frames` at 30 fps. The `start` and `end` fields are on the authoring clock. A full build writes, besides the page: `tools/sections.json` (the chapters), `tools/slices.json` (one slice per scene: `key`, `frame0`, `frames`, and `ff` for a footage slice or `pg` for a designed one), `tools/clips.json` and `faces.json`. `--range=a,b`, `--reel=id,id` and `--no-voice` are what the renderer calls; you do not.
 

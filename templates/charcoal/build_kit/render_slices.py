@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
 import finish, gpu_lock, qos_watch
 import long_evidence as evidence
 from long_cache import SliceCache
+from long_clips import builder
 
 PRIO = 0        # Windows process priority for every ffmpeg and HyperFrames call (--background sets idle)
 
@@ -395,10 +396,10 @@ def render(a, job):
     pidx = cache.page_index()
     todo = []
     for s in slices:
-        s['mp4'] = store / f"{s['key']}.mp4"; s['kind'] = kind(s)
-        if cache.hit(s['mp4'], s['frames']): continue
+        s['kind'] = kind(s)
+        if job.reuse(cache, s): continue
         if s['kind'] == 'reel' and s['pg'].get('pkey'):
-            s['cached'] = cache.cached_page(s['pg']['pkey'], s['frames'])
+            s['cached'] = job.cached_page(cache, s)
             if s['cached']: s['kind'] = 'kept'
         todo.append(s)
     count = lambda k: sum(s['kind'] == k for s in todo)
@@ -412,7 +413,8 @@ def render(a, job):
     # footage or a kept reel must not rebuild clips at the other resolution.
     if ((count('reel') or count('page')) and (FULL / 'tools' / 'make_clips.py').exists()
             and json.loads((FULL / 'tools' / 'clips.json').read_text())):
-        r = subprocess.run([sys.executable, 'tools/make_clips.py'], cwd=FULL, capture_output=True, text=True, env=job.clip_env(K))
+        tool = str(builder(FULL)) if cache.strict else 'tools/make_clips.py'
+        r = subprocess.run([sys.executable, tool], cwd=FULL, capture_output=True, text=True, env=job.clip_env(K))
         print('clips: ' + (r.stdout.strip().splitlines() or ['none'])[-1], flush=True)
         if r.returncode:
             sys.exit('make_clips.py failed, nothing rendered:\n' + (r.stdout + r.stderr)[-1500:])

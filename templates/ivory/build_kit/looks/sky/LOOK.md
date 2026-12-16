@@ -20,8 +20,8 @@ The **pixel Claude guide** acting the short out on a bright pixel sky. Chase bui
 
 Run only the localized `short.py` from **Writing a new short** below. From the checkout root, set `$P` to `work/<id>/v2/sky` for each call.
 
-- `python -B "$P/short.py" check` checks HyperFrames lint and runtime. Resolve failures and inspect warnings on this edit.
-- `python -B "$P/short.py" stills 3.9 18.8` saves snapshots under `$P/checks`. Choose times from this cut.
+- For a first build run `python -B "$P/short.py" preflight 3.9 18.8` with times from this cut. It checks the beat clock and runs the HyperFrames check alongside snapshots. Inspect the printed folder for all stills and findings. Add `--serial` for sequential checks.
+- To investigate individually, use `python -B "$P/short.py" check` for lint and runtime or `python -B "$P/short.py" stills 3.9 18.8` for snapshots under `$P/checks`. Resolve failures and inspect warnings on this edit.
 - Use `player` for picture review and [short finish](../../../../../.claude/skills/claude-edit/short-finish.md) for approved delivery.
 
 ## The side-scroller (the default since 2026-11-28)

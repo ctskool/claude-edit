@@ -71,3 +71,25 @@ def test_stale_ranges_missing_slices_and_malformed_joins_are_refused(intro):
     save(cuts, [])
     with pytest.raises(ValueError, match="cuts.json"):
         joins.check(intro, True)
+
+
+def test_declared_film_after_spoken_cut_has_two_independent_boundaries(intro):
+    tools = intro / "full/tools"
+    save(tools / "retime.json", [[5, 1]])
+    cfg = {"fps": 30, "dialogueEnd0": 49, "end0": 51}
+    save(tools / "video.json", cfg)
+    assert joins.check(intro, True)["frames"] == 1351
+    path = tools / "slices.json"
+    scenes = json.loads(path.read_text()) + [{"frame0": 1351, "frames": 149}, {"frame0": 1500, "frames": 60}]
+    save(path, scenes)
+    assert joins.check(intro) == dict(big=2, bad=[], late=[], joins=2, frames=1560, outside=0)
+    for changes in ({"dialogueEnd0": 48}, {"dialogueEnd0": None}, {"end0": 50.9},
+                    {"end0": 51.1}, {"dialogueEnd0": 51}, {"fps": 60}):
+        save(tools / "video.json", {**cfg, **changes})
+        assert joins.main([str(intro)]) == 2
+    save(tools / "video.json", {"fps": 30, "end0": 51})
+    assert joins.main([str(intro)]) == 2
+    save(tools / "video.json", cfg)
+    save(path, scenes[:2] + [{"frame0": 1351, "frames": 209}])
+    with pytest.raises(ValueError, match="separate post-roll"):
+        joins.check(intro)

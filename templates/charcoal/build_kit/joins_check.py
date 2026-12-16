@@ -23,6 +23,7 @@ from writers import CLOCK, compare_assignment
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from edit_evidence import object_at, read
 from cut_binding import detail_id
+from long_evidence import timeline
 
 
 def writer_slices(home, writer):
@@ -92,6 +93,19 @@ def check(home, partial=False, writer=None):
         limit = first + scene["frames"]
         windows[-1][1] = limit
 
+    # A declared post-roll has its own boundary. The cut still owns every speech join.
+    cfg = object_at(home / "full/tools/video.json")
+    postroll = "dialogueEnd0" in cfg
+    if postroll:
+        if (cfg.get("fps", 30) != 30 or any(type(cfg.get(k)) not in (int, float)
+                or not math.isfinite(cfg[k]) for k in ("dialogueEnd0", "end0"))
+                or not 0 < cfg["dialogueEnd0"] < cfg["end0"]):
+            raise ValueError("invalid post-roll clock")
+        spoken, _ = timeline(home, "dialogueEnd0")
+        whole, _ = timeline(home)
+        if whole <= spoken or any(row["frame0"] < spoken < row["frame0"] + row["frames"] for row in slices):
+            raise ValueError("a separate post-roll scene must start on the dialogue boundary")
+        start = [frame for frame in start if frame < spoken]
     elapsed, last = 0, 0
     joins, big, bad, late = 0, 0, [], []
     for i, (a, b) in enumerate(keeps):
@@ -115,6 +129,8 @@ def check(home, partial=False, writer=None):
         joins += 1
         if c["big"]:
             big += 1
+            if not start:
+                raise ValueError("speech join beyond the declared dialogue boundary")
             nearest = min(start, key=lambda f: abs(t * 30 - f))
             if abs(t * 30 - nearest) > 9:
                 k = next((i for i, w in enumerate(words) if w[1] >= float(t) - .02), len(words))
@@ -124,6 +140,11 @@ def check(home, partial=False, writer=None):
         if jf not in start and nxt is not None:
             late.append((float(t), jf, nxt))
     total = math.floor(elapsed / fps * 30 + Fraction(1, 2))
+    if postroll:
+        if total != spoken or limit > whole or (not partial and not scoped and limit != whole):
+            raise ValueError(f"cut has {total} frames, declared dialogue ends at {spoken}, "
+                             f"built through {limit} of {whole} frames")
+        total = whole
     if scoped:
         if limit > total + 1:
             raise ValueError(f"writer scenes extend beyond the {total}-frame cut")

@@ -16,6 +16,7 @@ The short as **one engineering drawing**. Chase asked for it on 2026-11-19 ("a b
 
 It renders through **HyperFrames** like every other short [Chase, 2026-11-19: "get it working on HyperFrames like the rest"]. `bp.py` writes a standalone HyperFrames project at the spec's `OUT` (root `data-composition-id="blueprint"`, 1080 x 1920, the drawing on top, his face as a framework-owned `<video>` at y 998, the voice and the cue track as `<audio>`). Run a short:
 
+- For the localized spec, run `python -B "$P/short.py" preflight 3.9 8.2`. Choose real times on the cut. One build checks beat timing and runs the HyperFrames check alongside stills. Inspect every image and finding in the printed folder. Add `--serial` for sequential checks. The individual commands remain available for diagnostics.
 - `python templates/ivory/build_kit/looks/blueprint/examples/<id>.py check`: HyperFrames check. Expect warnings for word-length captions (`line_unread`) and contrast flags on the soft grey labels and orange on blue; those are the approved design. Lint and runtime must be clean.
 - `... stills 3.9 8.2`: HyperFrames snapshots in `<OUT>/checks`.
 - `... render 4k`: `hyperframes render --resolution portrait-4k`, then `tools/finish.py` to -14 LUFS: `<OUT>/<NAME>_4k30.mp4`. The rea short took 16 minutes at 4K on the RTX 5090; run it in the background. `render` without `4k` gives 1080.

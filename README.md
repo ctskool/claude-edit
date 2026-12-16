@@ -39,6 +39,7 @@
 Start with [the installer](INSTALL.md) or update an existing installation by rerunning it. Keep your project folder and finish older edits in their original checkout when possible. Use `/claude-edit` in Claude Code. For Codex, open this checkout and use the [local V3 skill](.agents/skills/claude-edit-v3/SKILL.md).
 
 - **Start a new edit.** [Prepare a Short or long-form cut](docs/v3/first-edit.md) with speech setup, camera work and checks running side by side where possible. Claude still selects takes from the transcript, and you hear and approve the cut before the picture review.
+- **Check the first build.** [Run timing, layout and media checks together](docs/v3/first-edit.md#after-the-cut-listen). Inspect the stills before starting a review render. Long projects can reuse verified chapter clips and keep an unchanged pilot when later artwork arrives.
 - **Resume an edit.** Run `python -B tools/project.py status <id> --json` from the checkout to see the current cut, outstanding notes and next decision.
 - **Review exactly what changed.** Ask for [timeline highlights](docs/v3/highlights.md) and use **Play changes** to watch the revised sections in order. Highlights belong to one exact movie.
 - **Revise a Short.** In a new kit project, [graphics and camera punch-ins](tools/beat_render/README.md#punch-in-revisions) can be tracked separately. A small graphic change can reuse later beats while the stitched video still gets checked.

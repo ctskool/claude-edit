@@ -1,5 +1,6 @@
 """One command for a first draft, one for a change. CONTRACT.md sections 4 to 6.
 
+  python tools/beat_render/run.py plan   <project> --profile review  # media preparation only
   python tools/beat_render/run.py draft  <project> --profile review [--workers N] [--force]
   python tools/beat_render/run.py change <project> --profile review [--workers N] [--kind caption]
   python tools/beat_render/run.py stitch <project> --profile review
@@ -718,7 +719,7 @@ def refs_cmd(run, args, tmp, started):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Beat renderer")
-    parser.add_argument("command", choices=["draft", "change", "stitch", "refs"])
+    parser.add_argument("command", choices=["plan", "draft", "change", "stitch", "refs"])
     parser.add_argument("project")
     parser.add_argument("--profile", default="review")
     parser.add_argument("--workers", type=int)
@@ -758,6 +759,11 @@ def locked_main(run, args, started):
             store.lock(run.root)
             cleanup.callback(store.unlock, run.root)
             run.require_snapshot("while queued")
+            if args.command == "plan":
+                run.ensure_plan()
+                run.require_snapshot("after preparing the media")
+                print(f"Prepared media for {run.map['composition_rev']} in {run.timings['plan']}s")
+                return 0
             tmp = store.new_tmp(run.root)
             cleanup.callback(store.clear_tmp, run.root)
             cleanup.callback(qos_watch.start())

@@ -1,6 +1,6 @@
 # Short review
 
-Use after the build checks on the approved cut. The visual reviewer gets rendered evidence only. Record checking work in the existing handoff.
+Use after the build checks on the approved cut. The visual reviewer gets rendered evidence only. Record checking work in the existing handoff. Use the reports and stills from the [full preflight](short-build.md) for the same build. Repeat affected checks after edits. The player still needs a checked render.
 
 ## 5. Review render
 

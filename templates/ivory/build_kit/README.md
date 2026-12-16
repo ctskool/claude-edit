@@ -198,9 +198,13 @@ Fix each line unless the plan truly needs it, and list what is left in the build
 
 ## QA, in this order
 
-Use the current style directory `$P` from [project status](../../../.claude/skills/claude-edit/application.md). Run the commands individually and check each result.
+Use the current style directory `$P` from [project status](../../../.claude/skills/claude-edit/application.md).
 
-1. From `$P` run `python tools_local/build.py`.
-2. From the checkout root run `python -B tools/beat_check/conform.py "$P" --all`. Require PASS on its `owner_audit` finding. Inspect `motionlint` in the same report. The renderer also checks ownership automatically before rendering. Exit 0 is valid. Before rendering, exit 3 is expected for missing render references. Resolve every FAIL. Exit 4 means the page was never measured and stops QA.
-3. From `$P` run `npx hyperframes lint`. Only if you need a separate motion report, run `python -B tools/motionlint.py "$P/index.html" --pack editorial` from the checkout root.
-4. From the checkout root run `python -B tools/beat_check/geometry.py "$P"`. Inspect warnings. From `$P` run `npx hyperframes snapshot --at <times>` and inspect one frame per scene. Continue with [short review](../../../.claude/skills/claude-edit/short-review.md).
+1. In `$P` run `python tools_local/build.py`. After each stable group, use `python -B tools/beat_render/preflight.py "$P" --beats b01,b02` from the checkout root for early feedback on those beats.
+2. On the complete build run `python -B tools/beat_render/preflight.py "$P" --all --at 0.2,1.3,3.5` from the root. Choose real times from this cut. It runs the checks below together while preparing review media. Read the logs and inspect every still. Fix problems and rebuild before [short review](../../../.claude/skills/claude-edit/short-review.md).
+
+For individual diagnostics use the following commands. A successful full pass on unchanged inputs already includes them.
+
+- From the checkout root run `python -B tools/beat_check/conform.py "$P" --all`. Require PASS on `owner_audit` and inspect `motionlint`. The renderer checks ownership again before capture. Pre-render exit 3 can mean missing render references. Resolve every FAIL. Exit 4 stops QA.
+- From `$P` run `npx hyperframes lint`. For a separate motion report, run `python -B tools/motionlint.py "$P/index.html" --pack editorial` from the root.
+- From the root run `python -B tools/beat_check/geometry.py "$P"`. Inspect warnings. From `$P` run `npx hyperframes snapshot --at <times>` and inspect at least one frame per scene. See [preflight details](../../../tools/beat_render/README.md#before-capture).

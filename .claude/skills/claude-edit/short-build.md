@@ -25,6 +25,8 @@ One editor plans and builds the short. Before the kit, answer the four existing 
 
 Now use `templates/ivory/LIGHT.md` and the selected look's `LOOK.md`. For the kit open `templates/ivory/build_kit/README.md` as needed. For a new Sky or Blueprint project follow its own engine and define `SOUND_V3 = True` with an empty `SOUNDS` before the first player render. A new Sky uses the requested one-shot side-scroller by default, with one or two earned full-frame graphic stretches of two to four seconds. Blueprint uses its continuous engineering drawing. These two use their own player and sound commands with the same decisions. Preserve existing specs on resume.
 
+For **Sky and Blueprint**, run `python -B "$P/short.py" preflight 3.9 8.2` with times from this cut. One build checks the beat clock, runs the usual HyperFrames check and captures the chosen stills plus any uncovered beats. Inspect the results and the actual motion. Use the engine's separate `player` step for review.
+
 1. **Facts.** Decide what will appear on screen, then verify only that. Every number, name, price and quote on a graphic gets a `work/<id>/facts.json` entry with source and date. A spoken claim nothing supports stays in the caption, and the graphic shows the neutral thing it is about.
 2. **Plates.** Capture only the pages the video needs: write `work/<id>/shots.spec.json` and run `python tools/capture_cache.py work/<id>/shared/shots work/<id>/shots.spec.json`. His own clips go in `shared/clips`. Measure crops on the capture, never by guess.
 3. **Plan.** On a fresh V3 kit, write `$P/plan.json` once and add `--from-plan` to the setup command below to create `work/<id>/beats.json`. Or write both from the same data. Keep existing contracts on resume. Caption `words` and event `word_i` are zero-based array positions in `words.json`. Source IDs can skip numbers. Snap every beat edge to a 30 fps frame. Put each BIG join on its frame in the face clip, read from `face_map.json`, not on the cut's own time: on 1106-1 two joins sat one frame apart and failed as double cuts. `beats.json` carries `allow_full_face`, its source, `cta_start` and each beat's `copy`.
@@ -51,7 +53,14 @@ python templates/ivory/build_kit/new_project.py <id>     # --from-plan on first 
 # from $P
 python tools_local/build.py
 ```
-Follow the kit README's QA order. Run `python -B tools/beat_check/conform.py "$P" --all` once. Require the embedded owner audit to pass and read the motion report. Exit 0 passes. Before rendering, exit 3 can reflect missing references. Investigate every unresolved item and fix any FAIL. Then run `npx hyperframes lint` from `$P`, `python -B tools/beat_check/geometry.py "$P"` from the checkout root (advisory), and `npx hyperframes snapshot --at <one time per scene>` from `$P`. Inspect every snapshot before spending a render.
+From the checkout root, check a finished beat or group as soon as it builds. Choose real IDs. On the stable build run the complete pass once. Pick times for the important reveals and their settled states.
+
+```bash
+python -B tools/beat_render/preflight.py "$P" --beats b01,b02
+python -B tools/beat_render/preflight.py "$P" --all --at 0.3,1.7,3.4
+```
+
+The early pass checks timing and geometry only in the chosen beats. The full pass runs `python -B tools/beat_check/conform.py "$P" --all`, geometry, HyperFrames lint, snapshots and review media preparation together. It adds a still for any uncovered beat or scene window. Use `--serial` if the machine is busy. Read each result in the printed folder. Require the owner audit to pass, read the motion report and inspect every still before rendering. Exit 1 stops for defects. For exit 3, inspect missing render references and advisory geometry findings. Resolve defects before continuing. Exit 4 means an incomplete check. Rebuild after edits and repeat the full pass. Media preparation never opens or approves a draft.
 - Bind each beat's anchor and every `beats.json` copy line. A full-face beat has no scene: bind its anchor to its chip as `present`. An element that is up on the switch frame, one frame ahead of its word, takes `lead_frames` 1 in its bind. Do not move it a frame later, which leaves an empty panel.
 - Consult `templates/ivory/library/INDEX.md` when useful for the chosen direction. Invent or adapt components freely. Keep custom work inspectable with owner, timing and copy bindings.
 - Follow [intake](intake.md) for image creation. Record generated scene assets in `ASSETS.md` with prompt, dimensions and path. Never generate evidence or a person.

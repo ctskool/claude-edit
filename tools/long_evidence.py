@@ -21,6 +21,7 @@ from edit_evidence import (FIELDS, REVISION, approval_of, binds, digest, inside,
                            output_record, read, sha)
 from edit_files import exclusive, media_revision, process_alive, write_json
 from cut_binding import require_review, v3
+from long_art import Artwork
 
 FINAL = re.compile("final" + REVISION)
 MARKER = "v2/editorial/longform.json"
@@ -71,11 +72,11 @@ def probe(mp4):
     return {"width": v["width"], "height": v["height"], "fps": int(rate), "frames": frames}
 
 
-def timeline(home):
+def timeline(home, edge="end0"):
     """Same end, retime and whole-frame rounding as kit.mjs / build.mjs."""
     tools = home / "full/tools"
     cfg = object_at(tools / "video.json")
-    end = cfg["end0"]
+    end = cfg[edge]
     fps = cfg.get("fps", 30)
     end = end + sum(add for at, add in read(tools / "retime.json", []) if end > at + 1e-6)
     return math.floor(end * fps + .5), fps
@@ -158,7 +159,7 @@ def raw_time(t, holds):
     return t - adjustment
 
 
-def bind_cache(home, records, slices):
+def bind_cache(home, records, slices, *, previous=None, legacy=None):
     """Scope V3's cache to the bytes behind a filename as well as the build's recipe.
     Editorial text and voice changes have no effect on standalone footage or browser backgrounds.
     """
@@ -167,14 +168,12 @@ def bind_cache(home, records, slices):
     hashes = media_hashes(records)
     raw = {key: hashes.get("raw/" + name) for key, name in (("screen", "cut.mp4"), ("cam", "cam_cut.mp4"))}
     face = hashes.get("full/assets/face.mp4")
-    artwork = {p: h for p, h in hashes.items() if p.startswith("full/assets/")
-               and p not in ("full/assets/face.mp4", "full/assets/voice.m4a", "full/assets/words.json")}
-    art = digest(artwork) if artwork else None
     tools = home / "full/tools"
     clips = read(tools / "clips.json", [])
     holds = read(tools / "holds.json", [])
     framing = object_at(tools / "video.json").get("face", {})
     stage = {name: sha(tools / name) for name in ("build.mjs", "kit.mjs") if (tools / name).is_file()}
+    art = Artwork(home, hashes, stage, previous)
     for s in slices:
         ff = s.get("ff") or {}
         pg = s.get("pg") or {}
@@ -183,20 +182,23 @@ def bind_cache(home, records, slices):
             # Same HTML and duration can point at a different moment in the same camera file.
             sources.append([ff.get("src"), raw.get(ff.get("src")), raw_time(ff.get("t0", 0), holds),
                             ff.get("crop"), ff.get("h")])
+        alternatives = ()
         if not ff or ff.get("card"):
-            sources.append(art)
+            own = [c for c in clips if c["id"].startswith(s["id"] + "-")]
+            token, alternatives = art.key(s["id"], own) if pg and not ff else (art.whole, ())
+            sources.append(token)
             if pg:
                 sources.append(stage)
-            for clip in clips:
-                if clip["id"].startswith(s["id"] + "-"):
-                    sources.append([clip, raw.get(clip["src"]), raw_time(clip["start"], holds),
-                                    raw_time(clip["end"], holds)])
+            for clip in own:
+                sources.append([clip, raw.get(clip["src"]), raw_time(clip["start"], holds),
+                                raw_time(clip["end"], holds)])
             card = ff.get("card")
             if card:
-                card["assets"] = art or ""
+                card["assets"] = art.whole or ""
                 sources.append([card, hashes.get("full/" + card["html"])])
-        if pg.get("pkey") and any(sources):
-            pg["pkey"] = digest([pg["pkey"], sources])[:16]
+        page, count = pg.get("pkey"), len(sources)
+        if page and any(sources):
+            pg["pkey"] = digest([page, sources])[:16]
         # A camera move requires a new composite, but the browser's background remains reusable.
         if ff.get("win") or pg.get("win") or pg.get("moves"):
             sources.append([face, s.get("frame0"), ff.get("win") or pg.get("win"),
@@ -204,7 +206,13 @@ def bind_cache(home, records, slices):
         elif not (pg or ff):
             sources.append(face)
         if any(sources):
-            s["key"] = digest([s["key"], sources])[:16]
+            original = s["key"]
+            s["key"] = digest([original, sources])[:16]
+            if legacy is not None and alternatives:
+                # Keep the old key on a verified hit. All non-art inputs remain identical.
+                legacy[s["key"]] = [(digest([original, [token, *sources[1:]]])[:16],
+                                     digest([page, [token, *sources[1:count]]])[:16] if page else None)
+                                    for token in alternatives]
     return {k: v for k, v in raw.items() if v}
 
 
@@ -413,18 +421,54 @@ class Render:
             raise ValueError("slices do not cover today's cut. Use --partial only for a pilot")
         if self.final and not self.dry:
             self._check_approval()
-        previous = object_at(self.home / MARKER)
+        previous = object_at(self.home / MARKER).get("media")
+        if not isinstance(previous, dict) or not all(isinstance(r, dict) and isinstance(r.get("sha256"), str)
+                                                    for r in previous.values()):
+            previous = {}
         self.record = {"schema": 3, "revision": self.rev, "renderer": self.backend,
                        "scope": "pilot" if self.partial or self.rev.lower().startswith("pilot") else "full",
                        "frames": total, "fps": fps, "width": 3840 if self.res else 1920,
                        "height": 2160 if self.res else 1080, "sources": long_sources(self.home, before=self.authored),
-                       "media": media(self.home, previous.get("media") or {})}
-        self.raw = bind_cache(self.home, self.record["media"], slices)
+                       "media": media(self.home, previous)}
+        self.legacy_keys = {}
+        old_art = media_hashes(previous)
+        self.raw = bind_cache(self.home, self.record["media"], slices, previous=old_art, legacy=self.legacy_keys)
         if self.final and not self.dry and total != self.marker["frames"]:
             raise ValueError("the final and review frame counts differ")
 
+    def reuse(self, cache, row):
+        """Both cache generations require the normal resolution, frame and byte proof."""
+        path = cache.store / (row["key"] + ".mp4")
+        row["mp4"] = path
+        if cache.hit(path, row["frames"]):
+            return True
+        for key, page in self.legacy_keys.get(row["key"], ()):
+            other = cache.store / (key + ".mp4")
+            if cache.hit(other, row["frames"]):
+                row["mp4"], row["key"] = other, key
+                if page:
+                    row["pg"]["pkey"] = page
+                return True
+        return False
+
+    def cached_page(self, cache, row):
+        candidates = [row["pg"]["pkey"], *(p for _, p in self.legacy_keys.get(row["key"], ()))]
+        for page in candidates:
+            found = cache.cached_page(page, row["frames"])
+            if found:
+                row["pg"]["pkey"] = page
+                return found
+        return None
+
     def clip_env(self, scale):
-        return {**os.environ, "CLIP_SCALE": str(scale), "CLAUDE_EDIT_RAW_HASHES": json.dumps(self.raw)}
+        records = self.record["media"]
+        revisions = {}
+        for src, name in (("cam", "cam_cut.mp4"), ("screen", "cut.mp4")):
+            if src in self.raw:
+                rec = records["raw/" + name]
+                revisions[src] = [rec["size"], rec["mtime_ns"], rec["revision"]]
+        return {**os.environ, "CLIP_SCALE": str(scale), "CLAUDE_EDIT_RAW_HASHES": json.dumps(self.raw),
+                "CLAUDE_EDIT_RAW_REVISIONS": json.dumps(revisions)}
 
     def _check_approval(self, verify=False):
         if (self.pic, self.marker) != full_review(self.home, verify) or consent(self.home, self.pic) != self.approved:

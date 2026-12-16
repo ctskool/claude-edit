@@ -37,7 +37,7 @@ One editor plans and builds the short. With the words and raw evidence available
 
 ## 4. First edit
 
-Use [short build](short-build.md) for sources, pilot and build checks. Show the pilot on the approved timing unless he asked to go straight through. Build the rest from that direction. Preserve the same checks on original work as on a reused component.
+Use [short build](short-build.md) for sources, pilot and build checks. Show the pilot on the approved timing unless he asked to go straight through. Build the rest from that direction. Preserve the same checks on original work as on a reused component. Check finished beat groups early. Run the full preflight on the stable build and inspect every still before the review render.
 
 ## 5. Review render
 

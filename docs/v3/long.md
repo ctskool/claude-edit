@@ -16,20 +16,19 @@ python -B templates/charcoal/build_kit/writers.py work/my-video A=00-hook,01-sta
 
 It creates `full-A`, `full-B` and `full-C` with independent project code. It leaves `full` alone and never overwrites an existing slot. Each writer gets private artwork, words and preview clips. Existing face and voice tracks use hard links where possible. Treat those tracks as read-only, replace them on a media refresh and use `--copy-assets` for fully separate files. Keep new assets prefix-specific. Only a writer's current chapters come along. Start the writers at once, using the available parallel capacity. No chapter depends on a prior writer's creative decision.
 
-From `work/my-video/full-B` in the example, run the following. Use `--sections=00,01` in A and `--sections=03,04` in C. Each `--sections` build creates its own `tools/selection.json` alongside the preview. A full or pilot build keeps its own slice map and clip recipes. Where current raw media exist, `make_clips.py --all` prepares local `writer-clips/` without changing shared footage.
+From `work/my-video/full-B` in the example, build the assigned sections. Use `--sections=00,01` in A and `--sections=03,04` in C. Each selection gets a local `tools/selection.json` and preview. Full and pilot builds keep their own slice map and clip recipes.
 
 ```powershell
 node tools/build.mjs --sections=02
-node tools/cuecheck.mjs
-python -B tools/make_clips.py --all
 ```
 
-From the root check each writer as soon as its work is ready.
+When the footage is ready, run this from the editor root. Substitute the actual writer suffix. For quick feedback during writing add `--scenes intro,title` with IDs from the build. The whole chapter must pass before handoff.
 
 ```powershell
-python -B templates/charcoal/build_kit/joins_check.py work/my-video --writer B
-python -B templates/charcoal/build_kit/layout_gate.py work/my-video/full-B
+python -B templates/charcoal/build_kit/preflight.py work/my-video --writer B
 ```
+
+The command runs cues and joins alongside local clip preparation. Layout starts once the clips are ready. For isolated feedback the stock builder prepares just the clips referenced by the preview. Keep `writer-clips/` until assembly has finished. The lead can copy a match without touching a writer's files.
 
 The local join check covers only selected frames, including disjoint sections, and identifies changed timing or a competing edit in `full`. Stills and layout use actual retimed frames. A changed project brief is a reason to read the new direction. It has no power to invalidate a render or grant approval. Pass current stills directly to the existing [independent reviewer](../../templates/charcoal/build_kit/REVIEW-BRIEF.md) for that group. Keep unreviewed work and feedback flowing in parallel.
 
@@ -48,6 +47,23 @@ python -B templates/charcoal/build_kit/writers.py work/my-video --sync A B C
 ```
 
 Sync leaves chapter files and artwork alone. It checks for conflicting local edits first. Rebuild changed slots with the same `--sections` command. Keep writing through the media refresh. Run these checks after it settles. On older projects retain their existing tools. If they predate the selection map, use their established manual copies and check joins and layout on the assembled timeline.
+
+## Assembly checks
+
+After integrating the chapters, build the current scope from `work/my-video/full`. Use `node tools/build.mjs --partial` for the pilot, then `node tools/build.mjs` for the complete episode. After each build run the corresponding command from the editor root.
+
+```powershell
+python -B templates/charcoal/build_kit/preflight.py work/my-video --partial
+python -B templates/charcoal/build_kit/preflight.py work/my-video
+```
+
+Add `--serial` on a busy machine. Read the individual logs, `layout.json` and timings in the printed `checks/preflight-*/` directory. Exit 1 reports findings, including missing cues. Exit 4 indicates incomplete measurements, changed inputs or a failed command. Investigate all warnings, including distant cues, even on exit 0. Rebuild after changes. The optional `--scenes` preview cannot clear the assembled episode. If an episode has a separate ending after speech, the existing `dialogueEnd0` and `end0` must map to the end of the cut and the end of the build respectively. Start a separate scene on that boundary. Ordinary episodes need only their existing end time.
+
+For individual diagnostics, run `node tools/cuecheck.mjs` and `python -B tools/make_clips.py --all` in the relevant copy. From the editor root, run `python -B templates/charcoal/build_kit/joins_check.py work/my-video` with the same scope and `python -B templates/charcoal/build_kit/layout_gate.py work/my-video/full` on the built folder. Use `full-B` for writer B. While awaiting footage, you can already check the cues. The full preflight includes these checks.
+
+The stock preview and render commands use the same verified cut identity. A reusable chapter clip needs the same source, crop, dimensions, mapped time range, scale and frame count. The builder hashes a private copy before using it. Missing or damaged copies are rebuilt. Render-only footage can still come straight from the cut. A project with a customized clip builder keeps its own tool.
+
+On standard static pages the renderer tracks the stills and videos used in that scene. New artwork elsewhere can leave the opening untouched. Changes to the page, its dependencies, footage or camera still invalidate the affected work. Shared resources such as fonts stay in every page's key. Unrecognized pages and dynamic asset choices retain the full artwork check. An older pilot can supply matching frames only with verified cache records. The complete input list still governs approval. Keep all creative reviews and check the finished episode.
 
 Use the ordinary numbered storyboard. When a distant return is worth seeing together, the [optional linked view](../../templates/charcoal/build_kit/README.md#storyboardpy) reuses those rows. The lead checks the handoffs between chapter writers, the promise against its payoff and the sound across cuts in the existing pilot and review. Send only concrete fixes back, in parallel. No second overall still review for unchanged scenes.
 
@@ -71,7 +87,7 @@ python -B templates/charcoal/build_kit/scene_still.py work/my-video work/my-vide
 
 Copy the printed import into the consuming chapter under `full/tools/sections/`. Use the imported URL in the scene, for example `<img src="${still}" alt="">` inside a JavaScript template literal. Rebuild and inspect the result. The content-addressed JSON under `full/tools/scene-stills/` is an authored project input. Each scene that renders the image contains its bytes in the generated HTML. This makes the ordinary slice and browser caches track exactly those uses. A new replacement gets a new import. Give each import its own variable name if the chapter uses several stills. Keep shared styles, fonts, large media and animation in the existing shared asset workflow. Writer integration collects chapter files and shared artwork only.
 
-To see how much work remains after a change, run `python -B templates/charcoal/build_kit/render_slices.py work/my-video --rev check1 --dry` on the lead copy when no writer is building there. This runs the builder and reports the planned work without rendering a movie. Cached joins now leave prepared clips at their current resolution. Prepare clips explicitly for browser previews as usual.
+To see how much work remains after a change, run `python -B templates/charcoal/build_kit/render_slices.py work/my-video --rev check1 --dry` on the lead copy when no writer is building there. This runs the builder and reports the planned work without rendering a movie. Cached joins now leave prepared clips at their current resolution. The full preflight prepares browser previews.
 
 ## Render and review
 

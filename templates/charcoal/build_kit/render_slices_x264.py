@@ -30,6 +30,7 @@ import long_evidence as evidence
 import render_slices
 from render_slices import facewin_stills, frames, join, run, worker_dir
 from long_cache import SliceCache
+from long_clips import builder
 
 raw_time = evidence.raw_time
 # HyperFrames 0.9.13's encoder arguments (read from its running ffmpeg and the x264 options in a rendered slice).
@@ -110,8 +111,7 @@ def render(a, job):
     cache = SliceCache(store, K, FPS, frames)
     pages, footage = queue.Queue(), queue.Queue()
     for s in slices:
-        s['mp4'] = store / f"{s['key']}.mp4"
-        if not cache.hit(s['mp4'], s['frames']):
+        if not job.reuse(cache, s):
             (footage if s.get('ff') and not a.no_ff and FPS == 30 else pages).put(s)
     todo = list(footage.queue) + list(pages.queue)
     print(f"{len(slices)} slices: {len(slices) - len(todo)} re-used, {footage.qsize()} footage + {pages.qsize()} page to render "
@@ -123,7 +123,8 @@ def render(a, job):
     # The clips the page route needs (kit.mjs clipTag), at this render's size: every clip with --no-ff, else only designed scenes'.
     if (not pages.empty() and (FULL / 'tools' / 'make_clips.py').exists()
             and json.loads((FULL / 'tools' / 'clips.json').read_text())):
-        r = subprocess.run([sys.executable, 'tools/make_clips.py'] + (['--all'] if a.no_ff or FPS != 30 else []), cwd=FULL, capture_output=True, text=True,
+        tool = str(builder(FULL)) if cache.strict else 'tools/make_clips.py'
+        r = subprocess.run([sys.executable, tool] + (['--all'] if a.no_ff or FPS != 30 else []), cwd=FULL, capture_output=True, text=True,
                            env=job.clip_env(K))
         print('clips: ' + (r.stdout.strip().splitlines() or ['none'])[-1], flush=True)
         if r.returncode:

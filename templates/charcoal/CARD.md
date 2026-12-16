@@ -51,12 +51,11 @@ python -B templates/charcoal/build_kit/new_project.py <id> --refresh-media [--ke
 
 # From work/<id>/full, build the current scope
 node tools/build.mjs --partial         # omit --partial for the complete cut
-node tools/cuecheck.mjs
-python -B tools/make_clips.py --all    # after building, when the local draft media are ready
 
-# From the editor root
-python -B templates/charcoal/build_kit/joins_check.py work/<id> --partial  # omit --partial for the complete cut
-python -B templates/charcoal/build_kit/layout_gate.py work/<id> [--scenes a,b]
+# From the editor root once footage is ready. Omit --partial on a complete build.
+python -B templates/charcoal/build_kit/preflight.py work/<id> --partial
+# This runs cuecheck.mjs, joins_check.py and make_clips.py --all, then layout_gate.py.
+# Use --writer X for a chapter build. Add --scenes a,b for isolated feedback, then repeat on the whole scope.
 
 # From work/<id>/full for snapshots, then return to the root for storyboard and renders
 npx hyperframes snapshot --at 12.5,31          # look at every scene you wrote, mid-reveal and revealed
