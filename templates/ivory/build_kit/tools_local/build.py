@@ -186,6 +186,13 @@ except FileNotFoundError as e:
     stop([f"scene asset missing: {e.filename}. Add it to shared/ and rerun new_project.py, or correct the scene's asset path"])
 css = (HERE / "style.css").read_text(encoding="utf8")
 js = (HERE / "timeline.js").read_text(encoding="utf8")
+if hasattr(scenes, "compose"):
+    from creative.author import assemble
+    try:
+        fragment, js = assemble(scenes.compose, plan, words, owners, scenes.own, js, ROOT)
+        body += "\n" + fragment
+    except Exception as exc:
+        stop([f"scenes.compose: {exc}"])
 if plan.get("look") not in (None, "ivory"):
     # a look is CSS laid over the kit's, plus a table of ivory literals to swap wherever a scene or the timeline wrote one
     look_dir = LOOKS / plan["look"]

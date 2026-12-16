@@ -12,6 +12,8 @@ Plan once across the take. Use Chase's four questions in `RUN.md` and a short sh
 
 ## Write in parallel
 
+After choosing the direction, use [recording search and optional motion tools](../../../docs/v3/creative-tools.md) where useful. The lead can start one CPU index from the available recordings. Writers can look up individual passages, prepare crops and measure type in parallel while continuing their own chapters. Verify what the recording actually shows. Use the current cut to relocate work after trims and revisit any uncertain match. A section may mix authored layers with native scenes or use the kit alone. Inspect the preflight motion log for declared holds.
+
 Keep the GPU available for corrected footage during the cut listen. Defer full speculative renders until the cut settles.
 
 Use the [chapter brief](../../../templates/charcoal/build_kit/BUILD-BRIEF.md). One group per copy, parallel by default unless Chase requests a single builder. Give each writer and reviewer the absolute editor root, project path and assigned copy. Set the working directory for each command, including local clip preparation inside that copy. Pass along the spoken edges, real sources and any necessary connections. Every writer finds their own approach before opening the scene inventory. On resume, read the current direction and notes. When footage arrives or the timing changes, use [the chapter commands](../../../docs/v3/long.md#parallel-chapters) to sync active copies to the agreed cut. Keep writing while media refresh. Revisit only affected ideas.

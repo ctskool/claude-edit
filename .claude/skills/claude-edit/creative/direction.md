@@ -10,4 +10,6 @@ Use the existing four planning questions in `RUN.md` to carry forward the ambiti
 
 Now look at the tools. Reuse anything that serves the idea, change it when useful and build something original when the idea calls for it. If the first technique fails, protect the idea while changing how you execute it. Keep the editorial constraints, the truth of the footage and the verified facts.
 
+Only after choosing the concept, consult [the optional authoring tools](../../../../docs/v3/creative-tools.md) if they save work. Start with a blank composition when it helps. A continuous shot, custom code and a mix of techniques are all valid. No effect quota or required scene pattern. If two moments feel interchangeable, return to what changes for the viewer in this take.
+
 At the existing preview, watch the opening in motion. What actually caught your eye? Could someone new tell what matters? Does the sound help the visual change register without taking a syllable away? Address a weak opening while it is cheap to change. Retain a strong one even if a different technique is available.

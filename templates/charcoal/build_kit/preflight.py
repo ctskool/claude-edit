@@ -87,6 +87,13 @@ def main(argv=None):
             Check("clips", clip_command(project, scenes), project),
             Check("layout", [*py, KIT / "layout_gate.py", project, *layout,
                              "--json", folder / "layout.json"], ROOT, after="clips")]
+    from creative.watch import enabled
+    active = [s["id"] for s in rows if not scenes or s["id"] in scenes]
+    watched = [name for name in active if re.fullmatch(r"[\w-][\w.-]*", name)
+               and enabled([project / "compositions" / (name + ".html")])]
+    if watched:
+        jobs.append(Check("motion", [*py, ROOT / "tools/creative/watch.py", project,
+                                     "--scenes", ",".join(watched)], ROOT, after="clips"))
     report = edit_checks.run(jobs, folder, args.serial)
     report.update(project=str(project), partial=args.partial, scenes=sorted(scenes))
     codes = {name: row["exit"] for name, row in report["checks"].items()}
@@ -96,7 +103,7 @@ def main(argv=None):
         print("The build changed while checking. Rebuild and check the current scope.")
         report["changed"] = True
         code = 4
-    elif codes["clips"] or codes["cues"] or codes["joins"] not in (0, 1) or codes["layout"] not in (0, 1):
+    elif codes.get("motion", 0) not in (0, 1) or codes["clips"] or codes["cues"] or codes["joins"] not in (0, 1) or codes["layout"] not in (0, 1):
         code = 4
     else:
         audit = read(folder / "layout.json", {})

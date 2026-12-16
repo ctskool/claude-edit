@@ -267,6 +267,9 @@ def preflight(spec, out, at):
         raise ValueError("install the pinned HyperFrames version before preflight")
     jobs = [edit_checks.Check("layout", ["node", package / "bin/hyperframes.mjs", "check"], out),
             edit_checks.stills(out, folder, times)]
+    from creative.watch import enabled
+    if enabled([out / "index.html"]):
+        jobs.append(edit_checks.Check("motion", [sys.executable, "-B", ROOT / "tools/creative/watch.py", out], ROOT))
     report = edit_checks.run(jobs, folder, serial)
     report.update(times=times, beats=rows)
     code = max(row["exit"] for row in report["checks"].values())

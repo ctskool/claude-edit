@@ -19,7 +19,9 @@ from edit_checks import Check
 
 
 def outcome(exits, complete):
-    if exits["source"] == 1 or exits.get("lint") == 1:
+    if exits.get("motion", 0) not in (0, 1):
+        return 4
+    if exits["source"] == 1 or exits.get("lint") == 1 or exits.get("motion") == 1:
         return 1
     if (not complete or exits["source"] not in (0, 3) or exits["geometry"] not in (0, 1)
             or exits.get("lint", 0) or exits.get("media", 0) or exits.get("stills", 0)):
@@ -42,6 +44,9 @@ def check(page, beats, at, serial):
     checks = HERE.parent / "beat_check"
     jobs = [Check("source", [*py, checks / "conform.py", project, *(scope or ["--all"])], ROOT),
             Check("geometry", [*py, checks / "geometry.py", project, *scope, "--json", folder / "geometry.json"], ROOT)]
+    from creative.watch import enabled
+    if enabled([project / "index.html"]):
+        jobs.append(Check("motion", [*py, HERE.parent / "creative/watch.py", project, *scope], ROOT))
     if not selected:
         hf = ["node", ROOT / "node_modules/hyperframes/bin/hyperframes.mjs"]
         jobs += [Check("lint", [*hf, "lint"], project),
