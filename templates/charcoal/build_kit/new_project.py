@@ -32,7 +32,8 @@ approval, --refresh-media compares those keeps with today's and writes tools/ret
 frames), and raises media_rev: section files keep the times they were written with. A project without cut0.json
 (made before 2026-11-12) still needs its retime.json row added by hand, as README.md describes.
 """
-import argparse, json, os, shutil, subprocess, sys
+import argparse, bisect, hashlib, json, os, shutil, subprocess, sys
+from fractions import Fraction
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
@@ -80,12 +81,65 @@ def voice(raw, out):
         sys.exit(f"{raw} has neither cut.mp4 nor edit.wav: run `rawcut.py cut` first")
 
 
+def camera_pieces(raw):
+    """The camera cut as its pieces, [[content hash, frames], ...], or None when that is not known for exactly this file."""
+    try:
+        cut = json.loads((raw / "cut_frames.json").read_text("utf8"))["cam_cut.mp4"]
+        made = json.loads((raw / "rendered.json").read_text("utf8"))["outputs"]["cam_cut.mp4"]
+        now = (raw / "cam_cut.mp4").stat()
+        if Fraction(str(cut["fps"])) == FPS and cut["sha256"] == made["sha256"] and made["stamp"] == [now.st_size, now.st_mtime_ns]:
+            return cut["pieces"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def face_key(crop):
+    """Everything besides the camera frames that shapes the track. Two tracks with one key join by copy."""
+    import face_track
+    build = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True).stdout.splitlines()[0]
+    return json.loads(json.dumps([crop, face_track.ENC, face_track.OUT, face_track.W, face_track.H, build]))
+
+
+def sha(file):
+    h = hashlib.sha256()
+    with open(file, "rb") as f:
+        while block := f.read(1 << 22):
+            h.update(block)
+    return h.hexdigest()
+
+
+def face_again(raw, assets, crop):
+    """The new track from an earlier one of this project (face.mp4 of the draft, kept as face.before-draft.mp4), or None.
+    On by default on Windows, off elsewhere unless FACE_REUSE=1; 0 turns it off."""
+    import face_track
+    pieces = camera_pieces(raw)
+    if not pieces or os.environ.get("FACE_REUSE", "1" if sys.platform == "win32" else "0") == "0":
+        return None
+    best = None
+    for receipt in assets.glob("face*.json"):
+        try:
+            row = json.loads(receipt.read_text("utf8")); old = receipt.with_suffix(".mp4"); same = {tuple(p) for p in row["pieces"]}
+            kept = sum(n for key, n in pieces if (key, n) in same)
+            if row["key"] == face_key(crop) and old.stat().st_size == row["size"] and (best is None or kept > best[0]):
+                best = (kept, old, row)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    if best is None or sha(best[1]) != best[2]["sha256"]:
+        return None
+    return face_track.build_again(best[1], best[2]["pieces"], raw / "cam_cut.mp4", pieces, crop, assets / "face.mp4")
+
+
 def media(root, project, crop, keep=None, face=True):
     """face.mp4, voice.m4a and words.json from today's cut. face=False (--quick) leaves the face track for later."""
     raw = root / "raw"; assets = project / "assets"; assets.mkdir(parents=True, exist_ok=True)
     src = raw / "cam_cut.mp4" if (raw / "cam_cut.mp4").is_file() else raw / "cut.mp4"
-    for name in ("face.mp4", "voice.m4a", "words.json"):
+    for name in ("face.json", "face.mp4", "voice.m4a", "words.json"):
         f = assets / name
+        if name == "face.json" and not keep:                          # says what the face.mp4 beside it was made from
+            if face and not (assets / "face.mp4").exists():
+                f.unlink(missing_ok=True)
+            continue
         if f.exists() and (face or name != "face.mp4"):
             if keep:
                 f.rename(f.with_name(f"{f.stem}.before-{keep}{f.suffix}"))
@@ -106,7 +160,14 @@ def media(root, project, crop, keep=None, face=True):
         sys.path.insert(0, str(KIT))
         import face_track
         try:
-            face_track.build_base(src, f"{w}:{h}:{x}:{y}", assets / "face.mp4"); made = True
+            window = f"{w}:{h}:{x}:{y}"; camera = src.name == "cam_cut.mp4"
+            if not (camera and face_again(raw, assets, window)):
+                face_track.build_base(src, window, assets / "face.mp4")
+            made = True
+            pieces = camera_pieces(raw) if camera else None
+            if pieces and sum(n for _, n in pieces) == frames(assets / "face.mp4"):       # the next cut can start from this one
+                (assets / "face.json").write_text(json.dumps({"key": face_key(window), "pieces": pieces, "sha256": sha(assets / "face.mp4"),
+                                                              "size": (assets / "face.mp4").stat().st_size}) + "\n", encoding="utf8", newline="\n")
         except SystemExit as e:
             print(f"GPU face track failed ({e}); x264 in software instead")
     if not made:
@@ -123,13 +184,15 @@ def retime_rows(old, new, cut_fps):
     old, new: keeps as [start, end) session frames, in order. Footage kept in both cuts sits at a new place in the
     cut; each row says "everything from here on moved by this much", on the OLD cut's clock (the one the sections were
     written against). The total moved so far is rounded to whole project frames, so no error builds up. A row's time
-    is half a project frame before the first footage it moves, so a shot that starts exactly on a join moves with it."""
+    is half a project frame before the first footage it moves, so a shot that starts exactly on a join moves with it.
+    When he put footage back in front of a line, the join stays where that footage starts: a second row just after the
+    join moves what follows, so the shot still starts on the join and not that many frames late."""
     def both():
         i = j = 0
         while i < len(old) and j < len(new):
             s, e = max(old[i][0], new[j][0]), min(old[i][1], new[j][1])
             if s < e:
-                yield s
+                yield s, e, j
             if old[i][1] <= new[j][1]:
                 i += 1
             else:
@@ -137,13 +200,59 @@ def retime_rows(old, new, cut_fps):
 
     def place(keeps, f):                                             # where session frame f sits in a cut, in cut frames
         return sum(min(e, f) - s for s, e in keeps if s < f)
-    rows, moved = [], 0
-    for s in both():
-        now = round((place(new, s) - place(old, s)) / cut_fps * FPS)             # in whole project frames
+    rows, moved, prior = [], 0, None
+
+    def row(at, shift):
+        nonlocal moved
+        now = round(shift / cut_fps * FPS)                                       # in whole project frames
         if now != moved:
-            rows.append([round(place(old, s) / cut_fps - 0.5 / FPS, 4), round((now - moved) / FPS, 6)])
+            rows.append([round(at, 4), round((now - moved) / FPS, 6)])
             moved = now
+    for s, e, j in both():
+        at, half = place(old, s) / cut_fps, 0.5 / FPS
+        if prior and prior[1] != j and place(old, prior[0]) == place(old, s):    # a join in both cuts, with nothing removed
+            row(at - half, place(new, new[prior[1]][1]) - place(old, s))         # where the join is now
+            half = -0.25 / FPS
+        row(at - half, place(new, s) - place(old, s))
+        prior = (e, j)
+    # The last keep can end earlier or later with no footage after it to carry the change: the end of the video moves.
+    ends = [sum(e - s for s, e in keeps) for keeps in (old, new)]
+    row(ends[0] / cut_fps - 0.5 / FPS, ends[1] - ends[0])
     return rows
+
+
+def steady_words(old, new, before, after):
+    """Give a word that only moved exactly its old moment, moved. Two cuts round the same word to the millisecond apart,
+    and that one millisecond, in a scene's cue, made the whole scene a new picture (10 and 28 scenes on two real
+    videos). A word more than 1.5 ms from where it should be has really changed and is left alone.
+
+    old, new: words.json rows of the two cuts. before, after: the retime rows each belongs to."""
+    def back(t, rows):
+        for at, add in rows:
+            if t > at + add - 1e-6:
+                t -= add
+            elif t > at:
+                t = at
+        return t
+
+    def forth(t, rows):                                              # mapT in tools/kit.mjs
+        return t + sum((add if t > at - 0.002 else min(0, at + add - t)) if add < 0 else (add if t > at + 1e-6 else 0) for at, add in rows)
+    at = sorted(((forth(back(w[1], before), after), i) for i, w in enumerate(old)))
+    times, moved = [t for t, _ in at], 0
+    for w in new:
+        for k in range(bisect.bisect_left(times, w[1] - 0.0015), len(at)):
+            t, i = at[k]
+            if t > w[1] + 0.0015:
+                break
+            if old[i][0] != w[0]:
+                continue
+            end = forth(back(old[i][2], before), after)
+            steady = [round(t, 6), round(end, 6) if abs(end - w[2]) <= 0.0015 else w[2]]
+            if steady != w[1:3] and steady[0] <= steady[1]:
+                w[1:3] = steady
+                moved += 1
+            break
+    return moved
 
 
 def retime(root, project):
@@ -191,6 +300,9 @@ def main():
         if not a.keep and not first:
             sys.exit("--refresh-media needs --keep <label>, e.g. --keep note1")
         cfg = json.loads(cfg_file.read_text())
+        words, moves = project / "assets/words.json", project / "tools/retime.json"
+        said = json.loads(words.read_text(encoding="utf8")) if words.is_file() else []
+        was = json.loads(moves.read_text()) if moves.is_file() else []
         source, dur = media(root, project, crop_of(a.crop or cfg["face"]["crop"]), a.keep or None)
         if a.crop:
             cfg["face"]["crop"] = a.crop
@@ -198,11 +310,15 @@ def main():
         cfg["media_rev"] = cfg.get("media_rev", 0) + 1                # the footage under every scene changed: no old slice is re-used
         cfg_file.write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf8", newline="\n")
         rows = retime(root, project)
+        if rows is not None and said:
+            now = json.loads(words.read_text(encoding="utf8"))
+            if steady_words(said, now, was, rows):
+                words.write_text(json.dumps(now, ensure_ascii=False), encoding="utf8", newline="\n")
         if rows is None:
             print(f"cut is now {dur} s; the sections were written against {cfg['end0']} s. Add the change to tools/retime.json "
                   f"as [atSecond, addedSeconds] in whole {FPS} fps frames (README.md, \"When the cut changes\").")
         else:
-            end = cfg["end0"] + sum(r[1] for r in rows)
+            end = cfg.get("dialogueEnd0", cfg["end0"]) + sum(r[1] for r in rows)       # a post-roll of its own comes after the cut
             print(f"cut is now {dur} s; the sections were written against {cfg['end0']} s. tools/retime.json: {len(rows)} row(s) "
                   f"{rows[:6]}{' ...' if len(rows) > 6 else ''}; the sections now end at {end:.3f} s"
                   f"{'' if abs(end - dur) <= 1 / FPS + 1e-6 else '  <-- DOES NOT MATCH THE CUT'}. media_rev is {cfg['media_rev']}. "
@@ -251,4 +367,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.append(str(Path(__file__).resolve().parents[3] / "tools"))
+    import timesheet
+    timesheet.start()
     main()

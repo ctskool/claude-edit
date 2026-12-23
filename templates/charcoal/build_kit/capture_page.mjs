@@ -21,7 +21,13 @@ const b = await puppeteer.launch({ executablePath: CHROME, headless: "new", args
 const p = await b.newPage();
 await p.setViewport({ width: +opt("w", 1440), height: +opt("h", 900), deviceScaleFactor: +opt("dsf", 3) });
 await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: a.includes("--light") ? "light" : "dark" }]);
-await p.goto(url, { waitUntil: "networkidle2", timeout: 60000 }).catch((e) => console.error("goto:", e.message));
+// Some pages never stop loading (a video wall, live counters): waiting for silence cost a full minute each time.
+// So: the page itself, up to 12 s more for the network to go quiet, then the fonts and every picture in view.
+await p.goto(url, { waitUntil: "load", timeout: 60000 }).catch((e) => console.error("goto:", e.message));
+await p.waitForNetworkIdle({ concurrency: 2, idleTime: 500, timeout: 12000 }).catch(() => {});
+await p.waitForFunction(() => document.fonts.status === "loaded" && [...document.images].every((i) => {
+  const r = i.getBoundingClientRect(); return i.complete || r.bottom < 0 || r.top > innerHeight || !r.width; }), { timeout: 10000 })
+  .catch(() => console.error("still loading: look at the picture, or give it longer with --wait"));
 await new Promise((r) => setTimeout(r, +opt("wait", 1500)));
 if (+opt("scroll", 0)) { await p.evaluate((y) => window.scrollTo(0, y), +opt("scroll", 0)); await new Promise((r) => setTimeout(r, 600)); }
 const clip = opt("clip", ""); const c = clip ? clip.split(",").map(Number) : null;

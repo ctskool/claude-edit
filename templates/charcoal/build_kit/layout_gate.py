@@ -41,6 +41,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from chapter_scope import current_slices
+import layout_shards
 
 SHORTS = Path(__file__).resolve().parents[3]
 HF_BIN = SHORTS / "node_modules" / "hyperframes" / "bin" / "hyperframes.mjs"
@@ -384,11 +385,29 @@ def main():
     times = [t for t in times if t <= duration]
 
     t0 = time.time()
-    copy = Path(tempfile.mkdtemp(prefix="layout_preview_")) if preview else working_copy(full)
+    split = None
+    if not a.no_audit and not layout_shards.off("CLAUDE_EDIT_LAYOUT_SPLIT") and os.environ.get("CLAUDE_EDIT_FAST_LAYOUT") != "0":
+        measured = [s for s in slices if not only or s["id"] in only]
+        try:
+            try:
+                split = layout_shards.check(full, measured, a.step, sample_times, working_copy, keep=a.keep)
+            except layout_shards.Unmeasured as why:      # a full computer, usually: only what is missing is measured now
+                print(f"Going on with the scenes that are left: {why}", file=sys.stderr)
+                split = layout_shards.check(full, measured, a.step, sample_times, working_copy, keep=a.keep)
+        except layout_shards.NotSplit as why:
+            print(f"Checking the {'preview' if preview else 'assembled page'} the ordinary way: {why}", file=sys.stderr)
+    if split:
+        did = split[2]
+        per_scene, times = did["per_scene"], range(did["samples"])
+    copy = None if split else Path(tempfile.mkdtemp(prefix="layout_preview_")) if preview else working_copy(full)
     rows, missing = [], []
-    parallel = not preview and not a.no_audit and fast_layout(times) and room_for_audit()
+    parallel = not split and not preview and not a.no_audit and fast_layout(times) and room_for_audit()
     try:
-        if preview:
+        if split:
+            rep, aud, _ = split
+            if preview and any(f.get("severity") == "error" for f in rep["runtime"]["findings"]):
+                sys.exit("Cannot preview layout. Incomplete preview or missing media. Run --scenes in the assembled page.")
+        elif preview:
             try:
                 preview_copy(full, copy, slices, only)
                 rep, aud = preview_checks(copy, times, slices, only, duration)
@@ -409,7 +428,7 @@ def main():
                          "text": f.get("text") or "", "n": len(set(ts)), "tool": "check", "against": f.get("containerSelector") or ""})
         missing = sorted({x.get("message", "") for x in (rep.get("runtime") or {}).get("findings") or [] if x.get("code") in ("http_error", "request_failed")})
         if not a.no_audit:
-            if not preview and not parallel:
+            if not split and not preview and not parallel:
                 aud = run_audit(copy, times)
             if aud.get("errors") or aud.get("failed_requests"):
                 sys.exit("Incomplete layout audit. Inspect page errors and missing assets: "
@@ -426,7 +445,9 @@ def main():
             rows += list(agg.values())
         t2 = time.time()
     finally:
-        if a.keep:
+        if copy is None:
+            pass
+        elif a.keep:
             print(f"working copy kept: {copy}", file=sys.stderr)
         else:
             for _ in range(5):                           # the browser can hold the folder for a moment after it exits
@@ -447,12 +468,14 @@ def main():
         print(f"{sid:<12}      -  layered_scene      {k} findings, not judged: look at this scene by eye (--all lists them)", file=sys.stderr)
     if a.json_out:
         report = {"project": str(H), "samples": len(times), "rows": rows, "missing_media": missing}
+        if split:
+            report["split"] = {k: v for k, v in did.items() if k != "per_scene"}
         if preview:
             report.update(scope="isolated-preview", scenes=sorted(only))
         Path(a.json_out).write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf8")
     scenes_hit = sorted({r["scene"] for r in failing}, key=order.get)
     label = "isolated preview (assembled layout still unchecked)" if preview else "layout gate"
-    timing = f"both checks {t2 - t0:.1f} s" if preview or parallel else f"check {t1 - t0:.0f} s, audit {t2 - t1:.0f} s"
+    timing = f"{did['measured']} scenes measured in {did['browsers']} browsers, {did['reused']} unchanged since they were last measured, {t2 - t0:.1f} s" if split else f"both checks {t2 - t0:.1f} s" if preview or parallel else f"check {t1 - t0:.0f} s, audit {t2 - t1:.0f} s"
     print(f"\n{label}: {len(failing)} failing finding(s) in {len(scenes_hit)} scene(s) ({len(rows) - len(failing)} more below the gate, --all shows them); "
           f"{len(times)} samples over {len(per_scene)} scenes; {timing}", file=sys.stderr)
     if missing:

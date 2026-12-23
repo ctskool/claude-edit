@@ -224,6 +224,7 @@ def test_preview_runs_both_checks_and_distinguishes_full_report(episode, monkeyp
     (full / "assets/face.mp4").write_bytes(b"camera")
     (full / "assets/voice.m4a").write_bytes(b"voice")
     calls = {}
+    monkeypatch.setenv("CLAUDE_EDIT_LAYOUT_SPLIT", "0")          # the ordinary route; test_layout_shards.py has the split one
 
     def check(folder, times, end, start=0):
         calls["check"] = (folder, times, start, end)
@@ -717,6 +718,22 @@ def test_collect_only_selected_work_preserves_prior_versions_and_allows_correcti
     assert (f / asset).read_bytes() == b"current"
     build(f)
     assert joins_check.check(episode)["frames"] == 390
+
+
+def test_a_file_a_chapter_reads_while_it_builds_comes_along(episode):
+    """A chapter read media/order.json with fs.readFileSync. The page never names it, and the joined build stopped."""
+    f = episode / "full"
+    a = writers.prepare(episode, ["A=00-enter"])["A"]
+    rel = "tools/sections/00-enter.mjs"
+    (a / "assets/media").mkdir(exist_ok=True)
+    (a / "assets/media/a-order.json").write_text("[1]")
+    (a / "assets/media/a-spare.json").write_text("[2]")
+    (a / rel).write_bytes(b'import { readFileSync } from "node:fs";\nconst order = JSON.parse(readFileSync("assets/media/" + "a-order.json", "utf8"));\n'
+                          + (a / rel).read_bytes() + b'\n// a-spare.json is only talked about\n')
+    build(a, "--sections=00")
+    files, _ = assemble_chapters.integrate(episode, ["A"])
+    assert "assets/media/a-order.json" in files and "assets/media/a-spare.json" not in files
+    build(f)
 
 
 @pytest.mark.parametrize("reason", ["competing", "stale", "duplicate", "unlisted", "traversal", "case"])

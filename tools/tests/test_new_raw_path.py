@@ -14,6 +14,7 @@ KIT = ROOT / "templates" / "ivory" / "build_kit"
 SKILL = ROOT / ".claude" / "skills" / "claude-edit" / "SKILL.md"
 UNIT = ROOT / "work" / f"beat-t4-unit-{os.getpid()}"
 sys.path[:0] = [str(KIT), str(ROOT / "tools" / "beat_render"), str(ROOT / "tools" / "beat_check"), str(ROOT / "tools" / "tests")]
+sys.modules.pop("new_project", None)          # both kits have one, and another test file may have loaded the other
 import new_project
 import lock as beat_lock
 import ownership

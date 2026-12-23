@@ -11,6 +11,9 @@ from urllib.parse import unquote, urlsplit
 from edit_evidence import digest, object_at, sha
 
 KIT = Path(__file__).resolve().parents[1] / "templates/charcoal/build_kit"
+# The kit files before 2026-12-23. Projects made with them keep their slices.
+SHIPPED = {"build.mjs": "20311be24cde6adf3bb88c82364cb969d252d0902d8dcfdb84195576e719f030",
+           "kit.mjs": "fc46748017c569feeed24508e690f2dbba782e2a53cc79e43729e18ead2cab54"}
 # The runtime shipped with the pinned HyperFrames version.
 GSAP = "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
 LOCAL = re.compile(r"full/assets/(?:stills|media)/.+\.(?:png|jpe?g|webp|avif|mp4|webm|mov)", re.I)
@@ -120,7 +123,7 @@ class Artwork:
         self.files = artwork(hashes)
         self.whole = digest(self.files) if self.files else None
         self.standard = (self.files.get("full/assets/vendor/gsap.min.js") == GSAP
-                         and all((KIT / "tools" / name).is_file() and stage.get(name) == sha(KIT / "tools" / name)
+                         and all((KIT / "tools" / name).is_file() and stage.get(name) in (sha(KIT / "tools" / name), SHIPPED[name])
                                  for name in ("build.mjs", "kit.mjs")))
         self.previous = {}
         if self.standard:

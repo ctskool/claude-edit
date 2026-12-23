@@ -2,7 +2,7 @@
 
 During direction, imagine the most revealing change with the words muted. What moves, what resists it, what settles? Where does the voice do the whole job? Keep a useful idea in a plain sentence with the concept in `RUN.md`. For example, “The cost bars should feel like a single mechanism winding down. Bring that motion back at the result and let the claim after it breathe.” An unbroken voice can be the right idea. No cue choices, uploads or new review here.
 
-For long form carry the idea into [episode direction](episode.md). Follow [the per-video decision](../long.md#show-and-finish). No answer means voice only, preserving real proof audio. The commands below are for Shorts.
+For long form carry the idea into [episode direction](episode.md). Follow [the per-video decision](../long.md#6-show-him). No answer means voice only, preserving real proof audio. The commands below are for Shorts.
 
 ## Give the movement a time while building the picture
 

@@ -104,6 +104,14 @@ def ffprobe(path, *args):
 #   finishing, being joined and counted. Same pieces, same joins, same files.
 FAST_SESSION = os.environ.get("RAWCUT_FAST_SESSION", "1" if sys.platform == "win32" else "0") != "0"
 OVERLAP_RENDER = os.environ.get("RAWCUT_OVERLAP_RENDER", "1" if sys.platform == "win32" else "0") != "0"
+# RAWCUT_FAST_JOIN: `render` of a V3 cut encodes the cut's sound beside the pieces instead of while joining, checks the kept
+#   pieces beside the new encodes, joins both files at once in one pass over the disk, and counts and hashes each joined
+#   file at the same time. Same pieces, same packets, same checks. =0 is the old path. A join that cannot be done in one
+#   pass is done the old way by itself.
+FAST_JOIN = os.environ.get("RAWCUT_FAST_JOIN", "1" if sys.platform == "win32" else "0") != "0"
+# Encodes at once when he is not listening. 4 before 2026-12-23.
+RENDER_JOBS = max(1, int(os.environ.get("RAWCUT_RENDER_JOBS") or 4))
+AUDIO_ARGS = ["-c:a", "aac", "-b:a", "320k"]
 _PROBED = {}
 
 
@@ -1253,6 +1261,10 @@ def direct_frames(cmd, formats):
     return fast
 
 
+SCRATCH = ("list.txt", "list-c.txt", "edit.wav")
+NO_CAMERA = "NOTE some kept takes have no CAMERA file: cam_cut.mp4 not written (face crops will come from cut.mp4)"
+
+
 def queue_pieces(pool, encode, jobs):
     """Start longer pieces first. Return one future per timeline slot in playback order."""
     pending = {}
@@ -1262,13 +1274,27 @@ def queue_pieces(pool, encode, jobs):
     return [pending[path] for _, path in jobs]
 
 
+def pieces(a):
+    """The pieces and the sound of the cut as he has it right now in the review page, made while he still listens.
+
+    Nothing he or anyone else reads is touched: no edl.json, no cut.mp4, no approval. It only fills _pieces, whose files
+    are named after what they show, so his Approve finds them there and joins. A later change of his makes the piece at
+    that edge again."""
+    with exclusive(Path(a.dir) / ".cut-render.lock", timeout=5):
+        return _render(a, ahead=True)
+
+
+def ffmpeg_version():
+    return subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, check=True).stdout.splitlines()[0]
+
+
 def render(a):
     # Multiple tabs or a retry must not touch another render's scratch files.
     with exclusive(Path(a.dir) / ".cut-render.lock", timeout=5):
         return _render(a)
 
 
-def _render(a):
+def _render(a, ahead=False):
     """cut.mp4 (his screen, with the cut's sound) and cam_cut.mp4 (the clean camera) from edl.json's keeps.
 
     Each keep is rendered as pieces of 20 s at most, on a fixed grid of the take's own frames, and every piece is kept
@@ -1286,13 +1312,20 @@ def _render(a):
         if E.get("inputs") and S != load(a.dir, "session.json"):
             raise ValueError("session changed during render setup, retry the current recording")
     FPS = S["fps"]
+    if ahead:
+        keeps = (R or {}).get("keeps")
+        if not (FAST_JOIN and E.get("inputs") and keeps and R.get("inputs") == E["inputs"]):
+            print("nothing to make ahead: no saved joins for this cut")
+            return
+        E = dict(E, keeps=keeps)                                      # his joins so far, only in memory
+        a.draft = a.low = True
     if cut_binding.v3(a.dir) and not a.draft and (not E.get("inputs") or not cut_binding.approval_matches(E, R or {})):
         raise ValueError("no matching cut approval. Use --draft while he listens or review the updated cut.")
     if R and not E.get("reviewed") and R.get("keeps") != R.get("auto") and not (a.ignore_review or a.draft):
         sys.exit("This cut was made after Chase moved joins by ear in the cut review page, and his changes are not in it.\n"
                  f"Carry them over first: python tools/cut_review/core.py {a.dir}   (or reopen the page and let him approve).\n"
                  "--ignore-review renders the machine's cut as it is.")
-    if E.get("inputs"):
+    if E.get("inputs") and not ahead:
         # The two modes differ only in priority and concurrency. A completed, byte-verified
         # draft with exactly these keeps can become the approved render without re-encoding.
         try:
@@ -1335,10 +1368,12 @@ def _render(a):
         cache = {}
     cache_lock = threading.Lock()
     # Never leave a previous completion marker around a partially replaced pair.
-    (Path(a.dir) / "rendered.json").unlink(missing_ok=True)
+    if not ahead:
+        (Path(a.dir) / "rendered.json").unlink(missing_ok=True)
     for f in os.listdir(pdir):                                        # what a stopped render left half written
-        if re.fullmatch(r"[cs]-[a-f0-9]{16}\.part\.mp4", f) or f in ("list.txt", "edit.wav"):
+        if re.fullmatch(r"[cs]-[a-f0-9]{16}\.part\.mp4|a-[a-f0-9]{16}\.part\.m4a", f) or f in SCRATCH:
             os.remove(os.path.join(pdir, f))
+    fast = bound and FAST_JOIN
     write_wav(os.path.join(pdir, "edit.wav"), edited_session_audio(a.dir, E), SR)
     want = sum(e - s for s, e in E["keeps"]); G = int(round(20 * FPS)); used = set(); count = {"made": 0, "reused": 0}
 
@@ -1361,14 +1396,32 @@ def _render(a):
                  "-vf", f"{pad}setpts=N/({FPS:g}*TB)", "-fps_mode", "passthrough", "-video_track_timescale", "60000",
                  out[:-4] + ".part.mp4"], out)
 
-    def go(job, *, direct=True):
-        cmd, out = job
+    def kept(out):
+        """Only complete pieces with a matching journal can be reused for a V3 cut."""
         if os.path.isfile(out) and os.path.getsize(out) > 0 and Path(out).resolve().parent == Path(pdir).resolve():
-            # Only complete pieces with a matching journal can be reused for a V3 cut.
-            previous = cache.get(os.path.basename(out))
-            if not bound or cut_binding.valid_piece(out, previous):
-                count["reused"] += 1
-                return 0, ""
+            if not bound or cut_binding.valid_piece(out, cache.get(os.path.basename(out))):
+                return True
+        return False
+
+    def sound():
+        """The cut's sound, encoded once, beside the pieces. Named after its samples, the settings and the encoder."""
+        wav = os.path.join(pdir, "edit.wav")
+        key = hashlib.sha256(json.dumps([cut_binding.sha(wav), AUDIO_ARGS, ffmpeg_version()]).encode()).hexdigest()[:16]
+        out = os.path.join(pdir, f"a-{key}.m4a")
+        if not kept(out):
+            part = out[:-4] + ".part.m4a"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav, "-map", "0:a", *AUDIO_ARGS, part], check=True)
+            os.replace(part, out)
+            with cache_lock:
+                cache[os.path.basename(out)] = cut_binding.record_output(out)
+                save(pdir, "pieces.json", cache)
+        return out
+
+    def go(job, *, direct=True, check=True):
+        cmd, out = job
+        if check and kept(out):
+            count["reused"] += 1
+            return 0, ""
         # CUDA decode sometimes hangs for good on a segment (0-byte file, ffmpeg alive, seen 2026-11-11 on 4K60 camera
         # files): give it four times the segment's length, 90 s at least, then kill it and decode in software.
         n = int(cmd[cmd.index("-frames:v") + 1])
@@ -1428,24 +1481,45 @@ def _render(a):
             save(pdir, "pieces.json", cache)
         return [(cmd, out) for out, cmd in broken.items()]
 
+    def finished(new):
+        """(packets, sha256) of a joined file, read once from the disk for both."""
+        before = cut_binding.media_revision(new)
+        with ThreadPoolExecutor(1) as ex:
+            value = ex.submit(cut_binding.sha, new)
+            got = packets(new)
+            value = value.result()
+        if before != cut_binding.media_revision(new):
+            raise ValueError("cut output changed while checking its contents")
+        return got, value, before
+
+    def join(lst, aud, new, audio):
+        head = ["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst]
+        if fast:
+            # The index goes to the front in one pass: room for it is kept there (about 45 bytes a frame are used),
+            # instead of writing the whole file a second time to make room. No room: the old way below.
+            one = head + (["-i", sound_file.result(), "-map", "0:v", "-map", "1:a", "-c:a", "copy"] if audio else ["-map", "0:v"])
+            if not subprocess.run([*one, "-c:v", "copy", "-moov_size", str((1 << 16) + 128 * want), new]).returncode:
+                return
+            print("  the one-pass join failed; joining the old way", flush=True)
+        subprocess.run([*head, *aud, "-c:v", "copy", "-movflags", "+faststart", new], check=True)
+
     def build(name, jobs, audio, done):
         for k, fu in enumerate(done):
             rc, err = fu.result()
             if rc:
                 sys.exit(f"{name} piece {k} failed: {err}")
         used.update(os.path.basename(p) for _, p in jobs)
-        lst = os.path.join(pdir, "list.txt")
+        lst = os.path.join(pdir, "list.txt" if audio else "list-c.txt")
         with open(lst, "w") as L:
             # each piece's exact length is written out: left to the files' own durations, the joined timestamps slip a
             # little at some joins (39 ms over 230 pieces, measured 2026-11-12)
             L.writelines(f"file '{os.path.basename(p)}'\nduration {int(c[c.index('-frames:v') + 1]) / FPS:.6f}\n" for c, p in jobs)
         out = os.path.join(a.dir, name); new = out[:-4] + ".new.mp4"
-        aud = ["-i", os.path.join(pdir, "edit.wav"), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "320k"] if audio else ["-map", "0:v"]
+        aud = ["-i", os.path.join(pdir, "edit.wav"), "-map", "0:v", "-map", "1:a", *AUDIO_ARGS] if audio else ["-map", "0:v"]
         for attempt in range(2):
             try:
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, *aud,
-                                "-c:v", "copy", "-movflags", "+faststart", new], check=True)
-                got = packets(new)
+                join(lst, aud, new, audio)
+                got, value, before = finished(new) if fast else (packets(new), None, None)
                 if got != want:
                     raise ValueError(f"{name} FRAME COUNT MISMATCH: {got} vs {want}. Check this recording.")
                 break
@@ -1458,7 +1532,7 @@ def _render(a):
                 cut_binding.validate_cut(a.dir, E, verify=True)
                 print(f"{name} did not join cleanly, retrying {len(broken)} piece(s) with standard decode", flush=True)
                 for job in broken:
-                    rc, err = go(job, direct=False)
+                    rc, err = go(job, direct=False, check=not fast)
                     if rc:
                         sys.exit(f"{name} repair failed: {err}")
         if load(a.dir, "edl.json") != E:
@@ -1473,7 +1547,13 @@ def _render(a):
                 time.sleep(5)
         else:
             sys.exit(f"{out} stayed open for 30 minutes; the new cut is in {new}")
-        outputs[name] = cut_binding.record_output(out) if bound else {}
+        if fast:
+            # The bytes were hashed under the .new name. A rename changes neither size, write time nor file.
+            now = cut_binding.media_revision(out)
+            outputs[name] = ({"stamp": now[:2], "revision": now[2], "sha256": value} if now[:2] == before[:2]
+                             else cut_binding.record_output(out))
+        else:
+            outputs[name] = cut_binding.record_output(out) if bound else {}
         print(f"wrote {out}: {got} frames ({got / FPS:.2f}s), expected {want}", flush=True)
 
     take = lambda s: next(f for f in reversed(S["files"]) if f["start_frame"] <= s)
@@ -1494,8 +1574,8 @@ def _render(a):
     c_jobs = [piece("c", f["camera"]["path"], f["camera"]["seek_off"] + f.get("pic_delay", 0),
                     x - f["start_frame"] + f.get("first", 0) - f["camera"]["lag"], y - x, f["camera"]["frames"])
               for x, y, f in P] if cam_all else []
-    ex = ThreadPoolExecutor(2 if a.low else 4)
-    try:
+    def render_in_turn():
+        """The route before 2026-12-23: RAWCUT_FAST_JOIN=0, and cuts without a V3 binding."""
         s_done = queue_pieces(ex, go, s_jobs)
         c_done = queue_pieces(ex, go, c_jobs) if OVERLAP_RENDER else None
         build("cut.mp4", s_jobs, True, s_done)
@@ -1504,11 +1584,59 @@ def _render(a):
                 c_done = queue_pieces(ex, go, c_jobs)
             build("cam_cut.mp4", c_jobs, False, c_done)
         elif any("camera" in f for f in S["files"]):
-            print("NOTE some kept takes have no CAMERA file: cam_cut.mp4 not written (face crops will come from cut.mp4)")
+            print(NO_CAMERA)
+
+    def start(jobs):
+        """{piece file: future}. The missing pieces go to the encoders, longest first. The ones already there are read
+        beside them, and one that fails its check is made again."""
+        def checked(job):
+            row = cache.get(os.path.basename(job[1]))
+            if ahead:                                                 # his Approve reads the bytes; now the stamp will do
+                ok = isinstance(row, dict) and row.get("stamp") == cut_binding.stamp(job[1])
+            else:
+                ok = kept(job[1])
+            if ok:
+                count["reused"] += 1
+                return 0, ""
+            return ex.submit(go, job, check=False).result()
+        there = [j for j in jobs if os.path.isfile(j[1])]
+        missing = [j for j in jobs if not os.path.isfile(j[1])]
+        todo = dict(zip([out for _, out in missing], queue_pieces(ex, lambda j: go(j, check=False), missing)))
+        todo.update(zip([out for _, out in there], queue_pieces(readers, checked, there)))
+        return todo
+
+    ex = ThreadPoolExecutor(2 if a.low else RENDER_JOBS)
+    readers = ThreadPoolExecutor(2 if a.low else 6)
+    side = ThreadPoolExecutor(3)                                      # the sound and the two joins
+    try:
+        if fast:
+            sound_file = side.submit(sound)
+            todo = start(s_jobs + c_jobs)
+            if ahead:
+                for fu in todo.values():
+                    rc, err = fu.result()
+                    if rc:
+                        sys.exit(f"a piece failed: {err}")
+                sound_file.result()
+                print(f"ahead of his Approve: {count['made']} pieces made, {count['reused']} already there, {time.time() - t0:.0f} s", flush=True)
+                return
+            joins = [side.submit(build, "cut.mp4", s_jobs, True, [todo[out] for _, out in s_jobs])]
+            if cam_all:
+                joins.append(side.submit(build, "cam_cut.mp4", c_jobs, False, [todo[out] for _, out in c_jobs]))
+            for fu in joins:
+                fu.result()
+            used.add(os.path.basename(sound_file.result()))
+            if not cam_all and any("camera" in f for f in S["files"]):
+                print(NO_CAMERA)
+        else:
+            render_in_turn()
     finally:
-        ex.shutdown(wait=True, cancel_futures=True)
+        for pool in (ex, readers, side):                              # after a failure nothing new may start
+            pool.shutdown(wait=False, cancel_futures=True)
+        for pool in (ex, readers, side):
+            pool.shutdown(wait=True)
     for f in os.listdir(pdir):                                        # pieces this cut does not use, and the scratch files
-        if f not in used and (re.fullmatch(r"[cs]-[a-f0-9]{16}\.mp4", f) or f in ("list.txt", "edit.wav")):
+        if f not in used and (re.fullmatch(r"[cs]-[a-f0-9]{16}\.mp4|a-[a-f0-9]{16}\.m4a", f) or f in SCRATCH):
             os.remove(os.path.join(pdir, f))
     receipt = {"keeps": E["keeps"], "dur": E.get("dur"),
                "reviewed": bool(E.get("reviewed")) and not a.draft, "draft": bool(a.draft)}
@@ -1529,7 +1657,15 @@ def _render(a):
                 archive = old_camera.with_name(f"cam_cut.superseded-{time.time_ns()}.mp4")
                 old_camera.rename(archive)
                 print(f"kept unused previous camera separately at {archive}")
-            save(a.dir, "rendered.json", dict(receipt, inputs=E["inputs"], outputs=outputs, encoder=ENC))
+            if fast:                                                  # which frames sit where, for make_clips.py
+                save(a.dir, "cut_frames.json", {
+                    name: {"sha256": outputs[name]["sha256"], "fps": FPS,
+                           "pieces": [[cache[os.path.basename(out)]["sha256"], int(cmd[cmd.index("-frames:v") + 1])] for cmd, out in jobs]}
+                    for name, jobs in (("cut.mp4", s_jobs), ("cam_cut.mp4", c_jobs)) if name in outputs})
+            # Which bytes stand where in each track, so a long-form render knows the shots that only moved (long_keys.Cut).
+            pieces = {name: [[cache[os.path.basename(p)]["sha256"], int(c[c.index("-frames:v") + 1])] for c, p in jobs]
+                      for name, jobs in (("cut.mp4", s_jobs), ("cam_cut.mp4", c_jobs)) if name in outputs}
+            save(a.dir, "rendered.json", dict(receipt, inputs=E["inputs"], outputs=outputs, encoder=ENC, pieces=pieces))
     else:
         save(a.dir, "rendered.json", receipt)
     print(f"{'DRAFT of the machine cut, not yet approved. ' if a.draft and not E.get('reviewed') else ''}"
@@ -1572,6 +1708,9 @@ def main():
     p.add_argument("--min-cut", type=float, default=0.3, help="leave pauses/breaths shorter than this uncut (0.06 = pack's tight cut)")
     p = sub.add_parser("move"); p.add_argument("dir"); p.add_argument("--from", dest="frm", type=float, required=True)
     p.add_argument("--to", type=float, required=True); p.add_argument("--before", type=float, required=True)
+    p = sub.add_parser("pieces", help="make the pieces of his joins so far while he listens (the cut review page runs this)")
+    p.add_argument("dir")
+    p.set_defaults(ignore_review=True, draft=True, low=True)
     for name in ("render", "times"):
         p = sub.add_parser(name); p.add_argument("dir")
         if name == "render":
@@ -1584,10 +1723,12 @@ def main():
             cut_and_verify(a)
         else:
             {"session": session, "prepare": prepare, "sync": sync, "transcribe": transcribe, "move": move,
-             "cut": cut, "verify": verify, "render": render, "times": times}[a.cmd](a)
+             "cut": cut, "verify": verify, "render": render, "pieces": pieces, "times": times}[a.cmd](a)
     except (ValueError, OSError) as exc:
         ap.error(str(exc))
 
 
 if __name__ == "__main__":
+    import timesheet
+    timesheet.start()
     main()

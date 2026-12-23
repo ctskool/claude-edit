@@ -64,17 +64,42 @@ Run from the editor root. Substitute actual beat IDs, project paths and times. U
 
 In the existing handoff note when the take arrived, the listen was ready, the cut was accepted, each group was ready, rendering began and the first checked picture was playable. Use `preflight.json` for the start time, elapsed seconds and each check's start offset and duration. Separate authoring and fixes, review, checks, rendering, GPU queue time and waits for decisions. Count overlapping work once. A faster check measures only that part of the edit.
 
+### Long form in one command
+
+Run this from the editor root as soon as he approves the cut. It can start before the review page's own render has finished.
+
+```powershell
+python -B templates/charcoal/build_kit/after_cut.py work/my-video
+```
+
+It verifies the approved cut beside the render and, without waiting for the picture, moves the words and times, syncs every writer copy, rebuilds and checks the joins. When the render is done it refreshes the face and voice tracks, rebuilds and runs the preflight of every copy. The first report comes within seconds of his click and names the scenes whose words, length or footage changed, with the reason. Look at stills of those. Every other scene shows the same recorded frames under the same page, with beats within one frame.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Ready for stills and the pilot render. |
+| 1 | A command failed. Its log is named. Run the same command again to continue. |
+| 2 | Wrong folder, or it is already running. |
+| 3 | Something needs a decision, such as a cue on words he cut, a join finding, or a preflight finding. Fix it in the copy that owns the section and run the same command again. |
+
+Finished steps are recognised and skipped. It never edits a section and never approves anything. Read the verify lines it prints. They are the ones at joins his listen changed. All lines are in `after-cut/verify.log`.
+
 ## Controls
 
-Shortcuts are automatic when eligible. Set one of these environment variables to `0` for the relevant command to diagnose a problem. Leave it unset for normal operation.
+Shortcuts are automatic when eligible. Set one of these environment variables to `0` for the relevant command to diagnose a problem. Leave it unset for normal operation. The four `RAWCUT_` and `_REUSE` rows were measured on Windows and are on by default only there. Set one to `1` to try it on another system. None has run on a Mac or Linux. [All speed switches](../../.claude/skills/claude-edit/switches.md).
 
 | Variable | Effect of setting it to zero |
 | --- | --- |
 | `CLAUDE_EDIT_PRELOAD` | Use ordinary speech loading and recognition, including the normal CPU or Mac route. |
 | `CLAUDE_EDIT_VERIFY_CACHE` | Recompute every verification window. |
+| `RAWCUT_FAST_JOIN` | Render the pieces, then encode the sound and join both files one after another. |
+| `RAWCUT_AHEAD` | Do not make the pieces of his edits while he is still listening. |
+| `CLIP_REUSE` | Cut every preview clip again after a new cut. |
+| `FACE_REUSE` | Build the whole face track again after a new cut. |
 | `CLAUDE_EDIT_FACE_SINGLE_PASS` | Build the timing map and video separately. |
 | `CLAUDE_EDIT_EARLY_JOINS` | Inspect the segments after capture. |
 | `CLAUDE_EDIT_BATCH_MEASURE` | Send individual browser requests for the same measurement points. |
 | `CLAUDE_EDIT_FAST_LAYOUT` | Use the regular HyperFrames command and sequential full layout audit. |
+
+Set `CUT_COPY_JOBS` or `FACE_JOBS` to `1` to copy or crop in one stretch, which is the default outside Windows. `RAWCUT_RENDER_JOBS` sets how many pieces are encoded at once.
 
 Speech preloading needs a supported local snapshot, one eligible NVIDIA GPU on Windows and enough free memory. A failed preload retries the ordinary loader. Verification reuse also requires a recognized model blob. The fast layout adapter operates inside one pinned HyperFrames 0.9.13 check on a working copy. It checks the dependency files before use and leaves installed packages untouched. Unsupported media go to the original reader. Incomplete checks cannot pass. Set `CLAUDE_EDIT_LAYOUT_TRACE=1` for diagnostic counts.

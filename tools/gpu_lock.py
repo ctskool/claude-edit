@@ -34,6 +34,7 @@ def _queue_root():
 
 LOCK = _queue_root() / "work" / ".gpu-lock"
 WAITERS = LOCK.with_name(".gpu-lock-waiters")  # only while a yielding holder has the lock
+UNSIGNED_SECONDS = 60  # signing takes milliseconds
 ENV = "CLAUDE_EDIT_GPU_LOCK"  # set for everything that runs under the lock, so a renderer started by `run` does not wait for its own parent
 
 
@@ -57,6 +58,18 @@ def owner():
         return None
 
 
+def unsigned():
+    """A job that died between taking the lock and signing it left an empty folder: nobody holds it and nobody will release it.
+    True when that was cleared. rmdir refuses a folder that got its owner.json in the meantime."""
+    try:
+        if time.time() - LOCK.stat().st_mtime < UNSIGNED_SECONDS:
+            return False
+        LOCK.rmdir()
+        return True
+    except OSError:
+        return False
+
+
 def mark_waiting(pid, who):
     """Tells a yielding holder that this job waits. Removed with unmark_waiting as soon as it has the lock, or gives up."""
     WAITERS.mkdir(parents=True, exist_ok=True)
@@ -78,6 +91,9 @@ def take(who, pid):
                 return
             except FileExistsError:
                 o = owner()
+                if o is None and unsigned():
+                    print("gpu_lock: clearing a lock nobody signed", file=sys.stderr)
+                    continue
                 if o and not alive(o.get("pid")):
                     print(f"gpu_lock: clearing a stale lock from {o.get('who')!r}", file=sys.stderr)
                     release()

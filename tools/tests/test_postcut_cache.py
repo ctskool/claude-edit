@@ -1,6 +1,7 @@
 """V3 artwork and clip identity tests. All files are disposable."""
 from argparse import Namespace
 from copy import deepcopy
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -170,6 +171,35 @@ def test_source_receipt_needs_matching_local_revision(tmp_path):
     write_json(home / "v2/editorial/longform.json", {"media": {"raw/cut.mp4": {
         "size": size, "mtime_ns": mtime, "revision": change, "sha256": sha(src)}}})
     assert long_clips.known_hash(src, media_revision(src)) == sha(src) != sig
+
+
+def test_a_raw_file_is_read_whole_only_once(tmp_path):
+    src = tmp_path / "raw/cut.mp4"
+    src.parent.mkdir()
+    src.write_bytes(b"original")
+    rev = media_revision(src)
+    assert long_clips.known_hash(src, rev) is None
+    long_clips.remember_hash(src, rev, sha(src))
+    long_clips.remember_hash(src.with_name("cam_cut.mp4"), [1, 2, "x"], "0" * 64)
+    assert long_clips.known_hash(src, rev) == sha(src)
+    src.write_bytes(b"modified")
+    os.utime(src, ns=(rev[1], rev[1]))
+    assert long_clips.known_hash(src, media_revision(src)) is None
+    (tmp_path / "checks/.raw-hashes.json").write_text("[broken")
+    assert long_clips.known_hash(src, rev) is None
+
+
+def test_projects_with_a_builder_shipped_before_use_todays(tmp_path, monkeypatch):
+    local = tmp_path / "tools/make_clips.py"
+    local.parent.mkdir()
+    before = b"# a builder shipped earlier\n"
+    local.write_bytes(before)
+    assert long_clips.builder(tmp_path) == local                       # unknown: the project's own tool stays
+    assert sha256(before).hexdigest() not in long_clips.PREVIOUS and len(long_clips.PREVIOUS) >= 2
+    monkeypatch.setattr(long_clips, "PREVIOUS", {*long_clips.PREVIOUS, sha256(before).hexdigest()})
+    assert long_clips.builder(tmp_path) == KIT / "tools/make_clips.py"
+    local.write_bytes(before.replace(b"\n", b"\r\n"))                   # line endings do not make it another tool
+    assert long_clips.builder(tmp_path) == KIT / "tools/make_clips.py"
 
 
 @pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="requires local FFmpeg")

@@ -1,6 +1,6 @@
-"""Prep speed-ups behind switches (2026-11-29): the two rawcut ones are on by default on Windows only, the other two are off; on, each must write the same files.
+"""Prep speed-ups behind switches (2026-11-29; the shared decode joined them on 2026-12-23): on by default on Windows only; on, each must write the same files.
 
-FACE_RETIME_SHARED_DECODE=1  tools/face_retime.py: every --out group from one decode, encoders at once.
+FACE_RETIME_SHARED_DECODE   tools/face_retime.py: every --out group from one decode, encoders at once.
 RAWCUT_FAST_SESSION=1        tools/rawcut.py session: one ffprobe per file, probes and audio pulled at the same time.
 RAWCUT_OVERLAP_RENDER=1      tools/rawcut.py render: cam_cut pieces queued behind cut.mp4's in the same pool.
 ASR_LIGHT_PROBE=1            tools/asr.py: the throwaway GPU probe loads a small cached model instead of large-v3.
@@ -41,14 +41,13 @@ def ff(*args):
 
 class SwitchDefaults(unittest.TestCase):
     def test_defaults_without_any_variable(self):
-        """Since 2026-11-29 [Chase: "Yes, turn them on"] the two rawcut switches are on by default on Windows (off elsewhere unless set to 1);
-        the shared decode and the light probe stay off everywhere."""
+        """The two rawcut switches and the shared decode are on by default on Windows (off elsewhere unless set to 1); the light probe stays off."""
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import face_retime, rawcut, asr; "
                 "print(face_retime.SHARED_DECODE, rawcut.FAST_SESSION, rawcut.OVERLAP_RENDER, asr.LIGHT_PROBE)")
         bare = {k: v for k, v in os.environ.items() if k not in SWITCHES}
         out = subprocess.run([sys.executable, "-c", code, str(TOOLS)], env=bare, capture_output=True, text=True, check=True).stdout
         on = str(sys.platform == "win32")
-        self.assertEqual(out.split(), ["False", on, on, "False"])
+        self.assertEqual(out.split(), [on, on, on, "False"])
 
     def test_every_switch_reads_off_when_set_to_0(self):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import face_retime, rawcut, asr; "
@@ -123,6 +122,22 @@ class FaceRetimeSharedDecode(unittest.TestCase):
         self.assertFalse(t.is_alive(), "encode_shared hung on a dead decoder")
         self.assertIn("exit", result)
         self.assertEqual(list(out.iterdir()), [])
+
+    def test_a_shared_decode_that_cannot_run_falls_back_to_one_at_a_time(self):
+        import face_retime
+        out = self.tmp / "falls"
+        out.mkdir(exist_ok=True)
+        jobs = ["--crop", "320:300:100:30", "--scale", "160x-2", "--out", str(out / "a.mp4"), "--crop", "640:360:0:0", "--out", str(out / "b.mp4")]
+        good = self.tmp / "good"
+        good.mkdir(exist_ok=True)
+        with mock.patch.object(face_retime, "SHARED_DECODE", False), mock.patch("sys.stderr"):
+            face_retime.main([str(self.src), "--map", str(good / "m.json"), *[a.replace(str(out), str(good)) for a in jobs]])
+        with mock.patch.object(face_retime, "SHARED_DECODE", True), mock.patch("sys.stderr") as said, \
+                mock.patch.object(face_retime, "shared_decoder_cmd", lambda *a: ["ffmpeg", "-v", "quiet", "-i", "no-such-file.mp4"]):
+            face_retime.main([str(self.src), "--map", str(out / "m.json"), *jobs])
+        self.assertIn("one at a time", "".join(str(c) for c in said.mock_calls))
+        self.assertEqual([sha(out / n) for n in ("a.mp4", "b.mp4")], [sha(good / n) for n in ("a.mp4", "b.mp4")])
+        self.assertEqual(list(out.glob("*.part")), [])
 
     def test_one_decode_and_encode_filters_per_job(self):
         import face_retime

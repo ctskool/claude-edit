@@ -11,6 +11,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "templates/ivory/build_kit")]
 import editor_config
 from edit_files import write_json
 from kit_plan import word_problems
+sys.modules.pop("new_project", None)          # both kits have one, and another test file may have loaded the other
 import new_project
 
 

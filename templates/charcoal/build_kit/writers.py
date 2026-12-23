@@ -294,4 +294,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.path.append(str(Path(__file__).resolve().parents[3] / "tools"))
+    import timesheet
+    timesheet.start()
     sys.exit(main())

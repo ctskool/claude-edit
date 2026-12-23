@@ -13,11 +13,16 @@ map, no per-beat segments and no check reports. This writes what the player and 
 <project> is the spec's OUT and must be work/<id>/v2/<look>, the layout the player expects. Keep the spec file inside it
 (short.py), so a round snapshots it and Go back restores it.
 
-A beat reads "changed" in the player when its frames differ from the picture before (the whole short is re-rendered each
-round, so the frames are compared; a kit short compares segment keys).
+A beat reads "changed" in the player when its frames differ from the picture before (the frames are compared; a kit short
+compares segment keys).
+
+What `player` draws (picture() below), on by default on Windows since 2026-12-23 (off elsewhere unless each is set to 1): only the frames that changed since the kept whole render, on the
+same graphics-card route, joined into it packet by packet (look_partial.py, LOOK_PARTIAL=0 for off); nothing at all when only the cues
+changed (mixed()); the whole short whenever it is not certain. The review picture is that render finished as the final is, so nothing is
+encoded twice (LOOK_DIRECT_PICTURE=0 for the old cut per beat).
 
 The spec's own `player` command renders and calls load(); nothing here is run by hand:
-  python work/<id>/v2/<look>/short.py player              the whole short (always the first picture)
+  python work/<id>/v2/<look>/short.py player              the whole short at the first picture, what changed after that
   python work/<id>/v2/<look>/short.py sound               SOUND_V3 only, after picture approval. Stream copy the review and master.
   python work/<id>/v2/<look>/short.py sound --from <full current review SHA-256>   revise a delivered mix or remove the last cue.
   python work/<id>/v2/<look>/short.py player --partial b04 b05      only these beats filmed again (picture() below). EXPERIMENTAL and slower than a
@@ -28,7 +33,7 @@ Notes are a normal round: review.freeze(project), edit the spec, `player` again,
 His Approve click on a picture with no cues (SOUNDS = [], the review rounds) approves the picture and asks for sound; on a picture with cues it
 starts the final, 1080p30 unless he asked for 4K (autofinal.py runs the spec's `final`). Every click is logged for `clicks.py wait`.
 """
-import json, os, shutil, subprocess, sys
+import json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +41,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "beat_render")]
 from sound_mix import file_hash  # noqa: E402
 import store  # noqa: E402
 import edit_evidence as evidence  # noqa: E402
+import look_partial  # noqa: E402
 
 MARK = "engine.json"
 PROFILE = "review"
@@ -265,7 +271,8 @@ def preflight(spec, out, at):
     package = ROOT / "node_modules/hyperframes"
     if store.read_json(package / "package.json", {}).get("version") != "0.9.13":
         raise ValueError("install the pinned HyperFrames version before preflight")
-    jobs = [edit_checks.Check("layout", ["node", package / "bin/hyperframes.mjs", "check"], out),
+    # The same `hyperframes check`, its samples dealt out over several browsers (tools/page_check.py; CLAUDE_EDIT_PAGE_CHECK=0 for the plain command).
+    jobs = [edit_checks.Check("layout", [sys.executable, "-B", ROOT / "tools/page_check.py", out, "check"], out),
             edit_checks.stills(out, folder, times)]
     from creative.watch import enabled
     if enabled([out / "index.html"]):
@@ -280,8 +287,10 @@ def preflight(spec, out, at):
     return edit_checks.finish(folder, report, code)
 
 
-def picture(spec, out, hf, finish, names=()):
-    """Renders the review picture and returns the finished file. names: the beats a note touched; none means the whole short."""
+def picture(spec, out, hf, finish, names=(), turn=None):
+    """Renders the review picture and returns the finished file. names: the beats a note touched; none means the whole short.
+    With none, and `turn` (what is held while a browser draws, bp.py gives it), only what changed since the last whole render is drawn, and
+    nothing at all when only the cues did (look_partial.py, mixed()). Without `turn` the whole short is drawn."""
     project = project_of(spec)
     root = store.open_store(store.root_of(project))
     fps, total = 30, round(spec.END * 30)
@@ -303,29 +312,45 @@ def picture(spec, out, hf, finish, names=()):
         why = "the beats moved"
     raw = out / "renders" / f"{spec.NAME}_raw.mkv"
     bind = None
+    earlier = store.read_json(out / "renders" / BIND) if promote_enabled() else None
+    small = turn is not None and direct_enabled() and promote_enabled() and look_partial.enabled()
+    if why and small:
+        ready = mixed(spec, out, finish, earlier, total)
+        if ready:
+            return ready
     if promote_enabled():
         (out / "renders" / BIND).unlink(missing_ok=True)   # only a whole render below writes a new one
     if why:
-        print(f"whole render: {why}")
+        if not small:
+            print(f"whole render: {why}")   # look_partial.py says what it draws and why
         whole = out / "renders" / f"{spec.NAME}_whole.mp4"
         before = render_inputs(out) if promote_enabled() else None
-        if hf(f'render -o "renders/{whole.name}"', out):
-            sys.exit("the render failed")
+        note = None
+        if small:
+            tools = render_tools()
+            note = look_partial.draw(out, whole, rows, total, before, earlier, tools, turn=turn)
+        if note is None:
+            # Never a half-known state: without its list the next round draws the whole short again.
+            look_partial.remember(out / "renders", None, None)
+            if hf(f'render -o "renders/{whole.name}"', out):
+                sys.exit("the render failed")
         if probe(whole)[1] != total:
             sys.exit(f"the render is {probe(whole)[1]} frames and END says {total}")
         if before is not None:
             bind = (whole, before)
         shutil.rmtree(parts, ignore_errors=True); parts.mkdir(parents=True)
         if direct_enabled():
-            # LOOK_DIRECT_PICTURE=1: the review picture is the whole render finished as the final is (no per-beat re-encode). The segments only
+            # The default on Windows (LOOK_DIRECT_PICTURE=0 is the old way): the review picture is the whole render finished as the final is (no per-beat re-encode). The segments only
             # feed `player --partial`; with none kept and no parts.json, a later --partial round renders whole ("the kept segments are not ...")
             final = out / "renders" / f"{spec.NAME}.mp4"
             finish(whole, final)
             if probe(final)[1] != total:
                 sys.exit(f"the finished picture is {probe(final)[1]} frames, not {total}")
-            print(f"filmed {len(rows)} of {len(rows)} beats, finished straight from the whole render ({DIRECT_ENV}=1)")
+            print(f"drew {note['drawn'] if note else total} of {total} frames, finished straight from HyperFrames' own encode")
             if bind:
-                write_bind(out, bind[0], final, total, bind[1])
+                video = look_partial.video_id(whole) if note else None
+                rec = write_bind(out, bind[0], final, total, bind[1], video=video, film=note and note["film"], drawn={k: v for k, v in note.items() if k not in ("list", "film")} if note else None)
+                look_partial.remember(out / "renders", note if rec else None, video)
             return final
         cut(whole, rows, 0, parts, fps)
         ff("-i", whole, "-vn", "-ar", "48000", "-c:a", "pcm_s16le", parts / "audio.wav")
@@ -390,14 +415,52 @@ def promote_enabled():
     return os.environ.get(PROMOTE_ENV, "1" if sys.platform == "win32" else "0") != "0"
 
 
+def mixed(spec, out, finish, rec, total):
+    """Nothing the browser draws changed since the last whole render: the same picture, packet for packet, with the cues of now under the original
+    voice. Returns the finished picture, or None when something has to be drawn. The mix is the one `sound` makes (sound_audition.mix_stem)."""
+    import sound_audition as audition
+    if not rec or rec.get("schema") != 1 or not rec.get("video") or rec.get("frames") != total:
+        return None
+    renders = out / "renders"
+    whole = renders / str(rec.get("whole"))
+    if whole.name != rec.get("whole") or not whole.is_file() or not rec.get("inputs"):
+        return None
+    now, tools = render_inputs(out), render_tools()
+    moved = {k for k in {*now, *rec["inputs"]} if now.get(k) != rec["inputs"].get(k)}
+    if moved - {"assets/cues.wav"} or tools != rec.get("tools") or not now.get("assets/cues.wav") or file_hash(whole) != rec.get("whole_sha256"):
+        return None
+    final = renders / f"{spec.NAME}.mp4"
+    if moved:
+        with tempfile.TemporaryDirectory(dir=renders, prefix="audio-") as d:
+            wav, master = Path(d) / "mix.wav", Path(d) / "sound.mov"
+            try:
+                audition.mix_stem(out / "assets/voice.m4a", out / "assets/cues.wav", spec.END, wav)
+                audition.put_audio(whole, wav, master)
+            except (ValueError, subprocess.CalledProcessError) as e:
+                print(f"the new sound could not be laid under the kept picture ({e}): drawing instead")
+                return None
+            if look_partial.video_id(master) != rec["video"] or probe(master) != (30, total, True):
+                print("the kept picture did not come through the sound change untouched: drawing instead")
+                return None
+            whole = renders / f"sound-{file_hash(master)}.mov"
+            os.replace(master, whole)
+    finish(whole, final)
+    if probe(final)[1] != total or look_partial.video_id(final) != rec["video"]:
+        print("the kept picture did not come through the sound change untouched: drawing instead")
+        return None
+    print(f"drew nothing: {'only the cues changed' if moved else 'nothing changed'} since the last render, every video packet is the same")
+    write_bind(out, whole, final, total, now, video=rec["video"], drawn={"drawn": 0})
+    return final
+
+
 DIRECT_ENV = "LOOK_DIRECT_PICTURE"
 
 
 def direct_enabled():
-    """LOOK_DIRECT_PICTURE=1 (off by default): a whole review render is finished straight from HyperFrames' file instead of cut into per-beat
+    """On by default on Windows since 2026-12-23, off elsewhere unless set to 1 (LOOK_DIRECT_PICTURE=0 turns it off): a whole review render is finished straight from HyperFrames' file instead of cut into per-beat
     segments, encoded again (ENC) and joined. Measured 2026-11-29 on an 84 s sky short: 93 s of cut saved, and the picture he reviews is then the
-    same file `final <rev>` makes (one encode, not two). It changes every byte of the review picture, so it is a switch."""
-    return os.environ.get(DIRECT_ENV) == "1"
+    same file `final <rev>` makes (one encode, not two)."""
+    return os.environ.get(DIRECT_ENV, "1" if sys.platform == "win32" else "0") != "0"
 
 
 def render_inputs(out):
@@ -432,14 +495,22 @@ def env_digest(env):
     return {"names": sorted(env), "sha256": hashlib.sha256(json.dumps(sorted(env.items())).encode("utf8")).hexdigest()}
 
 
-def write_bind(out, whole, picture, total, before):
+def write_bind(out, whole, picture, total, before, *, video=None, film=None, drawn=None):
     out = Path(out)
     after = render_inputs(out)
     if after != before:
         print("promote: an input changed during the render, so this picture gets no promote record")
         return None
-    rec = {"schema": 1, "whole": Path(whole).name, "whole_sha256": file_hash(whole), "picture_sha256": file_hash(picture),
+    whole_sha = file_hash(whole)
+    if film and whole_sha != film:      # CLAUDE_EDIT_LOCK_TAIL=1: another `player` put its film there while this one was being finished
+        print("promote: another render took the place of this one, so this picture gets no promote record")
+        return None
+    rec = {"schema": 1, "whole": Path(whole).name, "whole_sha256": whole_sha, "picture_sha256": file_hash(picture),
            "frames": total, "inputs": after, "tools": render_tools()}
+    if video:
+        rec["video"] = video    # its picture, whatever its sound (look_partial.py)
+    if drawn:
+        rec["drawn"] = drawn    # which of its frames this round drew, and which render the others are from
     store.write_json(out / "renders" / BIND, rec)
     return rec
 

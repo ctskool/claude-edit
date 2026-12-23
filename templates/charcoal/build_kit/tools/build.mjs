@@ -11,7 +11,14 @@
 // never rendered as one page. --range must start and end on scene boundaries.
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { scenes, faces, cues, END, r3, mapT, CFG, clips, footage } from "./kit.mjs";
+import { fileURLToPath } from "node:url";
+import { scenes, faces, cues, END, r3, mapT, CFG, clips, footage, put } from "./kit.mjs";
+
+const tool = (name) => fileURLToPath(new URL("./" + name, import.meta.url));
+// A clip that starts more than half a frame before its first picture gets that picture on frame 2: a card then opens on
+// one empty frame. Such a start moves to just before the picture it shows.
+// A start that rounding pushed just past its own frame (51.667 for frame 1550) moves back to it, or the scene runs a frame ahead of his voice.
+const onFrame = (t) => { const up = Math.ceil(t * 30 - 0.03) / 30; return up - t > 0.0155 || t > up + 1e-6 ? Math.round((up - 0.004) * 1000) / 1000 : t; };
 
 const scopes = process.argv.filter((a) => a === "--sections" || a.startsWith("--sections="));
 const want = scopes[0]?.slice("--sections=".length);
@@ -55,7 +62,10 @@ if (want) {
   }
   files = files.filter((f) => chosen.has(f));
 }
-for (const f of fs.readdirSync("compositions")) if (f.endsWith(".html")) fs.unlinkSync(`compositions/${f}`);
+// Pages are replaced one by one (put) and old ones go when the new set is complete, so nothing reading this folder finds
+// it empty. A build that fails still leaves no pages behind: they could pass a check as if they were this build.
+const sweep = (keep) => { for (const f of fs.readdirSync("compositions")) if (f.endsWith(".html") && !keep.has(f)) fs.rmSync(`compositions/${f}`, { force: true }); };
+process.on("exit", (code) => { if (code) sweep(new Set()); });
 const sections = [];
 for (const f of files) {
   const n0 = scenes.length;
@@ -85,12 +95,10 @@ const inRange = scenes.filter((s) => s.start >= A0 - 0.002 && s.end <= B0 + 0.00
 if (range) {
   const cut = scenes.filter((s) => s.start < B0 - 0.002 && s.end > A0 + 0.002 && !inRange.includes(s));
   if (cut.length) throw new Error("--range cuts through scenes: " + cut.map((s) => s.id).join(", "));
-  for (const s of all) if (!inRange.includes(s)) fs.unlinkSync(`compositions/${s.id}.html`);
 }
 let SEG = null, RUNS = null, shown = inRange;
 if (list) {
   shown = list.split(",").map((id) => { const s = all.find((x) => x.id === id); if (!s) throw new Error((reel ? "--reel" : "--move-reel") + ": no scene " + id); return s; });
-  for (const s of all) if (!shown.includes(s)) fs.unlinkSync(`compositions/${s.id}.html`);
   // SEG: [first frame in the reel, first frame in the video, frames] per scene
   let R = 0; SEG = shown.map((s) => { const a = snapF(s.start), n = snapF(s.end) - a, g = [R, a, n]; R += n; return g; });
   // RUNS (--move-reel): scenes that follow each other in the video share one face <video> ([reel frame, video frame, frames])
@@ -99,6 +107,7 @@ if (list) {
     for (const g of SEG) { const p = RUNS[RUNS.length - 1]; if (p && p[1] + p[2] === g[1]) p[2] += g[2]; else RUNS.push([...g]); }
   }
 }
+sweep(new Set(shown.map((s) => s.id + ".html")));
 const LEN = list ? Math.floor((SEG.reduce((a, g) => a + g[2], 0) / FPS) * 10000 + 1e-6) / 10000 : Math.floor((B - A) * 10000 + 1e-6) / 10000; // truncated, so it never rounds up to an extra frame
 // a reel scene starts on its first frame (never a hair after it) and ends inside its last one
 const hostAt = (s, i) => list ? Math.floor((SEG[i][0] / FPS) * 1e5) / 1e5 : r3(Math.max(0, s.start - A));
@@ -158,9 +167,9 @@ if (!range && !want && !list) {
   // --partial: a pilot, where only the first sections exist yet. Everything else is still checked.
   if (!process.argv.includes("--partial") && (Math.abs(scenes[scenes.length - 1].end - END) > 0.002 || snapF(scenes[scenes.length - 1].end) !== TOTAL)) throw new Error(`the last scene ends at ${scenes[scenes.length - 1].end}, the cut is ${END} (pass --partial for a pilot of the first sections)`);
   sections.sort((a, b) => a.start - b.start);
-  fs.writeFileSync(new URL("./sections.json", import.meta.url), JSON.stringify({ sections }, null, 1));
+  put(tool("sections.json"), JSON.stringify({ sections }, null, 1));
 }
-if (!want) fs.writeFileSync(new URL("./clips.json", import.meta.url), JSON.stringify(clips, null, 1)); // tools/make_clips.py cuts these
+if (!want) put(tool("clips.json"), JSON.stringify(clips, null, 1)); // tools/make_clips.py cuts these
 let selected;
 if (!range && !list) {
   // tools/slices.json: one render slice per scene. `key` changes only when that scene's picture changes: its own page,
@@ -185,7 +194,7 @@ if (!range && !list) {
     // footage[id].card: his footage sits in a rounded rectangle on a still page, not full frame (render_slices.py card route).
     const place = before ? before.place : "off";
     const win = place === "off" ? null : Function("return " + PLACE[place])();
-    const ff = footage[s.id] && !during.length ? { ...footage[s.id], t0: footage[s.id].t0 ?? r3(s.start), place, win } : null;
+    const ff = footage[s.id] && !during.length ? { ...footage[s.id], t0: onFrame(footage[s.id].t0 ?? r3(s.start)), place, win } : null;
     // pg (designed slices): where the window sits for the whole slice, and `moves` when it moves, fades or is still
     // arriving during it. A slice with moves: false can be rendered without the window (--reel) and get it from ffmpeg.
     const arriving = before && before.dur && before.t + Math.max(before.dur, 0.3) > s.start + 0.001;
@@ -194,14 +203,15 @@ if (!range && !list) {
     // window only the ffmpeg window composite runs again for a scene whose page did not change [Chase, 2026-11-20].
     const pkey = crypto.createHash("sha1").update(JSON.stringify(["page", fs.readFileSync(`compositions/${s.id}.html`, "utf8"), frames, STAGE_REV, ...(own.length ? [own, CFG.media_rev || 0] : [])])).digest("hex").slice(0, 16);
     const pg = ff ? null : { place, win, moves: during.length > 0 || !!arriving, pkey };
-    return { id: s.id, start: s.start0, end: s.end0, frame0: snapF(s.start), frames, key, ...(ff ? { ff } : { pg }) };
+    const moved = ff && ff.t0 !== (footage[s.id].t0 ?? r3(s.start));   // a moved start is a new picture, so a new key
+    return { id: s.id, start: s.start0, end: s.end0, frame0: snapF(s.start), frames, key: moved ? crypto.createHash("sha1").update(key + "/t0/" + ff.t0).digest("hex").slice(0, 16) : key, ...(ff ? { ff } : { pg }) };
   });
-  if (want) selected = { fps: FPS, sections, slices, clips };
-  else fs.writeFileSync(new URL("./slices.json", import.meta.url), JSON.stringify(slices, null, 1));
+  if (want) selected = { fps: FPS, sections, slices, clips, ...(faces.some((f) => f.why) ? { faces } : {}) };
+  else put(tool("slices.json"), JSON.stringify(slices, null, 1));
 }
-if (!range && !want && !list) fs.writeFileSync("faces.json", JSON.stringify(faces.map((f) => ({ t: f.t, place: f.place })), null, 1)); // for the review player's layout lane
+if (!range && !want && !list) put("faces.json", JSON.stringify(faces.map((f) => ({ t: f.t, place: f.place, ...(f.why ? { why: f.why } : {}) })), null, 1)); // for the review player's layout lane
 
-fs.writeFileSync("index.html", `<!doctype html>${selected ? "\n<!-- Charcoal chapter selection -->" : ""}
+const page = `<!doctype html>${selected ? "\n<!-- Charcoal chapter selection -->" : ""}
 <!-- Generated by tools/build.mjs. Edit tools/sections/*.mjs or tools/kit.mjs and re-run it. -->
 <html lang="en">
   <head>
@@ -259,20 +269,22 @@ ${list ? `      const main = gsap.timeline({ paused: true });
     </script>
   </body>
 </html>
-`);
+`;
+let footer = "";
 if (selected) {
   // Bind only small inputs and the page to this isolated preview. No footage scan or full build.
   const inputs = ["index.html", "assets/words.json", "tools/video.json", "tools/retime.json",
     "tools/build.mjs", "tools/kit.mjs", "tools/local.mjs", "tools/big0.json", "tools/cut0.json", "tools/holds.json",
     ...files.map((f) => "tools/sections/" + f), ...all.map((s) => "compositions/" + s.id + ".html")];
-  selected.hashes = Object.fromEntries(inputs.map((p) => [p, fs.existsSync(p) ?
+  selected.hashes = Object.fromEntries(inputs.map((p) => [p, p === "index.html" ? crypto.createHash("sha256").update(page).digest("hex") : fs.existsSync(p) ?
     crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex") : null]));
   // Bind the exact preview map, including its clip recipes, to this page. The page hash above
   // is for the HTML up to this footer. Full builds are byte-for-byte unchanged.
   const json = JSON.stringify(selected, null, 1);
   fs.writeFileSync(selection, json);
-  fs.appendFileSync("index.html", "<!-- chapter map " + crypto.createHash("sha256").update(json).digest("hex") + " -->\n");
+  footer = "<!-- chapter map " + crypto.createHash("sha256").update(json).digest("hex") + " -->\n";
 }
+put("index.html", page + footer);
 console.log(`${shown.length} scenes from ${files.join(", ")}${range ? ` | chapter ${r3(A)}-${r3(B)} (${LEN} s, ${Math.round((B - A) * FPS)} frames)` : ""}`);
 console.log(shown.map((s) => `${s.id} ${r3(s.start)}-${r3(s.end)}`).join(" | "));
 if (process.argv.includes("--cues")) console.log(cues.map(([p, t]) => `${r3(t)} ${p}`).join("\n"));

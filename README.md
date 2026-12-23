@@ -151,6 +151,8 @@ The `charcoal` template edits a widescreen YouTube video: your screen recording 
 5. **Notes by segment** in the player. [Preview a few scenes or replace a still](docs/v3/long.md#fast-feedback-during-revisions) without rebuilding unrelated scenes. Run the assembled layout check before sharing the revision.
 6. **The 4K final**, with chapters and captions for the upload.
 
+Eight chapter writers now work in parallel by default, each in its own copy of the project, with quicker stills and layout checks. On one 18-minute video, 204 scenes, that and the faster tools brought the first version from about 95 to 63 minutes on the author's Windows PC with an NVIDIA card. The 4K can be prepared while you watch the review, so your approval mostly has to publish it. Most of the [speed switches](.claude/skills/claude-edit/switches.md) are on only on Windows. None of this has run on a Mac or Linux, and no brand-new long video has gone from raw take to final through all of it yet.
+
 The [Charcoal card](templates/charcoal/CARD.md) covers scene direction. The [V3 guide](docs/v3/long.md) explains the production steps and approval checks.
 
 ## What it reuses
@@ -288,7 +290,7 @@ flowchart LR
 | No NVIDIA card | Shorts: everything runs (transcription on the CPU with a smaller model, renders in the browser, encodes with libx264); only the popout bottom needs NVIDIA. Long-form: the software renderer. Expect renders several times slower than the author's times |
 | Mac speed | On an Apple Silicon Mac the installer adds `mlx-whisper`, so transcription runs on the Mac's own GPU instead of the CPU; the cutter decodes your camera file on Apple's hardware decoder and the cut review page's preview uses Apple's hardware encoder. Each falls back to the CPU route by itself if it fails. **Written on Windows and not yet run on a Mac.** Finals and long-form still encode in software on a Mac |
 | Final size | Shorts: 1080p30 by default, since no platform plays a short above 1080p. Ask for 4K30 when you want a master to keep and your camera recording is 4K; a 4K final of a one-minute short took 3 to 16 minutes on the author's RTX 5090. Long-form finals are 4K |
-| Looks | `charcoal`, `neo-brutalist` and `collage` are kit looks: several delivered shorts each, and a finished edit can be remade in another. `blueprint` and `sky` are written by hand per video (one short each so far) and re-render whole after a note |
+| Looks | `charcoal`, `neo-brutalist` and `collage` are kit looks: several delivered shorts each, and a finished edit can be remade in another. `blueprint` and `sky` are written by hand per video (one short each so far) and, outside Windows, re-render whole after a note. On Windows a note round draws only the frames that changed when it can |
 | A first run by someone else | Not done yet. Expect rough edges, and run `python tools/doctor.py --fix-hints` first |
 
 For development, see the [disposable review fixtures and render tests](tools/tests/fixtures/README.md).

@@ -35,7 +35,9 @@ class Player(unittest.TestCase):
             self.log.append((cmd.split()[0], self.held()))
             return 0
 
-        def fake_picture(spec, out, hf, finish, names):
+        def fake_picture(spec, out, hf, finish, names, turn):
+            with turn():   # a draw of only what changed (look_partial.py) is a browser at work too
+                self.log.append(("partial draw", self.held()))
             hf("snapshot --at 1", out)
             self.log.append(("cut", self.held()))
             hf("render -o x", out)
@@ -50,12 +52,12 @@ class Player(unittest.TestCase):
 
     def test_off_holds_it_through_the_whole_picture(self):
         seen = self.player()
-        self.assertEqual(seen, {"snapshot": True, "cut": True, "render": True, "join and finish": True, "load": False})
+        self.assertEqual(seen, {"partial draw": True, "snapshot": True, "cut": True, "render": True, "join and finish": True, "load": False})
 
     def test_on_holds_it_only_while_hyperframes_runs(self):
         os.environ["CLAUDE_EDIT_LOCK_TAIL"] = "1"
         seen = self.player("--partial", "b02")
-        self.assertEqual(seen, {"snapshot": True, "cut": False, "render": True, "join and finish": False, "load": False})
+        self.assertEqual(seen, {"partial draw": True, "snapshot": True, "cut": False, "render": True, "join and finish": False, "load": False})
 
     def test_on_still_refuses_beats_without_partial(self):
         os.environ["CLAUDE_EDIT_LOCK_TAIL"] = "1"

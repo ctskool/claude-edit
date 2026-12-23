@@ -5,13 +5,18 @@ resolution and rate without launching ffprobe per hit. Original projects continu
 use their existing shape probes when a receipt is absent.
 """
 import os
+import time
 from pathlib import Path
 import re
 import uuid
 
 from cut_binding import v3
+import file_proof
 from edit_evidence import digest, output_record, read
 from edit_files import write_json
+
+
+WARM_DAYS = 3   # how long a reel rendered ahead waits for its chapter
 
 
 def local(path):
@@ -132,9 +137,19 @@ class SliceCache:
         receipt = sidecar(path)
         if path.exists() or receipt.exists():
             preserve(path, receipt)
-        os.replace(tmp, path)
+        with file_proof.Carry() as proof:
+            proof.add(tmp)
+            os.replace(tmp, path)
         write_json(receipt, info | {"digest": digest(info)})
         self.hits[path] = {**info, "stamp": stamp(path)}
+
+    def adopt(self, old, path):
+        """A checked slice found under an earlier name gets today's name too, so the next edit that changes only the
+        earlier name still finds it."""
+        tmp = self.store / f"_adopt-{path.name}"
+        tmp.unlink(missing_ok=True)
+        os.link(old, tmp)
+        self.publish(tmp, path, self.hits[old]["frames"])
 
     def check_join(self, slices, proofs=()):
         """Refuse drift between cache selection and join. A final independently hashes every input."""
@@ -159,7 +174,10 @@ class SliceCache:
             path = local(self.reels / name)
             meta = self._record(path)
             if path.is_file() and meta:
-                pages.update(meta.get("pages", {}))
+                for key, row in meta.get("pages", {}).items():
+                    # A scene kept twice at two lengths: the longer one holds every frame of the shorter.
+                    if key not in pages or pages[key][0] == name or pages[key][2] < row[2]:
+                        pages[key] = row
         self.pages = pages
         if self.strict and not self.broken and self.previous:
             # A full run keeps just the live pages. Additional valid pages can be re-indexed on demand.
@@ -168,7 +186,9 @@ class SliceCache:
 
     def cached_page(self, key, count):
         item = self.pages.get(key)
-        if not item or item[2] != count:
+        # A page is the same picture however long its scene stays up, so the first frames of a longer one will do.
+        # (A page key that depends on the length, as the wide one does, can only meet its own length.)
+        if not item or item[2] < count:
             return None
         name, start, _ = item
         path = local(self.reels / name)
@@ -198,6 +218,10 @@ class SliceCache:
         used = {row[0] for row in self.pages.values()}
         for name in known - used:
             path = local(self.reels / name)
+            # Rendered ahead from a chapter copy (long_warm.py) that is not in this build yet.
+            if path.with_suffix(".warm").exists() and time.time() - path.stat().st_mtime < WARM_DAYS * 86400:
+                continue
+            path.with_suffix(".warm").unlink(missing_ok=True)
             # A legacy index is only a hint. Never delete a reel with no byte proof.
             if self._record(path) and self._check(path):
                 path.unlink()

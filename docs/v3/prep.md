@@ -39,6 +39,8 @@ Here `$R` is the raw folder, `$W` is the work folder and 0.52 is the raw OBS spl
 - A per-project OS lock serializes writers. A changed cut stops publication at a stage boundary. The encoder writes private files, and the tool restores project hardlinks or exact fallback copies. A separately edited copy is left alone. An interrupted stage can be retried with the same command. No old PID is killed.
 - A later request reuses the verified crop geometry, words, clean voice, map and faces. A different input invalidates the old generation. Deferred old derivatives move to a local `previous-prep-*` folder so a stale 4K swap cannot be selected by filename. Their internal project links are restored when the new versions are ready. A prior complete legacy prep still takes its old same-cut shortcut with the plain command. An explicit V3 request starts recording per-file proofs and may regenerate an earlier size-only result once.
 - A changed cut still requires new words and beat timing. An unchanged draft can be reused after approval. Draft readiness alone grants no editorial or delivery approval.
+- On Windows the face files of one run share one decode of the camera file (since 2026-12-23), with the half released first when `--needed` is left out. The files are the same bytes. `FACE_RETIME_SHARED_DECODE=0` makes them one after another. Other systems do that by default, and `1` tries the shared decode, which has never run there.
+- After a small cut change every face file is still made again. Keeping the untouched stretches was tried: the encoder changes frames up to 200 away from the edit, so the result would not be the file a full run makes.
 
 ## Draft assembly before face prep
 

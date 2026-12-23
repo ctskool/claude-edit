@@ -4,6 +4,7 @@
   Add --scenes intro,title for early layout feedback. Always check the complete build too.
 """
 import argparse
+import filecmp
 from pathlib import Path
 import re
 import sys
@@ -56,6 +57,21 @@ def clip_command(project, scenes):
     return cmd
 
 
+def renamed(home, project):
+    """A clip or picture cut again under a name the joined video already has. The join keeps what it has and stops there,
+    so the writer hears it now. Only files the chapter's built pages load, compared byte for byte."""
+    pages, found = [project / "index.html", *(project / "compositions").glob("*.html")], set()
+    for page in pages:
+        if page.is_file():
+            found |= set(re.findall(r"assets/(?:media|stills)/[\w./-]+\.\w+", page.read_text("utf8", errors="replace")))
+    out = []
+    for rel in sorted(found):
+        mine, joined = project / rel, home / "full" / rel
+        if mine.is_file() and joined.is_file() and not mine.samefile(joined) and not filecmp.cmp(mine, joined, shallow=False):
+            out.append(rel)
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("home", type=Path)
@@ -91,6 +107,8 @@ def main(argv=None):
     active = [s["id"] for s in rows if not scenes or s["id"] in scenes]
     watched = [name for name in active if re.fullmatch(r"[\w-][\w.-]*", name)
                and enabled([project / "compositions" / (name + ".html")])]
+    if not scenes:   # what a director should look at: exit 1 only when his window goes off inside a scene
+        jobs.append(Check("list", [*py, KIT / "episode_list.py", home, *scope], ROOT))
     if watched:
         jobs.append(Check("motion", [*py, ROOT / "tools/creative/watch.py", project,
                                      "--scenes", ",".join(watched)], ROOT, after="clips"))
@@ -103,7 +121,7 @@ def main(argv=None):
         print("The build changed while checking. Rebuild and check the current scope.")
         report["changed"] = True
         code = 4
-    elif codes.get("motion", 0) not in (0, 1) or codes["clips"] or codes["cues"] or codes["joins"] not in (0, 1) or codes["layout"] not in (0, 1):
+    elif codes.get("motion", 0) not in (0, 1) or codes.get("list", 0) not in (0, 1) or codes["clips"] or codes["cues"] or codes["joins"] not in (0, 1) or codes["layout"] not in (0, 1):
         code = 4
     else:
         audit = read(folder / "layout.json", {})
@@ -112,6 +130,30 @@ def main(argv=None):
             code = 4
         else:
             code = 1 if missing or any(codes.values()) else 0
+    # Arithmetic, no render: does every card and window have footage on its first frame, and can the player name its beats?
+    from long_evidence import empty_starts, segments_ready
+    empty = report["empty_first_frames"] = empty_starts(home, rows)
+    if empty:
+        print("No footage on the first frame of: " + ", ".join(empty) + ". The renderer will refuse these.")
+        code = 4
+    # Read from the pages: a move before second 0 (a cue on the wrong word shifts the whole scene), clips that run out.
+    import scene_times
+    faults, notes = scene_times.check(project, rows, scenes)
+    frozen, unsure = scene_times.frozen_face(home, rows, scenes)
+    faults, notes = faults + frozen, notes + unsure
+    if args.writer:
+        again = report["renamed"] = renamed(home, project)
+        faults = faults + [f"{rel} differs from the one in the joined video, which keeps what it has: give yours a new name" for rel in again]
+    report["scene_times"] = {"fix": faults, "look": notes}
+    for line in ["FIX  " + f for f in faults] + ["look " + n for n in notes]:
+        print(line)
+    if faults:
+        code = max(code, 1)
+    if not scope and not scenes:
+        try:
+            segments_ready(home)
+        except ValueError as exc:
+            print(f"Before the full review render: {exc}")
     if scenes or scope:
         print("Limited scope. Repeat on the complete assembly before full review.")
     print("Read cue warnings and check every designed scene visually before sharing.")
@@ -119,4 +161,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    import timesheet
+    timesheet.start()
     sys.exit(edit_checks.cli(main))

@@ -78,15 +78,20 @@ def hf_share(x, i):
     return float(sp[fr > 4000].sum() / (sp.sum() + 1e-12))
 
 
-def find_claps(x, floor=-8.0):
+def find_claps(x, floor=-8.0, quiet=-16.0):
     """Clap onsets (seconds from the start of x) -> [(t, peak_db)]. A candidate jumps 25+ dB to a peak inside 15 ms
     that reaches floor dBFS, stays within 10 dB of that peak for at most 40 ms, has fallen 15+ dB 40-100 ms later and
     carries real energy above 4 kHz (or is gate-sharp: 15 ms wide at most and fallen 40+ dB). His mic's noise gate makes every word start from silence, so the jump alone is not enough (2026-11-25: 24
-    false claps in a minute of speech). Then only a group counts: 2+ candidates 0.3-3 s apart."""
+    false claps in a minute of speech). Then only a group counts: 2+ candidates 0.3-3 s apart.
+
+    A softer clap (down to quiet dBFS) counts too when it is all of these: 15 ms wide at most, fallen 35+ dB, out of a
+    closed gate (60+ dB above the 60 ms before it), and in rhythm with another clap 0.3-1.5 s away. Measured on
+    39 camera files (5.8 h, 25,237 onsets): his claps there peak at -14.4 to -5.5 dBFS, so the floor alone missed most
+    of them; no pair of speech onsets has this shape."""
     db = env_db(x)
     step = SR // 1000
     d = db[::step]                                   # 1 ms grid
-    cand, k = [], 30
+    cand, soft, k = [], [], 30
     while k < len(d) - 150:
         if d[k] > -35 and d[k] - d[k - 30:k - 10].min() > 25:
             pk = k + int(np.argmax(d[k:k + 15]))
@@ -103,16 +108,61 @@ def find_claps(x, floor=-8.0):
             # at -12.6 dBFS or quieter. So a clap must also come close to full scale (floor, default -8 dBFS).
             if d[pk] >= floor and ((width <= 40 and decay >= 15 and hf >= 0.05) or (width <= 15 and decay >= 40)):
                 cand.append((fine / SR, float(d[pk])))
+            if d[pk] >= min(quiet, floor) and width <= 15 and decay >= 35 and d[pk] - d[max(0, pk - 60):pk - 25].min() >= 60:
+                soft.append((fine / SR, float(d[pk])))
             k = pk + 250                             # one event, not its echo
             continue
         k += 1
     grouped = [c for i, c in enumerate(cand)
                if any(0.3 <= abs(c[0] - o[0]) <= 3.0 for j, o in enumerate(cand) if j != i)]
-    return grouped
+    grouped += [c for c in soft if c not in grouped and any(0.3 <= abs(c[0] - o[0]) <= 1.5 for o in soft if o != c)]
+    return sorted(grouped)
 
 
-def contact(path, ta, fps, take_tag, outdir, n):
-    """Picture time of the hands meeting near the clap heard at ta (camera-file seconds). Returns (tv, info)."""
+def stops(path, claps, fps):
+    """Where the hands stop dead, one offset for the whole group. -> [picture time or None per clap], note.
+
+    Each clap has two falls in hand motion: the hands closing at full speed and stopping within a frame or two, and the
+    slower end of the swing back. Judged one clap at a time the second one is often picked (+32 and +44 ms
+    on one recording whose picture was 170 ms early). So every sharp fall is scored, and the offset that fits all the claps together
+    wins. The time is where the last closing motion ends, plus half a frame: a frame stays up for its whole length, and
+    this is also what a reading of the strips by eye gives (first frame with the hands together)."""
+    q = max(1, round(fps / 30)); f30 = fps / q
+    t0 = max(0.0, round((claps[0][0] - 0.6) * fps) / fps)
+    g = gray(path, t0, claps[-1][0] + 0.6 - t0)[::q]
+    if len(g) < 12:
+        return [None] * len(claps), "no frames"
+    m = np.abs(np.diff(g, axis=0))
+    H, W = g.shape[1:]; cell = 20
+    cells = m.reshape(len(m), H // cell, cell, W // cell, cell).mean((2, 4))
+    tot = cells.sum(0)
+    s = cells[:, tot >= np.percentile(tot, 92)].mean(1)
+    falls = []
+    for b in range(1, len(s) - 1):
+        drop = s[b - 1] - s[b + 1]
+        if drop > 0.4 * s[b - 1] and s[b - 1] > 4:
+            f = float(np.clip((s[b] - s[b + 1]) / drop, 0, 1))
+            falls.append((t0 + (b + f + 0.5) / f30, float(drop)))
+    fits = {}
+    for ta, _ in claps:
+        for tv, _ in falls:
+            o = tv - ta
+            if abs(o) <= 0.35:
+                pick = [max(((d, t) for t, d in falls if abs(t - c - o) <= 0.025), default=None) for c, _ in claps]
+                fits[round(o, 4)] = (sum(p[0] for p in pick if p), pick)
+    if not fits:
+        return [None] * len(claps), "no stop in the hand motion"
+    best = max(fits, key=lambda o: fits[o][0])
+    other = max((v[0] for o, v in fits.items() if abs(o - best) > 0.05), default=0)
+    score, pick = fits[best]
+    if len(claps) > 1 and sum(p is not None for p in pick) < 2 or score < 1.25 * other:
+        return [None] * len(claps), "the hand motion fits more than one offset"
+    return [p[1] if p else None for p in pick], f"{score / max(other, 1e-6):.1f}x the next best offset"
+
+
+def contact(path, ta, fps, take_tag, outdir, n, tv=None):
+    """Strip of frames around the hands meeting at picture time tv (from stops()), for the clap heard at ta (camera-file
+    seconds). Without tv the older single-clap reading finds it. Returns (tv, info)."""
     win = 0.6
     t0 = round((ta - win) * fps) / fps
     g = gray(path, t0, 2 * win)
@@ -138,12 +188,15 @@ def contact(path, ta, fps, take_tag, outdir, n):
             score = before - after
             if best is None or score > best[0]:
                 best = (score, b, before, after)
-    if best is None:
+    if best is None and tv is None:
         return None, "no stop in the hand motion"
-    _, b, before, after = best
-    f = float(np.clip((s[b] - after) / max(1e-6, before - after), 0, 1))
-    tv = t0 + (b + f) / fps
-    strength = float(before / (after + 1e-3))
+    if tv is None:
+        _, b, before, after = best
+        f = float(np.clip((s[b] - after) / max(1e-6, before - after), 0, 1))
+        tv = t0 + (b + f) / fps
+        info = f"motion before/after contact {float(before / (after + 1e-3)):.0f}x"
+    else:
+        info = "all claps together"
     # strip: the hand box at full res, frames around the contact
     ys, xs = np.nonzero(mask)
     st = ffprobe(path, "-select_streams", "v:0", "-show_entries", "stream=width,height")["streams"][0]; vw, vh = int(st["width"]), int(st["height"])
@@ -165,7 +218,7 @@ def contact(path, ta, fps, take_tag, outdir, n):
         img.save(os.path.join(outdir, f"{take_tag}_clap{n}.png"))
     except ImportError:
         pass
-    return tv, f"motion before/after contact {strength:.0f}x"
+    return tv, info
 
 
 def measure(a):
@@ -181,8 +234,13 @@ def measure(a):
         claps = find_claps(x, a.floor)
         print(f"take {k}: {os.path.basename(src)}: {len(claps)} clap(s) in the first {a.secs:g} s")
         offs = []
-        for n, (ta, pk) in enumerate(claps[:6], 1):
-            tv, info = contact(src, ta, fps, f"take{k}", outdir, n)
+        # A clap outside the run of claps (a late one, a stray) must not stretch the window: keep the first run.
+        run = [c for i, c in enumerate(claps[:6]) if all(b[0] - a[0] <= 3 for a, b in zip(claps[:i], claps[1:i + 1]))]
+        meet, how = stops(src, run, fps) if run else ([], "")
+        if run:
+            print(f"  hands: {how}")
+        for n, (ta, pk) in enumerate(run, 1):
+            tv, info = contact(src, ta, fps, f"take{k}", outdir, n, tv=meet[n - 1]) if meet[n - 1] is not None else (None, how)
             if tv is None:
                 print(f"  clap {n} at {ta:6.3f}s ({pk:.0f} dBFS): no hand contact found ({info})")
                 continue
@@ -201,7 +259,7 @@ def measure(a):
                 print("  not applied: spread over 40 ms")
         else:
             print("  no usable clap: run `clap_sync.py lips` and read the strips"
-                  + ("" if claps else " (none heard: a clap must reach --floor dBFS, and OBS noise suppression can eat a soft one)"))
+                  + ("" if claps else " (none heard: the sound must be clap-shaped and above -16 dBFS, two or more in rhythm; OBS noise suppression can eat a soft one)"))
         report[str(k)] = rec
     save(outdir, "clap_sync.json", report)
     if a.apply:
@@ -251,7 +309,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("measure"); p.add_argument("dir"); p.add_argument("--secs", type=float, default=40)
     p.add_argument("--take", type=int, nargs="*"); p.add_argument("--apply", action="store_true")
-    p.add_argument("--floor", type=float, default=-8.0, help="dBFS a clap must reach (default -8; lower it for a quiet mic)")
+    p.add_argument("--floor", type=float, default=-8.0, help="dBFS a single clap must reach (default -8); two sharp claps in rhythm count down to -16 without it")
     p = sub.add_parser("lips"); p.add_argument("dir"); p.add_argument("--take", type=int); p.add_argument("--n", type=int, default=8)
     p.add_argument("--crop", help="mouth crop W:H:X:Y in the camera file (default: centre of a 16:9 face shot)")
     a = ap.parse_args()

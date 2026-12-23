@@ -11,6 +11,8 @@ python tools/cut_review/server.py work/<id>/raw         # after `cut` and `verif
 
 The first line makes a small copy of each take's camera (540 px, about 10x real time on the GPU) so the picture is ready by the time the cut is. The server makes it itself if it is missing; sound and trimming work while it does. Keep this terminal session running. Share the full verified project URL and preserve the trailing slash. To retrieve it later, run `python -B tools/review_server.py status cut work/<id>/raw`. See [review sessions](../../docs/v3/review-servers.md) for port selection and stale tabs.
 
+Once the draft is done the server also makes the pieces of his own edits while he listens (`ahead.log`), 12 s after his last change and at low priority. They are only pieces: nothing counts as rendered or approved. His click then joins what is there. `RAWCUT_AHEAD=0` turns this off. It is on by default only on Windows. Elsewhere `1` turns it on, untested.
+
 ## The page
 
 - **Top:** his camera, following the sound.

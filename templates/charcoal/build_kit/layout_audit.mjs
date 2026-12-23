@@ -11,17 +11,16 @@
 // JOB: {project, times:[global seconds], out, minPad?:6, dump?:[selectors]}   ->   out: {findings:[{time,code,host,selector,text,detail,...}], ...}
 import fs from 'node:fs';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {hf,PINNED} from '../../../tools/beat_render/hf.mjs';
 import {measureRows} from '../../../tools/beat_render/measure.mjs';
 
-const job=JSON.parse(fs.readFileSync(process.argv[2]));
-const project=path.resolve(job.project);
 const {bundleWithLocalizedFonts}=await hf('bundleWithLocalizedFonts');
 const {serveStaticProjectHtml}=await hf('staticProjectServer');
 const {openSettledCompositionPage}=await hf('captureCompositionFrame');
 
 // Runs in the page at one moment. Everything it reports is something on screen then.
-function audit(opts){
+export function audit(opts){
  const W=innerWidth,H=innerHeight,out=[],minPad=opts.minPad??6;
  const rgba=c=>{const m=/rgba?\(([^)]+)\)/.exec(c||'');if(!m)return [0,0,0,0];const p=m[1].split(/[,/ ]+/).filter(Boolean).map(Number);return [p[0],p[1],p[2],p.length>3?p[3]:1]};
  const alpha=c=>rgba(c)[3];
@@ -291,6 +290,11 @@ function audit(opts){
  return {findings:out,texts:onScreen.length,dump};
 }
 
+// layout_shards.mjs measures with the same audit() on its own pages.
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))await run();
+async function run(){
+const job=JSON.parse(fs.readFileSync(process.argv[2]));
+const project=path.resolve(job.project);
 const html=await bundleWithLocalizedFonts(project),server=await serveStaticProjectHtml(project,html);
 const errors=[],failed=[];
 let browser,result;
@@ -325,3 +329,4 @@ try{
 fs.writeFileSync(job.out+'.tmp',JSON.stringify(result));
 fs.renameSync(job.out+'.tmp',job.out);
 process.exit(0);
+}

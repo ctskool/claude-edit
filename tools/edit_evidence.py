@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+import file_proof
+
 OK = frozenset(("APPROVED", "PASS", "RECONCILED"))
 FIELDS = ("file_sha256", "composition_rev", "lock_revision")
 
@@ -25,11 +27,8 @@ def object_at(path):
 
 
 def sha(path):
-    h = hashlib.sha256()
-    with Path(path).open("rb") as f:
-        for block in iter(lambda: f.read(1024 * 512), b""):
-            h.update(block)
-    return h.hexdigest()
+    """Every byte is read once. A later question reuses that read only while Windows shows no write since (file_proof)."""
+    return file_proof.sha(path)
 
 
 def digest(data):

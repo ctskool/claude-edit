@@ -291,6 +291,59 @@ def video_current(d, v, *, verify=False):
         return False
 
 
+# How many stretches of one camera file are copied at once: 3 on Windows, where it was measured. 1, the default elsewhere, is one
+# ffmpeg from start to end.
+COPY_JOBS = max(1, int(os.environ.get("CUT_COPY_JOBS") or (3 if sys.platform == "win32" else 1)))
+
+
+def video_parts(src, out, jobs, tail):
+    """The page's small camera copy as `jobs` stretches at once, joined by copy. Each stretch starts on a keyframe of the
+    copy (every 8 frames) and picks its frames by the file's own clock, so frame n is the same moment as in one long
+    encode. False when this file cannot be done this way: the caller then encodes it in one go."""
+    try:
+        info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                          "stream=r_frame_rate:format=duration,start_time", "-of", "json", src],
+                                         capture_output=True, text=True, check=True).stdout)
+        secs = float(info["format"]["duration"])
+        if info["streams"][0]["r_frame_rate"] != "30/1" or abs(float(info["format"].get("start_time", 0))) > .0005:
+            return False                                              # other rates and clocks: only the plain way is proven
+    except (subprocess.CalledProcessError, ValueError, KeyError, IndexError):
+        return False
+    jobs = min(jobs, int(secs // 60))
+    if jobs < 2:
+        return False
+    marks = [int(secs * 30 * k / jobs) // 240 * 240 for k in range(jobs)] + [None]
+    parts = [f"{out}.part{k}" for k in range(jobs)]
+
+    def part(k):
+        a, b = marks[k], marks[k + 1]
+        end = ["-frames:v", str(b - a)] if b else []
+        vf = f"fps=30:start_time={max(0, a - 4) / 30:.6f},trim=start_pts={a},setpts=PTS-STARTPTS,scale_cuda=-2:540"
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-copyts",
+                            "-ss", f"{max(0, a / 30 - .3):.6f}", "-i", src, "-an", "-vf", vf, *end, *tail[2:-1], parts[k]], capture_output=True)
+        return not r.returncode and (b is None or count(parts[k]) == b - a)
+
+    def count(file):
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames", "-of", "csv=p=0", file],
+                           capture_output=True, text=True)
+        return int(r.stdout.strip() or 0) if not r.returncode else 0
+
+    lst = out + ".parts.txt"
+    try:
+        with ThreadPoolExecutor(jobs) as ex:
+            if not all(ex.map(part, range(jobs))):
+                return False
+        sizes = [count(p) for p in parts]
+        with open(lst, "w", encoding="utf-8") as f:
+            f.writelines(f"file '{Path(p).resolve().as_posix()}'\nduration {n / 30:.6f}\n" for p, n in zip(parts, sizes))
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy",
+                            "-movflags", "+faststart", "-f", "mp4", out + ".part"], capture_output=True)
+        return not r.returncode and count(out + ".part") == sum(sizes)
+    finally:
+        for p in [*parts, lst]:
+            Path(p).unlink(missing_ok=True)
+
+
 def videos(d, S, done=None):
     """A small copy of each take's camera for the page (540 px high, 30 fps, a keyframe every 8 frames so a jump
     across a join lands fast). About 10x real time on the GPU, so start it right after `session`, in the background:
@@ -316,7 +369,7 @@ def videos(d, S, done=None):
                    "-c:v", "h264_videotoolbox", "-g", "8", "-bf", "0", "-b:v", "1200k", "-pix_fmt", "yuv420p", *tail[tail.index("-movflags"):]]
             if sys.platform == "darwin" and subprocess.run(mac, capture_output=True).returncode == 0:
                 pass                                                     # a Mac: VideoToolbox did it (not yet run on a Mac)
-            elif subprocess.run(gpu, capture_output=True).returncode:    # no CUDA decode for this file: scale on the CPU
+            elif (COPY_JOBS < 2 or not video_parts(src, out, COPY_JOBS, tail)) and subprocess.run(gpu, capture_output=True).returncode:    # no CUDA decode for this file: scale on the CPU
                 cpu = ["ffmpeg", "-v", "error", "-y", "-i", src, "-an", "-vf", "scale=-2:540", *tail]
                 if subprocess.run(cpu, capture_output=True).returncode:  # no NVENC either (no NVIDIA card, a Mac): libx264
                     soft = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "8", "-bf", "0"]

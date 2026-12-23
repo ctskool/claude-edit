@@ -87,6 +87,7 @@ def home(tmp_path, seeds, monkeypatch):
     write_json(home / "full/faces.json", [{"t": 0, "place": "corner"}])
     tools = home / "full/tools"
     write_json(tools / "video.json", {"fps": 30, "end0": 1})
+    write_json(tools / "segments.json", [[0, "All"]])
     write_json(tools / "slices.json", [{"id": "scene", "frame0": 0, "frames": 30, "key": "abc",
                                         "start": 0, "end": 1}])
     write_json(tools / "sections.json", {"sections": [{"start": 0, "title": "Opening"}]})
@@ -298,6 +299,37 @@ def test_cut_assets_and_clip_cache(home):
     assert status(home, True)["picture_state"] == "changed"
     (home / "raw/edit.txt").write_text("changed")
     assert status(home)["picture_state"] == "changed"
+
+
+@pytest.mark.parametrize("how", ["linked", "always linked", "written", "written, time put back"])
+def test_only_a_second_name_may_appear_while_media_is_checked(home, monkeypatch, how):
+    asset = home / "full/assets/media/film.mp4"
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    asset.write_bytes(b"film" * 100000)
+    saved, real, reads = asset.stat(), long.output_record, []
+    monkeypatch.setattr(long.time, "sleep", lambda s: None)
+
+    def busy(path):
+        record = real(path)
+        if path == asset:
+            reads.append(record["sha256"])
+            if how == "always linked" or len(reads) == 1:
+                if "linked" in how:
+                    os.link(asset, home / f"copy-{len(reads)}.mp4")
+                else:
+                    asset.write_bytes(b"FILM" * 100000)
+                    if "back" in how:
+                        os.utime(asset, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+        return record
+    monkeypatch.setattr(long, "output_record", busy)
+    if how in ("always linked", "written"):
+        with pytest.raises(ValueError, match="changed while checking"):
+            long.media(home)
+        assert len(reads) == (5 if "linked" in how else 1)
+    else:
+        found = long.media(home)["full/assets/media/film.mp4"]
+        assert len(reads) == 2 and found["sha256"] == evidence.sha(asset)          # what is in the file now
+        assert (reads[0] == reads[1]) == (how == "linked")
 
 
 def test_declared_partial_and_wrong_output(home):

@@ -20,7 +20,7 @@ Layout numbers here and in `sections.md` are at 1920x1080. The final is the same
   Why: he picked this from six style stills, then the texture from six more ("i love 4 its subtle enough"). Met when: a frame from any scene matches the kit's `COMMON` styles with no new colour or font.
 - **The base is his face and his screen.** [Chase, 2026-11-11] "a lot of this should just be like my face and then the screen." Two shots with hard cuts: his camera full frame when he talks, his screen full frame when he shows something, his face in a corner window (360 x 450). Graphics "here and there where it makes sense".
   Why: on 1110-slop the talk layout (graphics on a stage, small corner face) was forced onto a demo; he called it "so much dead space" and nearly asked to restart. Met when: `kit.mjs` `shots()` carries every stretch that has no graphic.
-- **No face-only stretch over about 12 s without a reason.** [Chase, 2026-11-11] Face-only stretches of 20 to 45 s with "no additional information" are a problem: "people want to see something". A sentence or two to camera for emphasis is fine.
+- **In the middle of an explanation, no face-only stretch over about 8 s.** [Chase, 2026-11-11 and 2026-12-22] Face-only stretches of 20 to 45 s with "no additional information" are a problem: "people want to see something". A sentence or two to camera for emphasis is fine.
   Met when: every longer stretch to camera has a graphic for its idea, or a reason in `RUN.md`.
 - **Never text over his full-frame face. No slow push on a screen recording with nothing else changing. No floating card on an empty stage.** [Chase, 2026-11-11] "That looks terrible"; "I don't know why we have these subtle sort of zoom ins". Zooms and soft transitions are fine when they have a reason.
 - **Beside a designed scene his face is in a window.** [Chase] A 4:5 crop of his real camera, 480 x 600 large (right or left) or 258 x 322 in the bottom-right corner. Rounded corners, radius 113.
@@ -47,11 +47,13 @@ Layout numbers here and in `sections.md` are at 1920x1080. The final is the same
 
 ## Read order
 
+**Long-form chapter writers and reviewers read only their brief in `build_kit/` and the episode brief.** The table is for the lead and for work on the template itself.
+
 Set the direction for the whole episode and each writer’s task before opening the visual references below. Each writer invents a way to show their passage before consulting the scene inventory.
 
 | # | File | What it decides | Read by |
 |---|---|---|---|
-| 1 | `templates/HOUSE.md` | Standards for every template. Its 9:16 numbers do not apply here; its non-negotiables do | Everyone |
+| 1 | `templates/HOUSE.md` | Standards for every template. Its 9:16 numbers do not apply here; its non-negotiables do | Shorts, and work on the template |
 | 2 | `templates/story.md` | Which lines survive the cut | Spine only |
 | 3 | `templates/charcoal/TEMPLATE.md` | This page | Everyone past the spine |
 | 4 | `templates/charcoal/sections.md` | What goes on screen, layout, style, how a section file is written and checked | Director, section writers, reviewers |

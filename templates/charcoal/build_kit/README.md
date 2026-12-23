@@ -10,10 +10,13 @@ HyperFrames stays 0.9.13. Every Python and `capture_docs.mjs` line runs from the
 |---|---|
 | `new_project.py` | Scaffolds `work/<id>/full` from the spine's output; `--check-face`; `--refresh-media` after a re-cut |
 | `writers.py` | [Prepare parallel chapter copies](../../../docs/v3/long.md#parallel-chapters) and sync updated timing with `--sync A B C`. The lead can collect checked chapters with `--integrate A B` |
+| `after_cut.py` | [One command after his Approve](../../../docs/v3/first-edit.md#long-form-in-one-command): waits for the render, verifies beside it, moves words and times, syncs and rebuilds every copy, face and voice, preflight, and names the scenes that changed |
 | `tools/kit.mjs`, `tools/build.mjs` | The look, the scene helpers, the build. Copied into each project |
 | `tools/local.mjs` | Empty: a project's own one-off helpers go in its copy |
 | `preflight.py` | Run cues, joins and preview preparation on the current build. Check layout as soon as the clips are ready. |
 | `tools/make_clips.py` | Prepares clips for fresh browser captures. Cached joins leave prepared clips alone |
+| `stills.py` | [Stills of built scenes](#stillspy) in a second or two: labelled sheets, `--changed`, `--strip`. `stills_server.mjs` and `stills_engine.mjs` are its background browsers |
+| `footage.py` | [Look at source clips and cut from them](#footagepy): labelled sheets, `--cut` for clips, `--prepare` for the small copies it reads |
 | `scene_still.py` | [Package a small replacement image](../../../docs/v3/long.md#fast-feedback-during-revisions) for the scenes that display it. Leave shared artwork intact |
 | `capture_docs.mjs` | Real docs-page captures with measured sentences |
 | `chapter_scope.py`, `assemble_chapters.py` | Check a partial build against its own page and bring the selected work into the episode |
@@ -25,6 +28,7 @@ HyperFrames stays 0.9.13. Every Python and `capture_docs.mjs` line runs from the
 | `to_player.py` | Loads a render into the review player |
 | `BUILD-BRIEF.md`, `REVIEW-BRIEF.md` | The standing brief for whoever builds (one agent, or a chapter writer), and the outside reviewer's task. Both from 1128-motion |
 | `layout_gate.py`, `layout_audit.mjs` | The layout check, a fixed step before the still review [Chase, 2026-11-29]: text out of its box, things on text, lines through text, text against a card edge. Exit 1 on a failing finding. Use `--preview-scenes a,b` for isolated feedback while writing. See `CARD.md` for the required assembled checks |
+| `layout_shards.py`, `layout_shards.mjs` | How `layout_gate.py` measures: small groups of scenes in several browsers, and only scenes that changed since they were last measured (`checks/.layout-seen/`, shared by the chapter copies and the assembly). The assembled page itself is read for names that two scenes use differently. Anything it cannot split goes to the ordinary whole-page check by itself, and the gate says why. `CLAUDE_EDIT_LAYOUT_SPLIT=0` always uses the whole page, `CLAUDE_EDIT_LAYOUT_SEEN=0` measures every scene again, `CLAUDE_EDIT_LAYOUT_LANES=n` caps the number of browsers. Which are on by default where: [switches](../../../.claude/skills/claude-edit/switches.md) |
 | `capture_page.mjs` | Any public or localhost page as a dense still (3x at 1440 wide by default) |
 | `examples/` | Two approved section files from 1109-fable (another video's facts: read, never copy) |
 
@@ -67,8 +71,8 @@ python -B templates/charcoal/build_kit/preflight.py work/<id> --writer A
 python -B templates/charcoal/build_kit/preflight.py work/<id> --partial
 python -B templates/charcoal/build_kit/preflight.py work/<id>
 
-# Inspect the current scenes in the corresponding full or full-X directory
-npx hyperframes snapshot --at 12.5,31
+# Look at the current scenes, in seconds. Run from the editor root on full or full-X
+python -B templates/charcoal/build_kit/stills.py work/<id>/full-A --changed
 ```
 
 Read [assembly checks](../../../docs/v3/long.md#assembly-checks) for early feedback, individual diagnostics and reuse. The preflight includes the normal `layout_gate.py` on the whole built scope unless you request isolated scenes. Use `npx hyperframes check --json > check.json` in the relevant copy for separate runtime diagnostics.
@@ -77,7 +81,44 @@ A selected build (`--sections`) creates `tools/selection.json` for the writer’
 
 One frame rule everywhere: a scene that starts at t is first seen on frame ceil(t x 30).
 
-A slice's key is made from its scene page, the window place it uses (by value), its length, `video.json` `media_rev` and `STAGE_REV` in `build.mjs`. Bump `media_rev` when the footage under existing scenes changed; bump `STAGE_REV` only when `build.mjs` changes what every frame looks like.
+A slice's key is made from its scene page, the window place it uses (by value), its length, `video.json` `media_rev` and `STAGE_REV` in `build.mjs`. In a V3 project `tools/long_keys.py` replaces that key with the content of what the scene uses, so an unrelated edit to `build.mjs`, `kit.mjs` or `assets/` renders nothing again and `media_rev` needs no bump. Older projects: bump `media_rev` when the footage under existing scenes changed; bump `STAGE_REV` only when `build.mjs` changes what every frame looks like.
+
+## stills.py
+
+```bash
+python -B templates/charcoal/build_kit/stills.py work/<id>/full-A --changed            # scenes that changed since their last still
+python -B templates/charcoal/build_kit/stills.py work/<id>/full-A --scenes hk-title,hk-demo
+python -B templates/charcoal/build_kit/stills.py work/<id>/full --all                  # a whole review
+python -B templates/charcoal/build_kit/stills.py work/<id>/full-A --strip hk-title       # 12 even frames of one scene: its motion
+python -B templates/charcoal/build_kit/stills.py work/<id>/full --at 12.5,31           # exact seconds
+```
+
+Scenes are shown at 25%, 60% and 95% unless you give `--at-pct`. The folder it prints holds full-size PNGs and sheets of four stills at 1100 px, each with its scene, place, second and his words (the current one in brackets). The default folder is `<project>/.hyperframes/stills/<run>/`, the last 40 runs are kept.
+
+- The pictures are HyperFrames' own: the same bundler, seek, clip frames and screenshot as `hyperframes snapshot`, compared pixel by pixel. The time goes away because the browser stays open, only the scenes asked for are on the page (with the whole video's clock, ground and face window) and decoded clip frames are kept.
+- Every call opens the page fresh from disk. A picture, clip or scene that changes while a still is taken is taken again.
+- A scene that reaches outside its own box (`document.body`, `:root`, a global, the same id or animation name as another scene) brings those scenes along. A script error is checked on the whole page.
+- `--changed` compares with the scenes already shown by `--changed`, `--scenes`, `--all` or `--strip` in the default folder. Single moments (`--at`) and runs with `--out`, such as a reviewer's, do not count as shown.
+- It refuses a chapter copy whose sources changed since the build, as the layout check does. On a whole build it names the newer sources.
+- The browsers start on the first call and close after ten idle minutes. Several writers can call at once. `--warm` opens them early, `--stop` closes them now.
+- Without the pinned HyperFrames, or when a browser cannot give a still, the ordinary command runs and the output says so. `CLAUDE_EDIT_FAST_STILLS=0` always uses the ordinary command. On macOS and Linux that is the default. `1` tries the fast route, which has never run there. `storyboard.py` takes its stills the same way.
+
+## footage.py
+
+```bash
+python -B templates/charcoal/build_kit/footage.py work/<id>/full-A demo_app shared/timelapse.mp4      # 12 even pictures of each
+python -B templates/charcoal/build_kit/footage.py work/<id>/full-A raw/cut.mp4 --from 56 --to 154 --every 2 --words
+python -B templates/charcoal/build_kit/footage.py work/<id>/full-A demo_app --at 4.3,5.7 --full        # from the source, also as PNGs
+python -B templates/charcoal/build_kit/footage.py work/<id>/full-A --cut hk-demo=demo_app:6.3:13.9 hk-end=demo_app:11.3:end:hold=2
+python -B templates/charcoal/build_kit/footage.py work/<id> --prepare                                  # after new captures
+```
+
+- Sheets are read from a small copy of the clip: 960 px wide, a keyframe every 10 frames, every frame of the source at its own time. It is made once per project, whoever asks, and kept in `work/<id>/.footage/small/` by size, write time and samples of the bytes, so a changed clip gets a new one. That folder ignores itself in git, and no render, key or approval reads it. It can be deleted at any time.
+- Second t shows the last frame that starts at or before t. That is the picture HyperFrames shows for `data-media-start` = t and the picture `--cut` starts with.
+- `after_cut.py` starts `--prepare` when it is done, in the background: `raw/cut.mp4`, `raw/cam_cut.mp4`, `capture/`, `shared/` and the clips `MEDIA.md` names. It stops at once for a render, a transcription or a recording and goes on later. Its log is `after-cut/footage.log`.
+- A clip up to about a minute of 4K without a small copy gets one while you wait. A longer one is read from the source this time and its copy is made in the background. A crop finer than the small copy can show is read from the source too.
+- `--cut` settings: 30 fps, `h264_nvenc` p5 constqp 16, a keyframe every 15 frames, no B-frames, bt709, no sound. Written aside and put in place whole. Asked again with nothing changed, it leaves the file alone.
+- `CLAUDE_EDIT_FOOTAGE_PROXY=0` reads the sources directly and prepares nothing. On macOS and Linux that is the default. `tools/footage.py` is another tool: it searches recordings by words or by picture.
 
 ## storyboard.py
 
@@ -118,7 +159,8 @@ python templates/charcoal/build_kit/render_slices.py work/<id> --rev final --res
 - Measured on a copy of 1110-slop (16:18, 62 slices, 2026-11-11): everything from nothing in 5 min at 1080p and under 9 min at 4K; one changed graphic 46 s. `reports/2026-11-11-render-speed/part-2-gpu.md` has the method and the encoder choices. Do not edit the ffmpeg or NVENC arguments: every slice must carry the same header or the join breaks.
 - **Measured again 2026-11-29 on copies of the videos made since** (Windows 11, NVIDIA card): the recent camera-only videos took 20 to 30 min at 1080p because most designed scenes rendered alone. Four changes, on by default since then [Chase: "Yes, turn them on"]: (1) `build.mjs` moves a hard face cut written a hair before a scene start (`face(nextStart - 0.01, place, 0)`) to that start, so the scene before it is no longer marked as a moving-window slice, and drops entries naming the place the window is already in; (2) the ffmpeg cuts of one reel finish before the browser draws the next (`RENDER_SLICES_JOIN_FIRST`); (3) HyperFrames gets four settings read from its own code, not its documented options (`RENDER_SLICES_HF_ENV`: streamed capture, no dead scan, no memory sampler, a 16 GB extract cache; a HyperFrames update may drop them, and a value already in the environment is kept); (4) the slices whose window truly moves are drawn back to back in one HyperFrames call per 9,000 frames with the window drawn by the browser as before (`RENDER_SLICES_MOVE_REEL`, `build.mjs --move-reel=`; a project whose `build.mjs` is older, or a call that fails, renders them one by one). Each variable set to `0` turns its change off. Changes (2) to (4) are on by default only on Windows, where they were measured; on another system set the variable to `1` to try one. 1128-design-god's first 1080p render went 1802 s -> 529 s; 1128-motion's 1652 s (change 1 only) -> 817 s. The picture differs from the old route no more than two renders of the same thing differ from each other, with one exception: during a face-window glide the batched window sits a fraction of a pixel from the old route's. NVENC is not repeatable frame for frame: two plain renders differ by 44.65 dB at worst on type and graphics, down to about 32 dB on full-frame clips with fine detail.
 - **Kept browser renders** [Chase, 2026-11-20]. Each reel's browser render is kept in `slices/nv-<res>/reels/` and indexed in `pages.json` by the scene's `pkey` (its page and length only: no face window, no `media_rev` unless the scene shows clips of the cut). A designed slice whose full key is new but whose page is kept skips the browser: ffmpeg cuts it from the kept reel and lays the window on ("from kept browser renders" in the first line). So a re-cut, a moved window or a new ring re-renders only the scenes whose page changed. Proven on a copy of 1119-neon: `media_rev` raised, the whole video rendered again in 134 s instead of 771 s, every frame identical. Kept reels no scene of the current build uses are deleted at the end of a full run (a 4K reel is several GB).
-- **Render the draft during his cut listen.** Once the scenes are written on the draft and the draft's face track exists (`--refresh-media`), run `render_slices.py work/<id> --rev draft` in the background at full priority. After his approval (`--refresh-media --keep draft`, build), the first review render draws only the scenes his cut changed. Never shown to him: the draft render only fills the cache.
+- **`--warm [A B] [--res 4k|both] [--watch]`** draws chapter copies that passed their preflight ahead, in the background, and gives way at once to any other work (`tools/long_warm.py`). It needs an NVIDIA card. Start it when the last chapter is written ([when and why](../../../docs/v3/long.md)). Its frames match a normal render as closely as two normal renders match each other (2026-12-23).
+- **No full render while the cut is open.** His approved cut needs the same GPU. Write and check the scenes on the draft, and draw ahead once the last chapter is written.
 - `--dry` lists what would render. `--background` only when he says he is recording (never by default, [Chase] 2026-11-20): idle priority and one ffmpeg job (a normal render cost a 60 fps capture 13% of its frames). `--no-reel` renders designed slices one by one. `--no-gpu-decode` forces software decode.
 - It takes `tools/gpu_lock.py` (a second render or a transcription waits its turn) and starts `tools/qos_watch.py` (Windows otherwise parks Chrome's workers on the efficiency cores, 2-3x slower).
 - A GPU decode that stalls is killed after 25 s and the slice is built with software decode; the output format is the same.
@@ -157,11 +199,11 @@ face_track.splice(base, "../raw/cam_cut.mp4", crop, [dict(at=o["at"], n=o["n"], 
 python templates/charcoal/build_kit/render_slices.py work/<id> --rev final --res 4k
 ```
 
-**Draw the 4K slices during his review** [Chase, 2026-11-20: "we should always do that"]. When the review opens, start `render_slices.py work/<id> --rev 4k-<rev> --res 4k` at normal priority. For a pilot include `--partial`. Add `--background` only when Chase is recording. Reuse slices by key.
+**Draw the 4K slices during his review** [Chase, 2026-11-20: "we should always do that"]. When the review opens, start `render_slices.py work/<id> --res 4k --candidate` at normal priority. It also makes and measures the finished join and keeps it aside. For a pilot use `--rev 4k-<rev> --res 4k --partial`. Add `--background` only when Chase is recording. Reuse slices by key.
 - a scene he leaves alone is drawn at 4K once and re-used by the final;
 - a scene he changes gets a new key; only its 4K drawing is wasted;
 - a note round comes first: if the 4K run still holds `gpu_lock` when his notes are ready, stop it, render his review version, then start the 4K run again (it skips every slice already in `slices/nv-4k`);
-- On his approval of this complete review, run the final command above. It draws only what changed since the last 4K pass and joins. Keep the speculative `4k-<rev>` file private.
+- On his approval of this complete review, run the final command above. It publishes the matching candidate, or draws what changed since the last 4K pass and joins. On an 18-minute video the time from approval to the 4K file fell from 6.3 min to 8 s when the 4K had been prepared during the review. Keep candidates and speculative `4k-<rev>` files private.
 **One final, at -14 LUFS** [Chase, 2026-11-27: "the only copy that gets made is this like properly tuned volume copy"]. A `--rev final*` join masters the voice with two-pass loudnorm. It targets -14 LUFS and checks the encoded file against a -1 dBTP ceiling. The internal -1.8 dBTP limit leaves room for AAC overshoot. Review renders keep the voice as recorded. No separate louder copy is made or offered.
 
 Why: 1119-neon's final drew 25,000 designed frames at 4K in the browser, 31 min after his approval (browser capture 1,708 s of 1,831 s).

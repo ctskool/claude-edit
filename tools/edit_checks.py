@@ -13,6 +13,7 @@ import time
 
 from beat_render import tied
 from edit_files import write_json
+import qos_watch
 
 
 @dataclass(frozen=True)
@@ -96,7 +97,10 @@ def perform(check, folder):
 
 
 def run(checks, folder, serial=False):
-    """A dependent check can only consume a successful predecessor. Drain all children on error."""
+    """A dependent check can only consume a successful predecessor. Drain all children on error.
+
+    The browsers get the whole processor, as a render's do: Windows 11 keeps a windowless program's children on the slow cores, where the graphics
+    card question went unanswered for 15 s and the page was then drawn in software. CLAUDE_EDIT_CHECK_FAST_CORES=0 leaves it to Windows."""
     started_at = datetime.now(timezone.utc).isoformat()
     started = time.monotonic()
     futures = {}
@@ -107,6 +111,15 @@ def run(checks, folder, serial=False):
         offset = round(time.monotonic() - started, 3)
         return {**perform(check, folder), "offset_s": offset}
 
+    slow = os.environ.get("CLAUDE_EDIT_CHECK_FAST_CORES", "1") == "0"
+    let_go = (lambda: None) if slow else qos_watch.start()
+    try:
+        return gather(checks, serial, futures, execute, folder, started, started_at)
+    finally:
+        let_go()
+
+
+def gather(checks, serial, futures, execute, folder, started, started_at):
     with ThreadPoolExecutor(1 if serial else len(checks)) as pool:
         for check in checks:
             dependency = futures[check.after] if check.after else None

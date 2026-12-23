@@ -421,6 +421,8 @@ def test_camera_preview_requires_source_identity_and_unchanged_media(take, monke
     calls = []
 
     def fake_encode(cmd, **kw):
+        if cmd[0] == "ffprobe":                                       # asked whether the file can be copied in stretches: no
+            return NS(returncode=1, stdout="")
         calls.append(cmd)
         Path(cmd[-1]).write_bytes(Path(cmd[cmd.index("-i")+1]).read_bytes())
         return NS(returncode=0)
@@ -549,8 +551,25 @@ def test_render_queue_preserves_timeline_and_does_not_race_a_repeat():
     assert slots[0] is slots[2] and slots[0] is not slots[1]
 
 
+@pytest.fixture(params=[True, False], ids=["fast_join", "old_join"])
+def joining(request, monkeypatch):
+    """Both ways to put a cut together. Returns the wrapper for a fake ffmpeg that answers the separate sound encode."""
+    monkeypatch.setattr(rawcut, "FAST_JOIN", request.param)
+    monkeypatch.setattr(rawcut, "ffmpeg_version", lambda: "ffmpeg version test")
+
+    def sound(encode):
+        def run(cmd, **kwargs):
+            if "0:a" in cmd:
+                assert request.param and "concat" not in cmd
+                Path(cmd[-1]).write_bytes(b"sound")
+                return NS(returncode=0, stderr="")
+            return encode(cmd, **kwargs)
+        return run
+    return sound
+
+
 @pytest.mark.parametrize("mode", ["hardware", "fallback", "cpu_decode", "off"])
-def test_draft_uses_same_fps_and_can_fall_back_from_a_driver_error(take, monkeypatch, mode):
+def test_draft_uses_same_fps_and_can_fall_back_from_a_driver_error(take, monkeypatch, mode, joining):
     k = take
     k.session["files"][0]["video_format"] = ["h264", "yuv420p", "progressive"]
     write_json(k.raw / "session.json", k.session)
@@ -580,7 +599,7 @@ def test_draft_uses_same_fps_and_can_fall_back_from_a_driver_error(take, monkeyp
             Path(cmd[-1]).write_bytes(b"frames")
         return NS(returncode=0, stderr="")
 
-    monkeypatch.setattr(rawcut.subprocess, "run", encode)
+    monkeypatch.setattr(rawcut.subprocess, "run", joining(encode))
     monkeypatch.setattr(rawcut, "ffprobe", lambda *a: {"streams": [{"nb_read_packets": wanted}]})
     rawcut.render(k.args)
     expected = {"hardware": ["direct"], "fallback": ["direct", "download"],
@@ -662,7 +681,7 @@ def test_snapshot_from_another_take_cannot_pass_as_this_cut(take, monkeypatch):
 
 
 @pytest.mark.parametrize("overlap", [True, False])
-def test_duplicate_take_pieces_encode_once_and_appear_twice(take, monkeypatch, overlap):
+def test_duplicate_take_pieces_encode_once_and_appear_twice(take, monkeypatch, overlap, joining):
     k = take
     k.args.draft = True
     row = dict(k.session["files"][0], frames=30, file_frames=90)
@@ -683,7 +702,7 @@ def test_duplicate_take_pieces_encode_once_and_appear_twice(take, monkeypatch, o
         return NS(returncode=0, stderr="")
 
     monkeypatch.setattr(rawcut, "OVERLAP_RENDER", overlap)
-    monkeypatch.setattr(rawcut.subprocess, "run", encode)
+    monkeypatch.setattr(rawcut.subprocess, "run", joining(encode))
     monkeypatch.setattr(rawcut, "ffprobe", lambda *a: {"streams": [{"nb_read_packets": 60}]})
     rawcut.render(k.args)
     assert len(encoded) == 1
@@ -691,7 +710,7 @@ def test_duplicate_take_pieces_encode_once_and_appear_twice(take, monkeypatch, o
 
 
 @pytest.mark.parametrize("mode", ["short", "persistent", "broken_concat"])
-def test_short_encode_repairs_only_the_bad_piece_and_never_journals_a_persistent_error(take, monkeypatch, mode):
+def test_short_encode_repairs_only_the_bad_piece_and_never_journals_a_persistent_error(take, monkeypatch, mode, joining):
     k = take
     k.args.draft = True
     k.session["files"][0]["video_format"] = ["h264", "yuv420p", "progressive"]
@@ -720,14 +739,14 @@ def test_short_encode_repairs_only_the_bad_piece_and_never_journals_a_persistent
         return {"streams": [{"nb_read_packets": str(count)}]}
 
     monkeypatch.delenv("RAWCUT_DIRECT_FRAMES", raising=False)
-    monkeypatch.setattr(rawcut.subprocess, "run", encode)
+    monkeypatch.setattr(rawcut.subprocess, "run", joining(encode))
     monkeypatch.setattr(rawcut, "ffprobe", probe)
     if mode == "persistent":
         with pytest.raises(ValueError, match="FRAME COUNT"):
             rawcut.render(k.args)
         assert not (k.raw / "rendered.json").exists()
         cache = read(k.raw / "_pieces/pieces.json")
-        assert [counts[key] for key in cache] == [20]
+        assert [counts[key] for key in cache if not key.startswith("a-")] == [20]
         # A normal retry must not re-use the known short piece.
         mode = "short"
         monkeypatch.setenv("RAWCUT_DIRECT_FRAMES", "0")

@@ -187,8 +187,20 @@ SKIES = _skies()
 
 # ---------------------------------------------------------------- recolour, check, stills, render
 
-def recolor(src, name):
+def repaint(t, name):
+    """The text of a built Sky page in another sky's colours."""
     p = SKIES[name]
+    for role, new in p.items():
+        if role in DAY:
+            t = re.sub(re.escape(DAY[role]), new, t, flags=re.I)
+    if p.get("light"):   # labels written straight on the sky (class ctr) in the navy go light on a dark sky
+        t = re.sub(r'(<div class="ctr[^"]*"[^>]*?color:)' + re.escape(p["navy"]), lambda m: m.group(1) + "#f3f0ff", t, flags=re.I)
+    if "css" in p:
+        t = t.replace("</style>", p["css"] + "</style>", 1)
+    return t
+
+
+def recolor(src, name):
     out = src / "skies" / name
     out.mkdir(parents=True, exist_ok=True)
     (out / "index.html").unlink(missing_ok=True)
@@ -198,14 +210,7 @@ def recolor(src, name):
         if f.suffix in (".mp4", ".wav", ".m4a") and not (out / "assets" / f.name).exists():
             try: os.link(f, out / "assets" / f.name)
             except OSError: shutil.copy(f, out / "assets" / f.name)
-    t = (src / "index.html").read_text(encoding="utf-8")
-    for role, new in p.items():
-        if role in DAY:
-            t = re.sub(re.escape(DAY[role]), new, t, flags=re.I)
-    if p.get("light"):   # labels written straight on the sky (class ctr) in the navy go light on a dark sky
-        t = re.sub(r'(<div class="ctr[^"]*"[^>]*?color:)' + re.escape(p["navy"]), lambda m: m.group(1) + "#f3f0ff", t, flags=re.I)
-    if "css" in p:
-        t = t.replace("</style>", p["css"] + "</style>", 1)
+    t = repaint((src / "index.html").read_text(encoding="utf-8"), name)
     (out / "index.html").write_text(t, encoding="utf-8")
     return out
 

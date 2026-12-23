@@ -42,11 +42,12 @@ PARAMS = [0.3, 1.5, 1.0, 1.0, 2.0]  # unique threshold, DROP, EMPTY, FAR, ISO (e
 HORIZON = 40  # ticks a carried (held) state stays alive in the DP (fixer value)
 PROXY_W = 320
 DEVNULL = subprocess.DEVNULL
-# FACE_RETIME_SHARED_DECODE=1 (off by default, read once): every --out group from ONE decode of the source, all encoders
-# at once (encode_shared below), instead of one full decode + encode per group in turn. Same frames and same encoder line,
-# so the same files byte for byte (checked on 1127-aos on Windows, 2026-11-29: four outputs, sha256 equal). The pipes are Windows named
+# FACE_RETIME_SHARED_DECODE (read once; on by default on Windows since 2026-12-23, off elsewhere unless set to 1, 0 is the old
+# way): every --out group from ONE decode of the source, all encoders at once (encode_shared below), instead of one full
+# decode + encode per group in turn. Same frames and same encoder line, so the same files byte for byte (checked on four
+# recordings on Windows). When it cannot run, the old way makes the files and the log says so. The pipes are Windows named
 # pipes there; the fifo branch for macOS and Linux (_Pipes) has never run.
-SHARED_DECODE = os.environ.get("FACE_RETIME_SHARED_DECODE") == "1"
+SHARED_DECODE = os.environ.get("FACE_RETIME_SHARED_DECODE", "1" if sys.platform == "win32" else "0") != "0"
 
 
 # ---------------------------------------------------------------------------------------------------------------- probing
@@ -615,10 +616,14 @@ def main(argv=None):
     print(f"face_retime: map -> {os.path.abspath(a.map)} ({d['method']}, {d['src_frames']} source frames at "
           f"{d['src_fps']:g} fps)", file=sys.stderr)
     if SHARED_DECODE and len(parsed) > 1:
-        encode_shared(src, info, d["map"], parsed)
-        for c, size, out in parsed:
-            print(f"face_retime: wrote {out} {size[0]}x{size[1]} {len(d['map'])} frames", file=sys.stderr)
-        return
+        try:
+            encode_shared(src, info, d["map"], parsed)
+        except (OSError, ImportError, AttributeError, SystemExit) as exc:
+            print(f"face_retime: one decode for all files did not work ({exc}). Making them one at a time.", file=sys.stderr)
+        else:
+            for c, size, out in parsed:
+                print(f"face_retime: wrote {out} {size[0]}x{size[1]} {len(d['map'])} frames", file=sys.stderr)
+            return
     for c, size, out in parsed:
         if not combined:
             encode(src, info, d["map"], c, size, out)

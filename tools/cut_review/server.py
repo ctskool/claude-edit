@@ -10,7 +10,8 @@ file from them in one pass. State and files: core.py.
 While he listens, the server renders the machine's cut in the background (`rawcut.py render --draft --low`, log in
 draft.log): cut.mp4 and cam_cut.mp4 as a draft, and the pieces they are joined from in _pieces. His Approve stops
 that render if it is still going and starts the real one, which re-uses every piece his changes did not touch.
---no-draft turns the background render off.
+--no-draft turns the background render off. After the draft, the pieces of the joins he moves are made ahead too
+(`rawcut.py pieces`, log in ahead.log), so his Approve mostly has to join.
 """
 import argparse
 import json
@@ -34,6 +35,9 @@ RAWCUT = HERE.parent / "rawcut.py"
 
 class StaleCut(ValueError):
     pass
+
+
+AHEAD_QUIET = 12.0     # seconds without a moved join before its pieces are made
 
 
 def cut_revision(directory):
@@ -67,9 +71,39 @@ class Review:
                 core.videos(self.d, S, lambda k: [v.update(ready=True) for v in self.video if v["vid"] == k])
             except Exception as e:
                 print(f"camera copies failed: {e}", flush=True)
+            else:
+                if any("camera" in f for f in S["files"]) and not self.closed:   # where his camera froze: camera-drops.json, what it said in camera_check.log
+                    kit = HERE.parents[1] / "templates/charcoal/build_kit/camera_check.py"
+                    with open(os.path.join(self.d, "camera_check.log"), "w", encoding="utf-8") as log:
+                        subprocess.Popen([sys.executable, "-B", str(kit), str(Path(self.d).parent)], stdout=log, stderr=subprocess.STDOUT,
+                                         env=dict(os.environ, PYTHONIOENCODING="utf-8"))
             if render and draft:                                      # after the copies, so the two do not fight for the encoder
                 self.start_draft()
+                self.keep_ahead()
+        self.changed = time.time(); self.made = None                 # his last change of a join, and the joins made ahead
         threading.Thread(target=make, daemon=True).start()
+
+    def keep_ahead(self, quiet=AHEAD_QUIET, every=2.0):
+        """Once the draft is there, make the pieces of the joins he has moved so far (`rawcut.py pieces`), each time he has
+        left them alone for `quiet` seconds. His Approve then only has to join.
+        On by default on Windows, off elsewhere unless RAWCUT_AHEAD=1; 0 turns it off."""
+        while os.environ.get("RAWCUT_AHEAD", "1" if sys.platform == "win32" else "0") != "0" and not self.closed:
+            time.sleep(every)
+            with self.lock:
+                if self.closed or self.proc or self.st["approved"] or time.time() - self.changed < quiet:
+                    continue
+                if self.draft and self.draft.poll() is None:
+                    continue
+                keeps = self.st["keeps"]
+                if keeps == self.made or (self.made is None and keeps == self.st["auto"]):
+                    continue                                          # the draft render made the machine's joins
+                if self.revision != cut_revision(self.d):
+                    return
+                self.stop_draft()
+                self.made = [row[:] for row in keeps]
+                self.draft_log = open(os.path.join(self.d, "ahead.log"), "a", encoding="utf-8")
+                self.draft = subprocess.Popen([sys.executable, str(RAWCUT), "pieces", self.d],
+                                              stdout=self.draft_log, stderr=subprocess.STDOUT)
 
     def start_draft(self):
         """The machine's cut, rendered while he listens: nothing to do when the files on disk already are this cut."""
@@ -126,6 +160,7 @@ class Review:
                     raise ValueError("nothing kept")
                 if keeps != st["keeps"]:
                     st["keeps"] = keeps
+                    self.changed = time.time()
                     st["approved"] = None
                     st["approved_chat"] = None
             if "notes" in body:

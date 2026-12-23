@@ -60,6 +60,24 @@ class Artwork(HTMLParser):
             self.css(data)
 
 
+def read_at_build(slot, source):
+    """Artwork files a chapter reads itself while it is built, e.g. JSON.parse(fs.readFileSync(M + "order.json")).
+    The page never names them, so without this the joined build stops on a missing file."""
+    found = set()
+    for line in source.splitlines():
+        call = re.search(r"\breadFile(?:Sync)?\s*\(", line)
+        if not call:
+            continue
+        for name in re.findall(r"""["'`]([^"'`]+)["'`]""", line[call.end():]):
+            name = name.replace("\\", "/").rsplit("/", 1)[-1]
+            if not name or any(c in name for c in "*?[]{}$"):
+                continue
+            hits = [p for kind in ("stills", "media") for p in (slot / "assets" / kind).rglob(name) if p.is_file()]
+            if len(hits) == 1:
+                found.add(hits[0].relative_to(slot / "assets").as_posix())
+    return found
+
+
 def integrate(home, names, assets=()):
     home = Path(home).absolute()
     full = home / "full"
@@ -102,6 +120,7 @@ def _collect(home, full, names, assets):
                     raise ValueError(f"{stem} changed in full. Compare the edits before integrating.")
                 changes[rel] = (slot / rel, old, new)
             receipt["sections"][stem] = new
+            required.update(f"{name}:{path}" for path in read_at_build(slot, (slot / rel).read_text(encoding="utf8")))
         art = Artwork()
         for row in data["slices"]:
             art.feed((slot / "compositions" / (row["id"] + ".html")).read_text(encoding="utf8"))

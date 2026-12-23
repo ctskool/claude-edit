@@ -10,6 +10,7 @@ the project and delivery records at read time. Reopening a project never starts 
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -480,6 +481,13 @@ def inspect_project(root, run_id, verify=False):
     cfg = state.get("editor", {})
     plan = object_at(project / "plan.json")
     look = style if kind == "look" else ("charcoal" if kind == "long" else plan.get("look") or cfg.get("look"))
+    if verify and kind == "long":
+        import file_proof
+        from long_evidence import heavy_files
+        try:                    # read side by side what the checks below ask for one after another
+            file_proof.warm([*heavy_files(home, pic), *(home / "out").glob(f"{home.name}-final*.mp4")])
+        except (OSError, ValueError, KeyError):
+            pass
     picture_state, issues = inspect_picture(home, project, pic, kind, verify)
     if cfg and plan and kind == "kit":
         drift = config.validate_plan(cfg, plan)
@@ -642,7 +650,11 @@ def main(argv=None):
                              help="check a specific kit look, including the active one. Repeat for several.")
         if cmd == "status":
             sub.add_argument("--verify", action="store_true", help="hash local media and check current sources")
+            sub.add_argument("--reread", action="store_true",
+                             help="with --verify: read every byte again instead of reusing a read Windows shows is still valid")
     a = p.parse_args(argv)
+    if getattr(a, "reread", False):
+        os.environ["CLAUDE_EDIT_HASH_PROOFS"] = "0"     # file_proof: see what it can and cannot notice
     try:
         if a.command == "init":
             print(json.dumps(create(a), indent=2))
@@ -661,4 +673,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    import timesheet
+    timesheet.start()
     sys.exit(main())

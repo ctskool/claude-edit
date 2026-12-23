@@ -1,4 +1,4 @@
-# Core imports found in tools/: numpy, scipy, PIL, cv2, playwright, faster_whisper (ctranslate2 comes with it).
+# Core imports found in tools/: numpy, scipy, PIL, cv2, playwright, faster_whisper (ctranslate2 comes with it), psutil.
 # Python 3.10+; use a virtual environment. See INSTALL.md for optional features.
 numpy
 scipy
@@ -6,6 +6,8 @@ Pillow
 opencv-python
 playwright
 faster-whisper
+# stops a render with everything it started, sees what else is running, keeps a render off the slow cores
+psutil
 # PyAV 19 dropped the metadata_errors argument faster-whisper 1.2 passes when it decodes a file
 av<19
 

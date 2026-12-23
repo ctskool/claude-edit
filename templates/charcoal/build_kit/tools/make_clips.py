@@ -12,7 +12,7 @@ A scene that is only footage is built by ffmpeg straight from the cut (slices.js
 needed for a render and is skipped. --all makes those too: for `npx hyperframes preview`, a snapshot of such a scene,
 or `hyperframes check` on the whole page. Prepared chapter copies use their own writer-clips/.
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile
+import argparse, contextlib, hashlib, json, math, os, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -21,7 +21,7 @@ SRC = {"screen": Path("../raw/cut.mp4"), "cam": Path("../raw/cam_cut.mp4")}
 # V3 sends the same SHA-256 it used for the slice key. Standalone previews check their local source.
 RAW_HASHES = json.loads(os.environ.get("CLAUDE_EDIT_RAW_HASHES", "{}"))
 RAW_REVISIONS = json.loads(os.environ.get("CLAUDE_EDIT_RAW_REVISIONS", "{}"))
-media_revision = None
+media_revision = remember_hash = None
 # Run from work/<id>/full[-X] or use the shipped templates/charcoal/build_kit/tools/ script.
 here = Path(__file__).resolve().parent
 roots = [Path.cwd().parent.parent.parent]
@@ -31,6 +31,8 @@ for root in roots:
     if (root / "tools/long_clips.py").is_file() and (root / "tools/project.py").is_file():
         sys.path.insert(0, str(root / "tools"))
         from long_clips import known_hash, media_revision
+        with contextlib.suppress(ImportError):       # a project may stand beside older shared tools
+            from long_clips import remember_hash
         break
 writer = Path(".writer.json").is_file()
 page = Path("index.html")
@@ -67,6 +69,52 @@ def raw_t(t):
     return t - c
 
 
+def picture_t(t):
+    """The second to seek to so the clip's first frame has a picture (long_evidence.on_picture, the same rule).
+    In a 30 fps recording the next picture can come more than half a frame after t: the clip then began one frame late."""
+    try:
+        fps = json.loads((SRC["screen"].parent / "edl.json").read_bytes()).get("fps", 60)
+    except (OSError, ValueError):
+        fps = 60
+    if fps >= 59:
+        return t
+    up = math.ceil(t * fps - 1e-3) / fps
+    return round(up - 0.004, 4) if up - t > 0.0155 else t
+
+
+# raw/cut_frames.json (rawcut.py render): which pieces, by content, each cut file is joined from.
+# Used by default on Windows, elsewhere only with CLIP_REUSE=1; 0 ignores it.
+try:
+    TIMELINE = json.loads(Path("../raw/cut_frames.json").read_bytes()) if os.environ.get("CLIP_REUSE", "1" if sys.platform == "win32" else "0") != "0" else {}
+except (OSError, ValueError):
+    TIMELINE = {}
+
+
+def shown(recipe):
+    """What a clip's frames are, whatever their place in the cut: [[piece sha256, first frame, frames], ...] as one hash.
+
+    After his Approve the whole cut file is new, but most shots show the same encoded frames a little earlier or later.
+    A clip made from exactly those frames is still right. None (then only an exact recipe counts) when the cut has no
+    record for these bytes, does not run at 30 fps, or the clip leaves the cut."""
+    row = TIMELINE.get(SRC[recipe["src"]].name) if isinstance(TIMELINE, dict) else None
+    if not isinstance(row, dict) or row.get("sha256") != recipe["raw_sha256"] or row.get("fps") != 30:
+        return None
+    # ffmpeg's -ss drops the frames before the asked time; the first one shown is the next whole frame. When that one is
+    # half a frame or more away, the file's own clock starts one frame in, so that belongs to what the clip is.
+    ms = round(recipe["start"] * 1000)
+    first = -(-ms * 30 // 1000)
+    wait = first * 1000 - ms * 30
+    want, at, out = recipe["frames"], 0, [(wait > 500) - (wait < 500)]
+    for piece, n in row["pieces"]:
+        a, b = max(first, at), min(first + want, at + n)
+        if a < b:
+            out.append([piece, a - at, b - a])
+        at += n
+    if first < 0 or sum(o[2] for o in out[1:]) != want:
+        return None
+    return hashlib.sha256(json.dumps(out).encode()).hexdigest()
+
+
 def sha(path):
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -77,15 +125,19 @@ def sha(path):
 
 def source_key(src):
     """Hash unbound footage once. Recheck the renderer's source revision when present."""
-    path = SRC[src]
+    path, fresh = SRC[src], False
     rev = media_revision(path) if media_revision else None
     expected = RAW_HASHES.get(src)
     if rev and expected and RAW_REVISIONS.get(src) == rev:
         value = expected
     else:
-        value = (known_hash(path, rev) if rev else None) or sha(path)
+        value = known_hash(path, rev) if rev else None
+        fresh = not value
+        value = value or sha(path)
     if (expected and expected != value) or (rev and media_revision(path) != rev):
         raise ValueError(f"cut changed before preparing clips from {path}")
+    if fresh and rev and remember_hash:
+        remember_hash(path, rev, value)
     return value, rev
 
 
@@ -116,7 +168,11 @@ def match(path, recipe, rev):
         if rev and "raw_sha256" not in saved and saved.get("raw_revision") == rev:
             saved.pop("raw_revision")
             saved["raw_sha256"] = recipe["raw_sha256"]
-        return checksum if saved == recipe else None
+        frames = saved.pop("shown", None)
+        want = {key: value for key, value in recipe.items() if key != "shown"}
+        if frames and frames == recipe.get("shown"):              # the same frames at another place in a newer cut
+            saved.update({key: want[key] for key in ("start", "end", "raw_sha256")})
+        return checksum if saved == want else None
     except (OSError, ValueError):
         return None
 
@@ -138,10 +194,19 @@ def make(c, source, chapters):
     frames = FF.get(c.get("footage")) or round((c["end"] - c["start"]) * 30 + 1e-6)
     width, height = ((c[axis] * K + 1) // 2 * 2 for axis in ("w", "h"))
     recipe = {key: c[key] for key in ("src", "crop", "w", "h")}
-    recipe.update(start=round(raw_t(c["start"]), 3), end=round(raw_t(c["end"]), 3),
+    recipe.update(start=round(picture_t(raw_t(c["start"])), 3), end=round(raw_t(c["end"]), 3),
                   k=K, frames=frames, raw_sha256=source_hash)
+    frames_shown = shown(recipe)
+    if frames_shown:
+        recipe["shown"] = frames_shown
     checksum = match(out, recipe, rev)
     if checksum and sha(out) == checksum:
+        side = out.with_suffix(".json")
+        receipt = json.dumps(dict(recipe, clip_sha256=checksum), sort_keys=True)
+        if side.read_text(encoding="utf8") != receipt:            # the clip stands, its place in the cut moved
+            fresh = out.with_suffix(".json.new")
+            fresh.write_text(receipt, encoding="utf8")
+            os.replace(fresh, side)
         return f"ok    {c['id']}"
 
     # Copy independently, then hash the staged bytes. A chapter may still be changing.
@@ -207,7 +272,7 @@ def main():
         raise ValueError("preview references a clip missing from the current build")
     keys = {src: source_key(src) for src in {c["src"] for c in pending.values()}}
     chapters = list(chapter_folders()) if pending else []
-    with ThreadPoolExecutor(3) as ex:
+    with ThreadPoolExecutor(int(os.environ.get("CLAUDE_EDIT_CLIP_WORKERS", "3"))) as ex:
         lines = list(ex.map(lambda c: make(c, keys[c["src"]], chapters), pending.values()))
     if any(rev and media_revision(SRC[src]) != rev for src, (_, rev) in keys.items()):
         raise ValueError("cut changed during clip preparation")

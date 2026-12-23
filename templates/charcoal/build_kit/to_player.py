@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 import long_evidence as evidence
 from edit_evidence import digest, object_at, sha
 from edit_files import exclusive, write_json
+import file_proof
 
 
 def packet_hashes(video):
@@ -61,7 +62,9 @@ def store_video(root, mp4, marker):
         dst = folder / "review.mp4"
         if not dst.exists():
             try:
-                os.link(src, dst)
+                with file_proof.Carry() as proof:       # a second name for bytes that were just read
+                    proof.add(src)
+                    os.link(src, dst)
             except OSError:
                 with src.open("rb") as source, dst.open("xb") as target:
                     shutil.copyfileobj(source, target)
@@ -223,4 +226,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import timesheet
+    timesheet.start()
     main()

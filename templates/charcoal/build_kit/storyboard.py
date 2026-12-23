@@ -32,6 +32,8 @@ import subprocess
 import sys
 import tempfile
 
+import stills
+
 KIT = Path(__file__).resolve().parent
 HF = KIT.parents[2] / "node_modules/hyperframes/bin/hyperframes.mjs"
 
@@ -82,6 +84,17 @@ def snapshot(home, times, folder):
         raise ValueError("missing the pinned local HyperFrames installation")
     if not (home / "full/index.html").is_file():
         raise ValueError("build the matching episode in full/ before taking stills")
+    # The warm still taker first (same pictures, seconds instead of minutes); whatever it cannot give comes from the CLI.
+    if stills.fast() and HF == stills.HF / "bin/hyperframes.mjs":
+        quick = stills.take(home / "full", [{"time": t, "name": name_at(t)} for t in times], folder, fallback=False)
+        if not quick["failed"]:
+            for w in quick["warnings"]:
+                print(f"warning: {w}", file=sys.stderr)
+            if quick["code"]:
+                print("Snapshot reported a problem but wrote every still. Check for missing media before sharing.",
+                      file=sys.stderr)
+            return
+        print(f"Using the ordinary HyperFrames command for the stills: {quick['why']}", file=sys.stderr)
     cmd = ["node", str(HF), "snapshot", "--at", ",".join(str(t) for t in times),
            "--no-end", "--keep", "--output", str(folder)]
     result = subprocess.run(cmd, cwd=home / "full", capture_output=True, text=True,

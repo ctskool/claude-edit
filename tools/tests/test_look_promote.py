@@ -167,13 +167,13 @@ class Picture(Project):
         return 0
 
     def test_switch_off_writes_no_binding(self):
-        with patch.dict(os.environ, OFF):
+        with patch.dict(os.environ, {**OFF, look_player.DIRECT_ENV: "0"}):
             look_player.picture(self.spec, self.out, self.hf, copy_finish)
         self.assertFalse((self.out / "renders" / look_player.BIND).exists())
         self.assertTrue((self.out / "renders" / "parts" / "parts.json").is_file())   # the review picture is made as before
 
     def test_switch_on_binds_the_whole_render_and_the_picture(self):
-        with patch.dict(os.environ, ON):
+        with patch.dict(os.environ, {**ON, look_player.DIRECT_ENV: "0"}):   # the review picture cut per beat, as before 2026-12-23
             pic = look_player.picture(self.spec, self.out, self.hf, copy_finish)
         rec = store.read_json(self.out / "renders" / look_player.BIND)
         self.assertEqual(rec["picture_sha256"], look_player.file_hash(pic))
@@ -183,11 +183,20 @@ class Picture(Project):
 
 
 class DirectPicture(Picture):
-    """LOOK_DIRECT_PICTURE=1: the review picture finished straight from the whole render, no per-beat segments."""
+    """The review picture finished straight from the whole render, no per-beat segments: on by default on Windows since 2026-12-23, LOOK_DIRECT_PICTURE=0 cuts them."""
+
+    def test_on_by_default_on_windows_and_0_turns_it_off(self):
+        with patch.dict(os.environ):
+            os.environ.pop(look_player.DIRECT_ENV, None)
+            self.assertEqual(look_player.direct_enabled(), sys.platform == "win32")
+            os.environ[look_player.DIRECT_ENV] = "1"
+            self.assertTrue(look_player.direct_enabled())
+            os.environ[look_player.DIRECT_ENV] = "0"
+            self.assertFalse(look_player.direct_enabled())
 
     def test_switch_off_cuts_segments_as_before(self):
-        os.environ.pop(look_player.DIRECT_ENV, None)
-        pic = look_player.picture(self.spec, self.out, self.hf, copy_finish)
+        with patch.dict(os.environ, {look_player.DIRECT_ENV: "0"}):
+            pic = look_player.picture(self.spec, self.out, self.hf, copy_finish)
         self.assertTrue((self.out / "renders" / "parts" / "b01.mp4").is_file())
         self.assertNotEqual(look_player.file_hash(pic), look_player.file_hash(self.out / "renders" / "t_whole.mp4"))
 

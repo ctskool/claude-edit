@@ -593,7 +593,13 @@ def encode_faces(a, work, st, tmp, jobs, todo, face_src):
         shutil.copy2(work / fmap.name, fmap)
     base = [sys.executable, os.path.join(HERE, "face_retime.py"), str(src), "--map", str(fmap),
             "--proxy-crop", jobs[0][1]]
-    batches = [todo] if os.environ.get("FACE_RETIME_SHARED_DECODE") == "1" else [[job] for job in todo]
+    # One decode for every file of a batch (face_retime.py). Without --needed the kit starts on the half, so that one still comes first.
+    if os.environ.get("FACE_RETIME_SHARED_DECODE", "1" if sys.platform == "win32" else "0") == "0":
+        batches = [[job] for job in todo]
+    elif (a.needed or "all") == "all" and todo and todo[0][0] == HALF:
+        batches = [group for group in (todo[:1], todo[1:]) if group]
+    else:
+        batches = [todo] if todo else []
     for group in batches:
         args = [v for name, crop, scale in group for v in ("--crop", crop, "--scale", scale, "--out", str(tmp / name))]
         run(base + (["--reuse"] if reuse else []) + args)
@@ -763,6 +769,8 @@ def _is_draft(video):
 
 
 if __name__ == "__main__":
+    import timesheet
+    timesheet.start()
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:

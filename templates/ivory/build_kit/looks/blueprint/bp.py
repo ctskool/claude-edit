@@ -1,7 +1,7 @@
 """Blueprint engine (Python side): drafting primitives, the HyperFrames project it writes, the sound mix, render via HyperFrames.
 A short is a spec module (see examples/rea.py) that defines its regions and keyed moves and calls bp.main(spec).
 Not a build.py look: the whole short is hand-built on this engine (LOOK.md beside this file)."""
-import asyncio, json, math, os, pathlib, shutil, subprocess, sys, wave
+import contextlib, asyncio, json, math, os, pathlib, shutil, subprocess, sys, wave
 import numpy as np
 KIT = pathlib.Path(__file__).parent
 REPO = KIT.parents[4]
@@ -292,7 +292,18 @@ def build(spec):
 
 
 def hf(cmd, cwd):
-    print(">", cmd); return subprocess.run(f"npx --yes hyperframes@0.9.13 {cmd}", cwd=cwd, shell=True).returncode
+    """Run HyperFrames 0.9.13. Chrome's workers are kept off the E-cores (tools/qos_watch.py: Windows 11 parks a
+    background app's helpers there, 2-3x slower), as beat_render/run.py, render_slices.py and edit_checks.py do.
+    No --gpu: tested 2026-11-27, `render --gpu` still wrote a libx264 stream here (only --crf
+    changed the size), so it bought nothing. finish.py copies this video stream, so the encode HyperFrames picks ships."""
+    sys.path.insert(0, str(REPO / "tools"))
+    import qos_watch
+    unthrottle = qos_watch.start()
+    print(">", cmd)
+    try:
+        return subprocess.run(f"npx --yes hyperframes@0.9.13 {cmd}", cwd=cwd, shell=True).returncode
+    finally:
+        unthrottle()
 
 
 def render(spec, out, k4=False, tag=""):
@@ -345,7 +356,13 @@ def run(spec, argv, build, engine):
         import edit_checks, look_player
         sys.exit(edit_checks.cli(lambda: look_player.preflight(spec, out, argv[1:])))
     if cmd == "check":
-        sys.exit(hf("check", out))
+        sys.path.insert(0, str(REPO / "tools"))
+        import page_check, qos_watch
+        unthrottle = qos_watch.start()
+        try:
+            sys.exit(page_check.check(out, []))
+        finally:
+            unthrottle()
     elif cmd == "stills":
         rc = hf(f'snapshot --at {",".join(argv[1:])} --no-end --keep -o "checks"', out)
         print("stills in", out / "checks"); sys.exit(rc)
@@ -365,12 +382,12 @@ def run(spec, argv, build, engine):
                 def hf_locked(args, cwd):
                     with gpu_lock.held(f"review render {spec.NAME}"):
                         return hf(args, cwd)
-                mp4 = look_player.picture(spec, out, hf_locked, finish, argv[2:])
+                mp4 = look_player.picture(spec, out, hf_locked, finish, argv[2:], turn=lambda: gpu_lock.held(f"review render {spec.NAME}"))
             else:
                 with gpu_lock.held(f"review render {spec.NAME}"):
                     if argv[1:] and argv[1] != "--partial":
                         sys.exit("`player` takes no beats: it renders the whole short. `player --partial b04 ...` exists but is slower today (tools/look_player.py)")
-                    mp4 = look_player.picture(spec, out, hf, finish, argv[2:])
+                    mp4 = look_player.picture(spec, out, hf, finish, argv[2:], turn=contextlib.nullcontext)
             look_player.load(spec, mp4, engine)
         else:
             if (look_player.marker(out) or {}).get("audio_inputs") and look_player.composition(out) is None:

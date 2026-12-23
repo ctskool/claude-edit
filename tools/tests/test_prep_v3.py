@@ -66,7 +66,7 @@ def cut(monkeypatch):
 
         monkeypatch.setattr(ps, "run", encode)
         monkeypatch.setattr(ps, "analyze", analyze)
-        monkeypatch.delenv("FACE_RETIME_SHARED_DECODE", raising=False)
+        monkeypatch.setenv("FACE_RETIME_SHARED_DECODE", "1")                     # its default is off outside Windows
         yield SimpleNamespace(work=work, raw=raw, assets=work / "assets", runs=runs, analyses=analyses,
                               video=video, cam=cam, edit=edit, run=run, encode=encode,
                               wait=lambda stage: ps.main(["--wait", stage, str(work)]))
@@ -267,14 +267,14 @@ def test_one_writer_releases_half_before_all_and_second_reuses_it(cut, monkeypat
     started, resume = threading.Event(), threading.Event()
 
     def slow(args):
-        if args[-1].endswith(ps.FOUR):
+        if any(str(x).endswith(ps.FOUR) for x in args):   # the 4K file shares its decode with the ones after it
             started.set()
             assert resume.wait(timeout=8)
         c.encode(args)
 
     monkeypatch.setattr(ps, "run", slow)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(c.run, "--needed", "4k")
+        first = pool.submit(c.run)
         assert started.wait(timeout=8)
         second = pool.submit(c.run, "--needed", "full")
         try:
@@ -282,7 +282,7 @@ def test_one_writer_releases_half_before_all_and_second_reuses_it(cut, monkeypat
         finally:
             resume.set()
         assert first.result(timeout=8) == second.result(timeout=8) == 0
-    assert [n for n, _ in c.runs] == [ps.VOICE, ps.HALF, ps.FOUR, ps.FULL]
+    assert [n for n, _ in c.runs] == [ps.VOICE, ps.HALF, ps.FOUR, ps.FULL, ps.WIDE]
     assert c.wait("4k,full") == 0
 
 
@@ -320,3 +320,22 @@ def test_full_source_is_bound_to_the_crop_settings(cut):
     calls = len(cut.runs)
     cut.run("--needed", "half", "--full-source")
     assert len(cut.runs) == calls
+
+
+@pytest.mark.parametrize("switch,needed,groups", [
+    ("1", ("--needed", "4k"), [[ps.HALF, ps.FOUR]]),                               # a Sky short waits for the 4K file: one decode
+    ("1", (), [[ps.HALF], [ps.FOUR, ps.FULL, ps.WIDE]]),                           # a kit starts on the half: it still comes first
+    ("0", ("--needed", "4k"), [[ps.HALF], [ps.FOUR]]),                              # the old way, asked for by name
+])
+def test_files_that_share_one_decode(cut, monkeypatch, switch, needed, groups):
+    calls = []
+
+    def count(args):
+        if args[0] != "ffmpeg":
+            calls.append([Path(args[i + 1]).name for i, x in enumerate(args) if x == "--out"])
+        return cut.encode(args)
+    monkeypatch.setattr(ps, "run", count)
+    monkeypatch.setenv("FACE_RETIME_SHARED_DECODE", switch)
+    cut.run(*needed)
+    assert calls == groups
+    assert cut.wait("4k" if needed else "all") == 0

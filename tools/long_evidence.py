@@ -10,10 +10,12 @@ import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 if __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -21,10 +23,14 @@ from edit_evidence import (FIELDS, REVISION, approval_of, binds, digest, inside,
                            output_record, read, sha)
 from edit_files import exclusive, media_revision, process_alive, write_json
 from cut_binding import require_review, v3
-from long_art import Artwork
+import file_proof
+from long_art import KIT, Artwork
+import long_build
+import long_keys
 
 FINAL = re.compile("final" + REVISION)
 MARKER = "v2/editorial/longform.json"
+CANDIDATES = "slices/candidates"
 FORMAT = {"width": 3840, "height": 2160, "fps": 30}
 SPECS = ("width", "height", "fps", "frames")
 
@@ -48,6 +54,14 @@ def revision(rev):
     if rev.lower().startswith("final") and not FINAL.fullmatch(rev):
         raise ValueError("use --rev final or a new revision such as --rev final_r2")
     return rev
+
+
+def default_rev(parser, args):
+    if not args.rev and not getattr(args, "candidate", False):
+        parser.error("the following arguments are required: --rev")
+    args.rev = args.rev or "4k-candidate"
+    if getattr(args, "candidate", False) and not args.res:
+        args.res = "4k"
 
 
 def probe(mp4):
@@ -131,9 +145,17 @@ def media(home, cached=None):
               and old.get("revision") == revision and old.get("sha256")):
             records[rel] = old
         else:
-            record = output_record(path)
-            if media_revision(path) != [size, modified, revision]:
-                raise ValueError(f"Media changed while checking {rel}")
+            for wait in (0, .2, 1, 3, None):
+                record = output_record(path)
+                now = media_revision(path)
+                if now == [size, modified, revision]:
+                    break
+                # The page check gives its working copy a second name for this file, and Windows dates that as a change
+                # too. Size and saved time stay. Read every byte again until nothing touched the file during a whole read.
+                if wait is None or now[:2] != [size, modified]:
+                    raise ValueError(f"Media changed while checking {rel}")
+                time.sleep(wait)
+                size, modified, revision = media_revision(path)
             records[rel] = dict(record, revision=revision)
     return records
 
@@ -159,9 +181,44 @@ def raw_time(t, holds):
     return t - adjustment
 
 
-def bind_cache(home, records, slices, *, previous=None, legacy=None):
+# `-ss t` then fps=30 puts a picture that comes more than half an output frame after t on the SECOND output frame.
+LATE = .0155
+
+
+def on_picture(t, fps):
+    """The second to seek to so the first output frame has a picture.
+
+    A scene starts on any millisecond. In a 30 fps recording the next picture can be up to 33 ms later: past half a
+    frame, a card or a window showed no footage on its first frame and its first
+    picture twice. Seek to just before that picture instead: the same picture, one frame earlier. In a 60 fps
+    recording the next picture is never that late.
+    """
+    if fps >= 59:
+        return t
+    up = math.ceil(t * fps - 1e-3) / fps
+    return round(up - .004, 4) if up - t > LATE else t
+
+
+def footage_start(ff, holds, fps):
+    """Where ffmpeg seeks for a footage slice. A plain full-frame shot already begins on its first picture."""
+    t = raw_time(ff.get("t0", 0), holds)
+    return on_picture(t, fps) if ff.get("card") or ff.get("win") else t
+
+
+def empty_starts(home, slices):
+    """Slices whose first frame would have no footage, by arithmetic, before anything renders."""
+    tools = home / "full/tools"
+    holds, fps = read(tools / "holds.json", []), long_keys.fps_of(home)
+    late = lambda t: fps < 59 and math.ceil(t * fps - 1e-3) / fps - t > LATE
+    return [s["id"] for s in slices if (s.get("ff") or {}).get("card") or (s.get("ff") or {}).get("win")
+            if late(footage_start(s["ff"], holds, fps))]
+
+
+def bind_cache(home, records, slices, *, previous=None, legacy=None, shell=None, moving=None):
     """Scope V3's cache to the bytes behind a filename as well as the build's recipe.
     Editorial text and voice changes have no effect on standalone footage or browser backgrounds.
+    With `shell` (long_keys.shell of this build) a slice whose inputs can all be named gets a key of just those.
+    The wide key stays an accepted alternative, so slices rendered before this still count.
     """
     if not v3(home / "raw"):
         return {}
@@ -174,13 +231,22 @@ def bind_cache(home, records, slices, *, previous=None, legacy=None):
     framing = object_at(tools / "video.json").get("face", {})
     stage = {name: sha(tools / name) for name in ("build.mjs", "kit.mjs") if (tools / name).is_file()}
     art = Artwork(home, hashes, stage, previous)
+    # Other engine settings than the kit's are another picture too.
+    own, kit = home / "full/hyperframes.json", KIT / "project/hyperframes.json"
+    if own.is_file() and kit.is_file() and sha(own) != sha(kit):
+        stage = stage | {"hyperframes.json": sha(own)}
+    fps = long_keys.fps_of(home)
+    clip_start = lambda c: on_picture(raw_time(c["start"], holds), fps)
+    narrow = None
+    if shell and not long_keys.off():
+        narrow = long_keys.Narrow(home, hashes, raw, face, framing, shell, moving=moving)
     for s in slices:
         ff = s.get("ff") or {}
         pg = s.get("pg") or {}
         sources = []
         if ff:
             # Same HTML and duration can point at a different moment in the same camera file.
-            sources.append([ff.get("src"), raw.get(ff.get("src")), raw_time(ff.get("t0", 0), holds),
+            sources.append([ff.get("src"), raw.get(ff.get("src")), footage_start(ff, holds, fps),
                             ff.get("crop"), ff.get("h")])
         alternatives = ()
         if not ff or ff.get("card"):
@@ -190,7 +256,8 @@ def bind_cache(home, records, slices, *, previous=None, legacy=None):
             if pg:
                 sources.append(stage)
             for clip in own:
-                sources.append([clip, raw.get(clip["src"]), raw_time(clip["start"], holds),
+                # In a card slice the clip only stands in for stills: ffmpeg lays the footage in from `ff`.
+                sources.append([clip, raw.get(clip["src"]), clip_start(clip) if pg else raw_time(clip["start"], holds),
                                 raw_time(clip["end"], holds)])
             card = ff.get("card")
             if card:
@@ -213,7 +280,47 @@ def bind_cache(home, records, slices, *, previous=None, legacy=None):
                 legacy[s["key"]] = [(digest([original, [token, *sources[1:]]])[:16],
                                      digest([page, [token, *sources[1:count]]])[:16] if page else None)
                                     for token in alternatives]
+        if narrow is not None:
+            try:
+                key, page = narrow.key(s, clips, lambda r: footage_start(r, holds, fps) if r is ff else clip_start(r))
+            except long_keys.Unproven as why:
+                narrow.why[s["id"]] = str(why)
+                continue
+            wide = (s["key"], pg.get("pkey"))
+            if legacy is not None:
+                legacy[key] = [wide, *legacy.pop(s["key"], [])]
+            s["key"] = key
+            if page:
+                pg["pkey"] = page
+    if narrow is not None and narrow.why:
+        shown = list(narrow.why.items())
+        print(f"{len(shown)} slices keep the wide cache key: " + ", ".join(f"{i} ({why})" for i, why in shown[:6])
+              + (" ..." if len(shown) > 6 else ""), flush=True)
     return {k: v for k, v in raw.items() if v}
+
+
+def segments_ready(home):
+    """The player's beats come from full/tools/segments.json, and it is part of the sources a review is bound to.
+    Added after the render it makes that review stale, so a full review asks for it in its first second."""
+    path = home / "full/tools/segments.json"
+    try:
+        rows = read(path)
+    except ValueError:
+        rows = ()
+    spoken = home / "raw/edit.txt"
+    first = re.search(r"^\[\s*([\d.]+)\]", spoken.read_text("utf8"), re.M) if spoken.is_file() else None
+    if rows is None:
+        why = "is missing"
+    elif (not isinstance(rows, list) or not rows
+          or not all(isinstance(r, list) and len(r) in (2, 3) and type(r[0]) in (int, float) and isinstance(r[1], str) for r in rows)
+          or any(a[0] >= b[0] for a, b in zip(rows, rows[1:]))):
+        why = 'is not [[start, "name"], ...] in time order'
+    elif first and rows[0][0] - .01 > float(first[1]):
+        why = f"starts at {rows[0][0]} s, after the first spoken line ({first[1]} s)"
+    else:
+        return
+    raise ValueError(f"full/tools/segments.json {why}. The player needs it, and adding it after this render would make the "
+                     "review stale. Write it first, or pass --sentences for one beat per sentence.")
 
 
 def source_issue(home, record, verify=False):
@@ -279,6 +386,75 @@ def full_review(home, verify=False):
     if any(notes[k] for k in ("picture", "sound", "frozen")):
         raise ValueError("current review has open notes")
     return pic, marker
+
+
+def heavy_files(home, pic=None):
+    """What the checks of a final read. warm() looks at these side by side, then every check asks as before."""
+    yield from (home / "raw" / name for name in ("cam_cut.mp4", "cut.mp4", "a48.wav", "a16.wav"))
+    for rel in object_at(home / MARKER).get("media") or {}:
+        yield home / rel
+    if pic:
+        yield home / "beat/stitched" / pic["stitched"] / "review.mp4"
+
+
+def maker(backend):
+    """The programs behind a candidate. A changed editor or ffmpeg makes its own join again."""
+    import subprocess
+    tools = Path(__file__).resolve().parent
+    kit = tools.parent / "templates/charcoal/build_kit"
+    files = [tools / f"{n}.py" for n in ("long_evidence", "long_cache", "edit_evidence", "edit_files", "file_proof", "finish")]
+    files += [kit / "render_slices.py", kit / "render_slices_x264.py"]
+    ffmpeg = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, check=True).stdout
+    return digest({"backend": backend, "ffmpeg": ffmpeg, "files": {f.name: sha(f) for f in files if f.is_file()}})
+
+
+def candidates_on():
+    """A final joined before the answer: on by default on Windows, where it was measured, off elsewhere unless set to 1."""
+    return os.environ.get("CLAUDE_EDIT_FINAL_CANDIDATE", "1" if sys.platform == "win32" else "0") != "0"
+
+
+def candidate_records(home):
+    """Every intact candidate record, newest first. A half-written or edited one is no candidate."""
+    root = home / CANDIDATES
+    if not root.is_dir() or root.resolve() != root.absolute():
+        return []
+    found = []
+    for path in root.glob("*/candidate.json"):
+        try:
+            data = object_at(path)
+        except (OSError, ValueError):
+            continue
+        seal = data.pop("digest", None)
+        if data.get("schema") == 1 and seal == digest(data) and path.parent.resolve() == path.parent.absolute():
+            found.append((path.stat().st_mtime_ns, path.parent, data))
+    return [(folder, data) for _, folder, data in sorted(found, key=lambda x: x[0], reverse=True)]
+
+
+def drop_candidate(folder):
+    """The receipt goes first, so an interrupted removal leaves nothing that looks usable. What is left goes next time."""
+    try:
+        for name in ("candidate.json", "candidate.mp4"):
+            (folder / name).unlink(missing_ok=True)
+        folder.rmdir()
+    except OSError:
+        print(f"could not remove the used candidate {folder}", flush=True)
+
+
+def drop_candidates(home, keep=None):
+    root = home / CANDIDATES
+    if root.is_dir() and root.resolve() == root.absolute():
+        for folder in list(root.iterdir()):
+            if folder != keep and folder.is_dir():
+                drop_candidate(folder)
+
+
+def drop_unfinished_joins(folder):
+    """A stopped join leaves its staging folder with up to a whole 4K movie in it. Only the holder of the render lock
+    joins, so whatever is here before a join belongs to nobody. A file an orphaned ffmpeg still writes goes next time."""
+    import shutil
+    for left in folder.glob(".join-*"):
+        if left.is_dir() and left.resolve() == left.absolute():
+            shutil.rmtree(left, ignore_errors=True)
 
 
 def consent(home, pic):
@@ -353,19 +529,31 @@ class Render:
         self.final = bool(FINAL.fullmatch(self.rev))
         self.partial = args.partial
         self.dry = args.dry
+        self.sentences = getattr(args, "sentences", False)
         self.backend = backend
         self.res = args.res
+        self.candidate = bool(getattr(args, "candidate", False))
+        self.carry = file_proof.Carry()
         self.out = home / "out" / f"{home.name}-{self.rev}.mp4"
         self.chapters = self.out.with_name(self.out.stem + "-chapters.txt")
         self.sidecar = self.out.with_name(self.out.stem + "-render.json")
         self.receipt = None
         self.workers = []
+        self.built = self.shell = None
+        self.moving = {}
         if self.final and (self.res != "4k" or self.partial):
             raise ValueError("a final must cover the whole cut at --res 4k")
+        if self.candidate and (self.final or self.res != "4k"):
+            raise ValueError("--candidate prepares a final before the answer: use it with --res 4k and no --rev final")
 
     def __enter__(self):
         self.authored = long_build_sources(self.home)
         if self.dry:
+            return self
+        if not (self.final or self.partial or self.sentences or self.rev.lower().startswith("pilot")) and v3(self.home / "raw"):
+            segments_ready(self.home)
+        if self.candidate:
+            self._start_candidate()
             return self
         if any(p.exists() for p in (self.out, self.chapters, self.sidecar)):
             suffix = "use a new --rev"
@@ -377,6 +565,7 @@ class Render:
                 suffix = f"use --rev final_r{n} --res 4k"
             raise FileExistsError(f"preserving existing {self.rev} output or sidecar, {suffix}")
         if self.final:
+            file_proof.warm(heavy_files(self.home, latest(self.home)))
             self.pic, self.marker = full_review(self.home)
             self.approved = consent(self.home, self.pic)
             self._check_approval(verify=True)
@@ -399,6 +588,19 @@ class Render:
                 write_json(self.receipt, self.state)
         return self
 
+    def _start_candidate(self):
+        """Bind to the full review in the player. Without one there is nothing a final could match: warm the slices only."""
+        self.why = None
+        try:
+            if self.partial:
+                raise ValueError("a pilot has no final")
+            if not candidates_on():
+                raise ValueError("the final is not joined ahead here (CLAUDE_EDIT_FINAL_CANDIDATE)")
+            file_proof.warm(heavy_files(self.home, latest(self.home)))
+            self.pic, self.marker = full_review(self.home, verify=True)
+        except ValueError as exc:
+            self.why = str(exc)
+
     def worker(self, number):
         # Keep the project-relative ../raw and ../docs paths without reusing or deleting a user's w1/ folder.
         folder = tempfile.TemporaryDirectory(prefix=f".worker-{number}-", dir=self.home, ignore_cleanup_errors=True)
@@ -406,11 +608,72 @@ class Render:
         return Path(folder.name)
 
     def __exit__(self, exc_type, exc, tb):
+        self.carry.close()
         for folder in self.workers:
+            long_build.unlink(folder.name)
             folder.cleanup()
         if self.receipt is not None and self.state["stage"] != "done":
             write_json(self.receipt, self.state | {"stage": "error", "finished": now(),
                                                    "why": str(exc or "render stopped before publication")})
+
+    def _private(self, number):
+        folder = self.worker(number)
+        long_build.snapshot(self.home / "full", folder)
+        return folder
+
+    def build(self):
+        """Today's page, built in a private folder and handed back in whole files. Returns its slices.
+
+        A check reading full/ at the same time never sees an emptied compositions folder, and a build that
+        changes nothing writes nothing. Falls back to building in place, as before, and says so."""
+        full = self.home / "full"
+        args = ["--partial"] if self.partial else []
+        try:
+            folder = self._private("build")
+            before = {name: sha(path) for name, path in long_build.files(folder).items()}
+            # The page around a designed scene comes from the same tools. Built beside the first build, not after it.
+            scene = twin = None
+            # The software renderer can also send footage through the browser, so its slices keep the wide key.
+            wanted = self.backend == "nvenc" and not long_keys.off() and v3(self.home / "raw")
+            if wanted:
+                scene = long_build.reel_scene(read(full / "tools/slices.json", []))
+                twin = self._private("reel") if scene else None
+            with ThreadPoolExecutor(1) as pool:
+                page = pool.submit(long_build.reel_page, twin, scene) if twin else None
+                done = long_build.node(folder, *args)
+                page = page.result() if page else None
+            if done.returncode:
+                raise ValueError((done.stderr or done.stdout)[-1500:])
+            slices = read(folder / "tools/slices.json")
+            now = long_build.reel_scene(slices)
+            if wanted and now and page is None:
+                twin = twin or self._private("reel")
+                page = long_build.reel_page(twin, now)
+            moving = {}
+            # Those scenes are drawn from this page by render_slices.py unless its batch is switched off.
+            if twin and page and os.environ.get("RENDER_SLICES_MOVE_REEL", "1" if sys.platform == "win32" else "0") != "0":
+                moving = long_build.moving_pages(twin, slices)
+            with long_build.lock(self.home):
+                long_build.hand_back(folder, full, before)
+            self.built = folder
+        except (OSError, ValueError, subprocess.SubprocessError) as why:
+            done = long_build.node(full, *args)
+            if done.returncode:
+                raise ValueError("the full build failed, nothing rendered:\n" + (done.stderr or done.stdout)[-1500:]) from None
+            print(f"built in full/ itself, not in a private folder ({str(why).strip().splitlines()[-1][:160]})", flush=True)
+            return read(full / "tools/slices.json")
+        if wanted and page:
+            try:
+                self.shell = long_keys.shell(page, self.home, full)
+                self.moving = {sid: long_keys.moving_shell(text, full) for sid, text in moving.items()}
+            except (long_keys.Unproven, OSError, ValueError) as why:
+                print(f"every slice keeps the wide cache key: {why}", flush=True)
+        return slices
+
+    def unchanged(self):
+        """The browser is about to copy the artwork. It must still be the artwork the keys were made from."""
+        if media_hash(media(self.home, self.record["media"])) != media_hash(self.record["media"]):
+            raise ValueError("artwork changed since this render started. Run it again.")
 
     def prepare(self, slices, fps):
         """After build, before expensive capture. Partial, draft and pre-render passes are never finals."""
@@ -432,7 +695,11 @@ class Render:
                        "media": media(self.home, previous)}
         self.legacy_keys = {}
         old_art = media_hashes(previous)
-        self.raw = bind_cache(self.home, self.record["media"], slices, previous=old_art, legacy=self.legacy_keys)
+        self.raw = bind_cache(self.home, self.record["media"], slices, previous=old_art, legacy=self.legacy_keys,
+                              shell=self.shell, moving=self.moving)
+        late = empty_starts(self.home, slices)
+        if late:
+            raise ValueError("no footage on the first frame of " + ", ".join(late[:8]) + ". Check these start times.")
         if self.final and not self.dry and total != self.marker["frames"]:
             raise ValueError("the final and review frame counts differ")
 
@@ -445,6 +712,12 @@ class Render:
         for key, page in self.legacy_keys.get(row["key"], ()):
             other = cache.store / (key + ".mp4")
             if cache.hit(other, row["frames"]):
+                if self.shell and not self.dry:
+                    try:
+                        cache.adopt(other, path)
+                        other, key = path, row["key"]
+                    except (OSError, ValueError):
+                        pass        # it is still found under the earlier name
                 row["mp4"], row["key"] = other, key
                 if page:
                     row["pg"]["pkey"] = page
@@ -474,11 +747,65 @@ class Render:
         if (self.pic, self.marker) != full_review(self.home, verify) or consent(self.home, self.pic) != self.approved:
             raise ValueError("full review or approval changed during the render")
 
+    def _candidate_key(self, slices):
+        """All that a final is made of and all that it answers to. Any difference is a different final."""
+        return {"review": {k: self.pic[k] for k in FIELDS}, "binding": binding(self.marker), "scope": self.marker["scope"],
+                "sources": self.record["sources"], "media_sha256": media_hash(self.record["media"]),
+                "slices": [[s["key"], s["frames"], s["sha256"]] for s in slices],
+                "specs": {k: self.record[k] for k in SPECS}, "maker": maker(self.backend)}
+
+    def _candidate_fits(self):
+        """The full review still describes exactly what was just built."""
+        if (self.pic, self.marker) != (latest(self.home), object_at(self.home / MARKER)):
+            return "the review in the player changed"
+        if (self.record["sources"], media_hash(self.record["media"])) != (self.marker["sources"], media_hash(self.marker["media"])):
+            return "the project changed since the review was loaded"
+        return source_issue(self.home, self.record)
+
+    def ready(self, slices):
+        """An intact candidate made from exactly these slices, sources, sound, tools and review, else None.
+        It carries no permission: publish() asks for the approval as it does after a fresh join.
+        """
+        rows = candidate_records(self.home)
+        if not rows or not candidates_on():
+            return None
+        key = self._candidate_key(slices)
+        for folder, data in rows:
+            video = folder / "candidate.mp4"
+            if data.get("key") == key:
+                output = data["output"]
+                if (video.is_file() and video.stat().st_size == output["size"] and sha(video) == output["sha256"]
+                        and all(output[k] == self.record[k] for k in SPECS)):
+                    return folder, data
+                print(f"candidate {folder.name} is damaged: joining again", flush=True)
+        return None
+
+    def keep_candidate(self, video, measured, slices, loudness):
+        """The finished, measured join waits outside out/ under no final's name. The receipt is written last."""
+        if any(measured[k] != self.record[k] for k in SPECS):
+            raise ValueError(f"joined video has the wrong size, rate or frame count: {measured}")
+        output = output_record(video) | measured | {"name": "candidate.mp4"}
+        with exclusive(self.home / "beat/.long.lock"):
+            issue = self._candidate_fits()
+            if issue:
+                raise ValueError(f"candidate not kept: {issue}")
+            folder = self.home / CANDIDATES / f"{self.pic['file_sha256'][:16]}-{uuid.uuid4().hex[:8]}"
+            folder.mkdir(parents=True)
+            self.carry.add(video)
+            os.replace(video, folder / "candidate.mp4")
+            self.carry.close()
+            data = {"schema": 1, "created": now(), "key": self._candidate_key(slices), "output": output,
+                    "loudness": loudness, "audio_clock": self.record.get("audio_clock")}
+            write_json(folder / "candidate.json", data | {"digest": digest(data)})
+            drop_candidates(self.home, keep=folder)
+        return folder
+
     def publish(self, video, chapters, measured, slices, loudness):
         """Publish only a checked join, with no replacing rename and a receipt written last."""
         if any(measured[k] != self.record[k] for k in SPECS):
             raise ValueError(f"joined video has the wrong size, rate or frame count: {measured}")
         output = output_record(video) | measured
+        self.carry.add(video)
         receipt = self.record | {"file_sha256": output["sha256"]}
         if self.final:
             self.state["inputs"]["slices_sha256"] = digest(slices)
