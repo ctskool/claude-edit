@@ -202,7 +202,8 @@ class AfterCut:
             raise Decide("he has not approved this cut (raw/edl.json and raw/cut_review.json do not hold the same approved joins)")
         cut_binding.validate_cut(self.raw, self.edl)
         self.cut = digest([self.edl["keeps"], self.edl["inputs"], self.edl["timings"]])
-        self.names = sorted(p.name[5:] for p in home.glob("full-*") if (p / ".writer.json").is_file())
+        # full-note*: corrections prepared for the version before this cut (tools/note_drafts.py). They are never carried over.
+        self.names = sorted(p.name[5:] for p in home.glob("full-*") if (p / ".writer.json").is_file() and not re.match(r"full-note\d", p.name))
         if only and set(only) - set(self.names) - {"full"}:
             raise Decide(f"no copy named {', '.join(sorted(set(only) - set(self.names) - {'full'}))}")
         self.projects = {n: home / f"full-{n}" for n in self.names}

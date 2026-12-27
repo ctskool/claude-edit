@@ -25,7 +25,7 @@ RENDER_REV = 1
 ROOT = Path(__file__).resolve().parents[1]
 URL = re.compile(r"""url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)""", re.I)
 TAGS = set("template style div span b i u s em strong small br p h1 h2 h3 h4 h5 h6 section mark pre code sub sup "
-           "ul ol li label img video source script svg g path line rect circle ellipse polygon polyline defs "
+           "ul ol li label img video source script svg g path line rect circle ellipse polygon polyline defs canvas "
            "lineargradient radialgradient stop title text tspan".split())
 # Attributes that name a file go through asset(), the styled ones through css(). Others can only be inert values.
 FILES = {"src", "poster"}
@@ -34,7 +34,7 @@ INERT = set("id class alt muted playsinline width height role aria-hidden data-c
             "data-start data-duration data-media-start data-track-index data-vd data-vf data-vs viewbox d xmlns x y "
             "x1 y1 x2 y2 cx cy r rx ry points opacity offset transform gradientunits gradienttransform "
             "preserveaspectratio stroke-width stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin "
-            "pathlength stroke-opacity fill-opacity fill-rule text-anchor font-size font-family font-weight dy dx".split())
+            "pathlength stroke-opacity fill-opacity fill-rule vector-effect text-anchor font-size font-family font-weight dy dx".split())
 # A scene's script may do anything except reach for a file. These words are the ways to do that (or to hide it),
 # also inside a string, so an attribute name in quotes is found too.
 REACH = re.compile(
@@ -48,6 +48,9 @@ REACH = re.compile(
     r"parent|frames|contentWindow|Reflect|localStorage|sessionStorage|indexedDB|caches|navigator)\b")
 DOCUMENT = re.compile(r"\bdocument\b(?!\s*\.\s*(?:querySelector|querySelectorAll|getElementById)\b)")
 WINDOW = re.compile(r"\bwindow\b(?!\s*\.\s*__timelines\b)")
+# Two of those words are harmless when the script spells out what for: an attribute that holds only a value (never src, href,
+# style or fill), and a flat canvas, which can show nothing but shapes and the pictures the page itself names.
+PLAIN = re.compile(r"""\.setAttribute\(\s*(["'])([\w-]+)\1\s*,|\.getContext\(\s*(["'])2d\3\s*[,)]""")
 INDIRECT = re.compile(r"@import|(?:^|[^-\w])(?:image|image-set|paint|cross-fade|attr|src|element)\s*\(", re.I)
 
 
@@ -114,6 +117,7 @@ class Loads(HTMLParser):
             self.css(text)
             return
         self.scripts += 1
+        text = PLAIN.sub(lambda m: " PLAIN(" if not m[2] or m[2].lower() in INERT else m[0], text)
         for rule in (REACH, DOCUMENT, WINDOW):
             found = rule.search(text)
             if found:

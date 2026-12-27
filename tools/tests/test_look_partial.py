@@ -83,6 +83,53 @@ class Route(Folder):
         self.assertIsNone(self.draw("drawelement capture · hardware gpu")[0])   # the patch never spoke: not trusted
 
 
+class SwitchedOff(Folder):
+    """After failed renders HyperFrames draws everything by screenshot for a while: a partial draw is then wasted time before a whole one."""
+
+    def test_it_is_read_from_hyperframes_own_settings(self):
+        settings = self.dir / ".hyperframes" / "config.json"
+        settings.parent.mkdir()
+        trip = {"deParallelRouterBreaker": {"trip": {"version": "0.9.13", "reason": "capture_error"}}}
+        strike = {"deParallelRouterBreaker": {"strike": {"version": "0.9.13", "reason": "capture_error"}}}
+        with patch.object(lp.Path, "home", return_value=self.dir), patch.dict(os.environ):
+            os.environ.pop("HF_DE_PARALLEL_ROUTER", None)
+            self.assertFalse(lp.switched_off())
+            settings.write_text(json.dumps(strike))
+            self.assertFalse(lp.switched_off())
+            settings.write_text(json.dumps(trip))
+            self.assertTrue(lp.switched_off())
+            settings.write_text(json.dumps(trip).replace("0.9.13", "0.9.14"))
+            self.assertFalse(lp.switched_off())
+
+    def test_the_whole_short_is_then_asked_for_at_once(self):
+        renders, plans, said = self.dir / "renders", [], []
+        renders.mkdir()
+
+        class Film:
+            proc = types.SimpleNamespace(poll=lambda: None)
+
+            def __init__(self, cmd, cwd, env):
+                self.plan = Path(env["CLAUDE_EDIT_FRAMES"])
+                (Path(cwd) / cmd[-1]).write_bytes(b"film")
+
+            def end(self):
+                plans.append(json.loads(self.plan.read_text())["frames"])
+                return 0, "[look_partial] drawing the whole film\nscreenshot capture · hardware gpu"
+
+            def close(self):
+                pass
+
+        def page(cmd, **k):
+            Path(cmd[-1]).write_text(json.dumps({"schema": 1, "frames": ["0"] * 90, "unsure": []}))
+            return types.SimpleNamespace(poll=lambda: 0)
+        with patch.object(lp, "switched_off", return_value=True), patch.object(lp, "kept", return_value={}), patch.object(lp, "reader", return_value={}), \
+                patch.object(lp, "Film", Film), patch.object(lp.subprocess, "Popen", page):
+            note = lp.draw(self.dir, renders / "t_whole.mp4", ROWS, 90, {}, {}, {}, say=said.append)
+        self.assertEqual(plans, [None])
+        self.assertEqual(note["drawn"], 90)
+        self.assertIn("switched off", said[0])
+
+
 class Replaced(Folder):
     """CLAUDE_EDIT_LOCK_TAIL=1: another `player` on the same project puts its film in place while this one draws."""
 

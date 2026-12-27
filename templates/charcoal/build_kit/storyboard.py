@@ -95,14 +95,13 @@ def snapshot(home, times, folder):
                       file=sys.stderr)
             return
         print(f"Using the ordinary HyperFrames command for the stills: {quick['why']}", file=sys.stderr)
-    cmd = ["node", str(HF), "snapshot", "--at", ",".join(str(t) for t in times),
-           "--no-end", "--keep", "--output", str(folder)]
-    result = subprocess.run(cmd, cwd=home / "full", capture_output=True, text=True,
-                            encoding="utf8", errors="replace")
+    # By the film's frames, as the warm still taker: the page as written can be a frame ahead inside a scene.
+    notes, code = stills.ordinary(home / "full", [{"time": t, "name": name_at(t)} for t in times], folder,
+                                  lambda name, file: os.replace(file, folder / name))
     missing = [t for t in times if not (folder / name_at(t)).is_file()]
     if missing:
-        raise ValueError(f"snapshot missing times {missing}\n" + (result.stdout + result.stderr)[-1200:])
-    if result.returncode:
+        raise ValueError(f"snapshot missing times {missing}\n" + "\n".join(notes)[-1200:])
+    if code:
         print("Snapshot reported a problem but wrote every still. Check for missing media before sharing.",
               file=sys.stderr)
 

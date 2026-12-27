@@ -12,8 +12,8 @@ import {fileURLToPath} from 'node:url';
 const HOST=/<div id="([\w.-]+)" class="scene" data-composition-id="\1" data-composition-src="compositions\/\1\.html" [^>]*><\/div>/g;
 const num=(name,normal)=>{const v=Number(process.env[name]);return Number.isFinite(v)&&v>0?v:normal};
 const IDLE=num('CLAUDE_EDIT_STILLS_IDLE_S',600)*1e3,SPARE=num('CLAUDE_EDIT_STILLS_SPARE_S',300)*1e3;
-const MAX=Math.max(1,Math.min(num('CLAUDE_EDIT_STILLS_BROWSERS',6),Math.floor(os.availableParallelism()/4)||1));
-const ROOM=1.5*1024**3,CACHE_MAX=1.5*1024**3;
+const MAX=Math.max(1,process.env.CLAUDE_EDIT_STILLS_BROWSERS?Math.min(num('CLAUDE_EDIT_STILLS_BROWSERS',6),Math.floor(os.availableParallelism()/2)||1):Math.min(6,Math.floor(os.availableParallelism()/4)||1));
+const ROOM=1.5*1024**3,CACHE_MAX=num('CLAUDE_EDIT_STILLS_STORE_GB',8)*1024**3;
 const engine=fileURLToPath(new URL('./stills_engine.mjs',import.meta.url));
 
 const idOf=file=>{try{const s=fs.statSync(file,{bigint:true});return `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`}catch{return null}};
@@ -50,14 +50,39 @@ function traits(text){
   open:/(?:^|[{},;>\/])\s*\*\s*[,{]|@import\b|\bgsap\.(?:defaults|config|ticker|globalTimeline|register\w+|updateRoot|exportRoot|killTweensOf)\b|\bCustom(?:Ease|Bounce|Wiggle)\b|\.prototype\b|\b(?:Math|Date|performance)\.\w+\s*=[^=]|\bwindow\[/m.test(text)
    ||/#(?:root|stage|facewin|face|ground|ground-clip|voice)(?![\w-])/.test(text.replace(OWN_ROOT,''))||/document\.(?:body|head|documentElement|styleSheets|write)|:root|<link\b|<script[^>]+\bsrc=|globalThis|(?:local|session)Storage|data-composition-src=|(?:^|[\s,;}>])(?:html|body)\s*[,{]|window\.(?!__timelines\b|gsap\b|inner(?:Width|Height)\b|devicePixelRatio\b)\w+/m.test(text)};
 }
+// ---- the film's clock ----
+// A scene is written to start at any second (908.103) but its first picture in the film is its first whole frame (908.133), and
+// the render counts the scene's own time from there (build.mjs snapF, hostAt and hostDur of a reel). The page of the whole video
+// has the written starts, so a still of it stood up to a frame ahead inside the scene. Stills get the film's starts here.
+const FPS=30,down=(x,n)=>Math.floor(x*n)/n;
+export const firstFrame=t=>Math.ceil(t*FPS-1e-4);
+function cuts(dir,chapter){                              // {scene: its row}: the frames build.mjs gave to render_slices.py
+ try{return read(path.join(dir,'tools',chapter?'selection.json':'slices.json'),t=>{const d=JSON.parse(t);return new Map((Array.isArray(d)?d:d.slices).map(r=>[r.id,r]))})}
+ catch{return new Map()}
+}
+export function filmed(hosts,rows){
+ const fits=(a,t)=>a/FPS-t>-1e-3&&a/FPS-t<1/FPS+1e-3;      // that first frame belongs to that second
+ return hosts.map((h,i)=>{
+  const r=rows.get(h.id),end=h.start+h.length,next=hosts[i+1];
+  const given=r&&Number.isInteger(r.frame0)&&r.frames>0&&fits(r.frame0,h.start)&&fits(r.frame0+r.frames,end);
+  const first=given?r.frame0:firstFrame(h.start);
+  const past=given?first+r.frames:next&&Math.abs(next.start-end)<.003?firstFrame(next.start):firstFrame(end-1e-3);
+  const n=Math.max(1,past-first);
+  return {id:h.id,start:down(first/FPS,1e5),length:Math.min(h.length,down(n/FPS+1e-9,1e3)),first,frames:n,moves:!!r?.pg?.moves};
+ });
+}
 export function project(dir){
+ const p=written(dir);
+ return p.hosts?{...p,hosts:filmed(p.hosts,cuts(dir,p.chapter))}:p;
+}
+function written(dir){
  const index=path.join(dir,'index.html');
  return read(index,page=>{
   const hosts=[...page.matchAll(HOST)].map(m=>({id:m[1],start:Number(/data-start="([\d.]+)"/.exec(m[0])?.[1]),length:Number(/data-duration="([\d.]+)"/.exec(m[0])?.[1])}));
   const known=hosts.length>0&&hosts.length===page.split('data-composition-src=').length-1&&new Set(hosts.map(h=>h.id)).size===hosts.length
    &&hosts.every(h=>Number.isFinite(h.start)&&h.length>0);
   const root=traits(page.replace(HOST,''));
-  return {hosts:known?hosts:null,root};
+  return {hosts:known?hosts:null,root,chapter:page.slice(0,128).includes('<!-- Charcoal chapter selection -->')};
  });
 }
 const EDGE=.1;
@@ -159,7 +184,7 @@ function give(w,u){
   w.busy=u;u.id=randomUUID();u.mounted=mount?mount.length:p.hosts?.length??0;u.isolated=!!mount&&mount.length<p.hosts.length;
   u.out=path.join(u.folder,'.part-'+u.id.slice(0,8));
   u.timer=setTimeout(()=>w.proc.kill(),(u.isolated?45e3:150e3)+u.times.length*6e3);
-  w.proc.send({id:u.id,project:u.dir,index,mount:u.isolated?mount:null,times:u.times,out:u.out,clips:clipsFor(u.dir,p,mount,u.times)},()=>{});
+  w.proc.send({id:u.id,project:u.dir,index,mount:u.isolated?mount:null,clock:p.hosts,times:u.times,out:u.out,clips:clipsFor(u.dir,p,mount,u.times)},()=>{});
  }catch(e){w.busy=null;setImmediate(()=>finish(u,{error:String(e?.message||e)}))}
 }
 function finish(u,m){
@@ -203,7 +228,7 @@ function request(body,send,gone){
 const token=randomUUID();
 const server=http.createServer((req,res)=>{
  if(req.headers['x-stills']!==token){res.writeHead(403);return res.end()}
- last=Date.now();
+ if(!req.headers['x-look'])last=Date.now();           // tools/browser_budget.py only looks how busy this is
  const json=x=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(x))};
  if(req.url==='/status')return json({pid:process.pid,browsers:workers.size,ready:[...workers].filter(w=>w.ready).length,busy:[...workers].filter(w=>w.busy).length,waiting:waiting(),fatal,workers:[...workers].map(w=>w.proc.pid)});
  if(req.url==='/warm'){if(!workers.size&&!fatal)hire();return json({ok:!fatal})}

@@ -6,4 +6,6 @@ Use `python -B tools/project.py status <id> --json` to find the next step for a 
 
 New on 2026-12-23: eight parallel chapter writers for long form, quick stills and layout checks, chapters drawn ahead, a 4K final prepared during the review, note rounds that draw only the changed frames of a Sky or Blueprint short, and versions of an approved Sky short from one command. The [speed switches](switches.md) among them are on by default on Windows only.
 
-What has not run: none of it on a Mac or Linux. Drawing ahead has not been timed inside a whole edit. No brand-new long video has gone from raw take to final through all of it yet.
+New on 2026-12-27: long-form chapters get ready-made review sets and one written standard for faults, finished chapters are drawn while others are still being written, and two independent checkers look at the finished film before you do. Corrections to saved notes can be prepared in separate copies while you watch, and a Short goes on in a provisional copy while you look at its pilot. Neither copy counts as approved. Each can be turned off ([switches](switches.md)).
+
+What has not run: none of it on a Mac or Linux. Preparing corrections while somebody watches has not been used in a real review, and the provisional copy of a Short has been tried only on a replay of a Sky edit. No brand-new long video has gone from raw take to final through all of it yet.

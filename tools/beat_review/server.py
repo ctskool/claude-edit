@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools import ahead
 from tools.review_server import discard_rejected_post, launch
 from tools.edit_files import media_revision
 from tools.plan_page.common import read
@@ -392,6 +393,7 @@ def make_handler(project, api=None):
 
 
 def serve(project, api=None, port=None, *, factory=make_handler, version=1):
+    ahead.refuse(project, "the player")
     with launch("player", project, lambda: factory(project, api=api), port, {"version": version}) as session:
         print(f'{session.url} | {Path(project).resolve()}', flush=True)
         session.wait()

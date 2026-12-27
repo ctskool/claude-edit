@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from paths import project_root
 ROOT = project_root()
 sys.path[:0] = [str(HERE), str(ROOT / "tools" / "beat_render"), str(ROOT / "tools")]
+import ahead
 import autofinal
 import edit_evidence as evidence
 import cut_binding
@@ -400,6 +401,7 @@ def _start(project, picture_sha, deep, expected_sound, expected_mix):
     """Checks everything a quick look can, then approves: his click is the approval, written at once, and the final starts (autofinal.py). The file he approves is the newest picture, byte for byte,
     so a final built from its composition is what he watched. deep=True is the old backstop instead: every beat rendered fresh and compared first, for when a cache is in doubt."""
     project = Path(project).resolve()
+    ahead.refuse(project, "approval")
     root = review.root_of(project)
     pic = review.picture(project)
     kind = review.kind_of(project)

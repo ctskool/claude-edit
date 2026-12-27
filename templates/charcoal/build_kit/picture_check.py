@@ -2,7 +2,8 @@
 """Look at every frame of a finished render for faults no still can show. It reports and never stops anything (exit 0).
 
   python -B templates/charcoal/build_kit/picture_check.py work/<id>/out/<id>-v1.mp4 --project work/<id>
-  ... --scenes hk-open,hk-chart  only these scenes and the cut on each side of them: a note round, a few seconds
+  ... --scenes hk-open,hk-chart  only these scenes and the cut on each side of them: a note round, a few seconds. It writes
+                             picture-<mp4 name>-scenes.jpg and .json: the report of the whole film stays as it is
   ... --out FILE.jpg             where the sheet goes (default work/<id>/review/picture-<mp4 name>.jpg, and .json beside it)
   ... --cpu                      no GPU decode    --parts 4    pieces decoded side by side
 
@@ -38,7 +39,7 @@ HOLD_SECONDS, HOLD_AREA, HOLD_LEVEL, HOLD_STEP = 5.0, 0.0008, 5, 6
 FACE = (480, 600)                       # the face window at scale 1 (build.mjs)
 PLACES = {"stag": (1400, 372, .9833), "pipT": (1512, 48, .75), "pip": (1512, 582, .75), "pipL": (48, 582, .75),
           "inset": (1424, 500, .8333), "cell": (1428, 411, .925), "mid": (1428, 305, .925), "right": (1344, 206, 1),
-          "corner": (1566, 538, .5375), "left": (96, 206, 1)}
+          "corner": (1566, 538, .5375), "cornerUp": (1566, 488, .5375), "left": (96, 206, 1)}
 HOLD_ROWS = 3                           # still scenes shown with pictures, longest first
 BOTTOM = 860                            # the moving ground starts below this line
 RULES = ("stray", "black", "clip", "dip", "edge", "steps", "double", "hold")
@@ -449,6 +450,12 @@ def words_between(words, a, b, most=24):
     return " ".join(said[:most]) + (" ..." if len(said) > most else "")
 
 
+def in_video(scenes):
+    """Frame of the file -> frame of the video. They differ only in the joined scenes of one chapter (chapter_check.py)."""
+    shift = [(s["frame0"], s["frame0"] + s["frames"], s["at"] - s["frame0"]) for s in scenes if "at" in s]
+    return lambda x: next((x + d for a, b, d in shift if a <= x < b), x)
+
+
 def six(f, n):
     """Six frames to show and which of them are the fault."""
     a, b = f["first"], f["last"]
@@ -498,7 +505,7 @@ def font(size):
     return ImageFont.load_default(size)
 
 
-def sheet(mp4, sig, found, out, heading, gpu=True, cell=(384, 216), rows=10, text=()):
+def sheet(mp4, sig, found, out, heading, gpu=True, cell=(384, 216), rows=10, text=(), at=lambda x: x):
     """text: findings without pictures, one line each under the last row."""
     from PIL import Image, ImageDraw
     w, h = cell
@@ -528,7 +535,7 @@ def sheet(mp4, sig, found, out, heading, gpu=True, cell=(384, 216), rows=10, tex
                     im.paste(Image.fromarray(pictures[page + r][x]), (left, y + bar))
                 if bad:
                     dr.rectangle((left - 1, y + bar - 1, left + w, y + bar + h), outline="#8f897c" if faint else "#ff7a1a", width=5)
-                dr.text((left + 2, y + bar + h + 1), f"{clock(x, sig.fps)}  frame {x}", "#ff9b52" if bad else "#8f897c", small)
+                dr.text((left + 2, y + bar + h + 1), f"{clock(at(x), sig.fps)}  frame {at(x)}", "#ff9b52" if bad else "#8f897c", small)
         if below:
             dr.text((pad, end + 4), f"{len(below)} more scenes where nothing moves, none for longer (if you have time)", "#b9b2a3", big)
         for k, f in enumerate(below):
@@ -558,7 +565,7 @@ def check(mp4, project=None, only=None, parts=4, gpu=True, out=None):
                 ranges[-1][1] = b
             else:
                 ranges.append([a, b])
-    looked = picked if only else scenes
+    looked, at = picked if only else scenes, in_video(scenes)
     masks = {i: m for i, m in hold_masks(project, scenes).items() if not only or scenes[i]["id"] in only}
     sig = scan(mp4, n, fps, ranges, scenes, masks, parts, gpu)
     t1 = time.time()
@@ -569,12 +576,13 @@ def check(mp4, project=None, only=None, parts=4, gpu=True, out=None):
     found = merge(found + clips(sig, [row for row in media if row[0]["id"] in names]))
     words = read_json(Path(project) / "raw/cut_words.json", []) if project else []
     for f in found:
-        at = next((s for s in scenes if s["frame0"] <= f["first"] < s["frame0"] + s["frames"]), None)
-        f.setdefault("scene", at["id"] if at else None)
-        f["time"] = clock(f["first"], fps)
+        here = next((s for s in scenes if s["frame0"] <= f["first"] < s["frame0"] + s["frames"]), None)
+        f.setdefault("scene", here["id"] if here else None)
+        f["time"] = clock(at(f["first"]), fps)
         wide = 0 if f["rule"] in ("hold", "steps") else 1.5
-        f["words"] = words_between(words, f["first"] / fps - wide, f["last"] / fps + wide)
-    out = Path(out) if out else Path(project or mp4.parent) / ("review" if project else "") / f"picture-{mp4.stem}.jpg"
+        f["words"] = words_between(words, at(f["first"]) / fps - wide, at(f["last"]) / fps + wide)
+    # A look at a few scenes has its own name: final_set.py and changed.py take picture-<film>.json for the whole film.
+    out = Path(out) if out else Path(project or mp4.parent) / ("review" if project else "") / f"picture-{mp4.stem}{'-scenes' if only else ''}.jpg"
     out.parent.mkdir(parents=True, exist_ok=True)
     count = {r: sum(f["rule"] == r for f in found) for r in RULES}
     head = f"{mp4.name}   {len(looked)} scenes, {clock(n, fps)}" if not only else f"{mp4.name}   only {', '.join(only)}"
@@ -584,7 +592,7 @@ def check(mp4, project=None, only=None, parts=4, gpu=True, out=None):
         f["pictured"] = f not in text
     for old in read_json(out.with_suffix(".json"), {}).get("sheets", [])[1:]:          # further pages of the sheet before this one
         (out.parent / Path(old).name).unlink(missing_ok=True)
-    files = sheet(mp4, sig, rows, out, head, gpu, text=text)
+    files = sheet(mp4, sig, rows, out, head, gpu, text=text, at=at)
     seen = int((~np.isnan(sig.mean)).sum())
     spent = {"scan": round(t1 - t0, 1), "all": round(time.time() - t0, 1)}
     record = dict(file=str(mp4), frames=n, looked_at=seen, remark=remark, decode=sig.route, seconds=spent, count=count, findings=found, sheets=[str(f) for f in files])
@@ -601,9 +609,14 @@ def main():
     ap.add_argument("--parts", type=int, default=4)
     ap.add_argument("--cpu", action="store_true")
     a = ap.parse_args()
-    r = check(a.mp4, a.project, [s for s in (a.scenes or "").split(",") if s] or None, max(1, a.parts), not a.cpu, a.out)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")           # an odd character in his words must not end a check that is done
+    only = [s for s in (a.scenes or "").split(",") if s] or None
+    r = check(a.mp4, a.project, only, max(1, a.parts), not a.cpu, a.out)
     print(f"picture check: {r['looked_at']} of {r['frames']} frames in {r['seconds']['all']} s (decode {r['seconds']['scan']} s, {r['decode']})"
           + (f"\n  note: {r['remark']}" if r["remark"] else ""))
+    if only:
+        print(f"  only these scenes, written to {Path(r['sheets'][0]).with_suffix('.json')}")
     text = [f for f in r["findings"] if not f["pictured"]]
     for i, f in enumerate((f for f in r["findings"] if f["pictured"]), 1):
         print(f"  {i:2}. {f['time']:>8}  {f['scene'] or '-':20} {TITLE[f['rule']]:16} {f['note']}   \"{f['words'][:90]}\"")

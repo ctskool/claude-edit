@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from paths import project_root
 ROOT = project_root()
 sys.path[:0] = [str(HERE), str(ROOT / "tools" / "beat_check"), str(ROOT / "tools" / "beat_render"), str(ROOT / "tools")]
+import ahead
 import cut_binding
 import edit_evidence as evidence
 from edit_files import exclusive
@@ -282,6 +283,7 @@ def copy_home(home, target):
 def freeze(project):
     """Copies everything that made this composition to work/<id>-final-<rev16>/, and proves it complete: tools_local rebuilds it byte for byte. Returns the home of the bundle. A bundle is never changed."""
     project = Path(project).resolve()
+    ahead.refuse(project, "a final")
     m, lock = built(project)
     sound = sound_identity(project)
     home = home_of(project)

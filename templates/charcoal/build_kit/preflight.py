@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from chapter_scope import current_slices
 from layout_gate import MEDIA
+import chapter_done
 import edit_checks
 from edit_checks import Check
 from edit_evidence import read, sha
@@ -108,12 +109,15 @@ def main(argv=None):
     watched = [name for name in active if re.fullmatch(r"[\w-][\w.-]*", name)
                and enabled([project / "compositions" / (name + ".html")])]
     if not scenes:   # what a director should look at: exit 1 only when his window goes off inside a scene
-        jobs.append(Check("list", [*py, KIT / "episode_list.py", home, *scope], ROOT))
+        jobs.append(Check("list", [*py, KIT / "episode_list.py", home, *scope, "--json", folder / "list.json"], ROOT))
+    jobs.append(Check("edges", [*py, KIT / "edge_check.py", project, "--json", folder / "edges.json", *sorted(scenes)], ROOT))   # stray frames beside a cut
+    jobs.append(Check("lines", [*py, KIT / "edge_line.py", project, *sorted(scenes)], ROOT))      # a browser's scrollbar at the edge of a crop
     if watched:
         jobs.append(Check("motion", [*py, ROOT / "tools/creative/watch.py", project,
                                      "--scenes", ",".join(watched)], ROOT, after="clips"))
     report = edit_checks.run(jobs, folder, args.serial)
     report.update(project=str(project), partial=args.partial, scenes=sorted(scenes))
+    report["inputs"] = chapter_done.stamp(project, before)      # what chapter_done.py holds a finished chapter to
     codes = {name: row["exit"] for name, row in report["checks"].items()}
     missing = re.findall(r"^.*\.mjs MISSING .*", (folder / "cues.log").read_text("utf8"), re.M)
     report["missing_cues"] = missing
@@ -140,13 +144,20 @@ def main(argv=None):
     import scene_times
     faults, notes = scene_times.check(project, rows, scenes)
     frozen, unsure = scene_times.frozen_face(home, rows, scenes)
-    faults, notes = faults + frozen, notes + unsure
+    lines = (folder / "lines.log").read_text("utf8", errors="replace").splitlines()
+    faults, notes = faults + frozen, notes + unsure + [line.removeprefix("look ") for line in lines if line.startswith("look ")]
     if args.writer:
         again = report["renamed"] = renamed(home, project)
         faults = faults + [f"{rel} differs from the one in the joined video, which keeps what it has: give yours a new name" for rel in again]
     report["scene_times"] = {"fix": faults, "look": notes}
-    for line in ["FIX  " + f for f in faults] + ["look " + n for n in notes]:
+    for line in ["FIX  " + f for f in faults]:
         print(line)
+    edges = (folder / "edges.log").read_text("utf8", errors="replace").splitlines()
+    report["edges"] = [line for line in edges if line.startswith("look ")]
+    if codes["edges"]:
+        print("The first and last frames of the clips were not looked at: " + " ".join(edges[-1:]))
+    if codes["lines"]:
+        print("The edges of the crops were not looked at: " + " ".join(lines[-1:]))
     if faults:
         code = max(code, 1)
     if not scope and not scenes:
@@ -157,6 +168,16 @@ def main(argv=None):
     if scenes or scope:
         print("Limited scope. Repeat on the complete assembly before full review.")
     print("Read cue warnings and check every designed scene visually before sharing.")
+    # What may be a fault waits for an answer: it changes no exit code here, chapter_done.py holds the chapter to it.
+    import answers
+    items = report["answer"] = answers.collect(project, rows, folder, notes)
+    for line in [n for n in notes if not any(i["text"] == n for i in items)]:
+        print("look " + line)
+    try:
+        answers.draw(project, answers.still_open(project, items))
+    except (OSError, ValueError, ImportError) as error:
+        print(f"The pictures of the open lines are not all made: {error}")
+    print("\n".join(answers.report(project, items)))
     return edit_checks.finish(folder, report, code)
 
 

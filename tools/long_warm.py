@@ -1,11 +1,19 @@
 """Render finished chapters ahead, in the background, into the slice cache the real render reads.
 
   python templates/charcoal/build_kit/render_slices.py work/<id> --warm [A B ... | full] [--res 4k|both] [--watch]
+  python tools/chapter_done.py work/<id> A          says that chapter A is done: such chapters are drawn first
 
-While other chapters are still being written, a chapter copy (full-A) that is built and has passed its preflight is
-already final work. This draws its designed scenes and puts them in slices/nv-<res>/, under the keys the assembled
+While other chapters are still being written, a chapter copy (full-A) whose last review fixes are in is already final
+work. This draws its designed scenes and puts them in slices/nv-<res>/, under the keys the assembled
 video will ask for (long_keys.py: a scene has one key wherever it is built). It never joins, never writes into
 full/ or a chapter copy, and changes nothing the real render does except how much is left to do.
+
+Order: done chapters, the one that was done first in front (it keeps that place when it is said to be done again after a last
+repair). CLAUDE_EDIT_WARM_EARLY=1 also draws, while no done chapter waits, the ones that have passed their preflight and wait for
+a review: in short reels, only the browser's part. A repair gives the scenes it changes new keys, so those are drawn again and
+the others are kept. Off, because of an estimate on a real run (2026-12-24): about 35 s less at the end, for a third more frames
+drawn beside the writers' check pictures. CLAUDE_EDIT_WARM_DONE=0 makes no difference between done and not done.
+While one reel is drawn the next is made ready (its clips, its page, HyperFrames started).
 
 What it draws depends on the cut. Before Chase approves it: only designed scenes that show none of his footage, and
 only their browser picture (the face window is laid on later by ffmpeg). After: footage, clips and finished slices too.
@@ -13,9 +21,15 @@ A scene whose window moves, or whose files cannot all be named, waits for the re
 
 It gives way. It holds tools/gpu_lock.py as a holder that yields, watches for work that takes no lock (a cut render,
 a transcription, a face track, an OBS recording), and then stops its own browser and encoder at once. A finished reel is kept, so
-at most one short reel is lost. --watch waits for more chapters and leaves after --idle minutes with nothing to do.
+at most one short reel is lost. For the writers' stills and page checks it goes slow and nothing is lost: the less they take
+the less slow (Pace; CLAUDE_EDIT_BROWSER_BUDGET=0 draws through). The log says what it waits for or gives way to, and for how
+long. --watch waits for more chapters and leaves after --idle minutes with nothing to do.
+Going slow and making the next reel ready need RENDER_SLICES_FAST, which is on by default only on Windows. Without it a reel
+that has begun is drawn at full speed, and the drawing gives way between two reels.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import ctypes
 import hashlib
 import json
@@ -26,12 +40,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
 TOOLS = Path(__file__).resolve().parent
 KIT = TOOLS.parent / "templates/charcoal/build_kit"
 sys.path[:0] = [str(TOOLS), str(KIT)]
+import browser_budget
+import chapter_done
 import gpu_lock
 import long_build
 import long_evidence as evidence
@@ -43,17 +60,23 @@ from edit_files import media_revision, write_json
 from long_clips import builder, known_hash
 
 GRACE, POLL = 7., .5
+AGAIN = 1.              # the same after a chapter of our own: whoever waited meanwhile has said so (gpu_lock.WAITERS)
 REEL_FRAMES = 1800      # one minute of video: what a stop can cost
+EARLY_FRAMES = 900      # and for a chapter that is not done yet: a done one never waits longer than this
 # Python tools that need the card or the processor and take no lock.
 HEAVY = re.compile(r"(?:rawcut|transcribe|asr|make_words|align_words|first_speech|prep_source|new_project|face_track|deliver)\.py$", re.I)
 RAW = {"screen": "cut.mp4", "cam": "cam_cut.mp4"}
+NOTE_COPY = re.compile(r"full-note\d")     # tools/note_drafts.py: corrections he has not asked for yet are never drawn
+CUTS = 3                # finished slices made at once, beside the next reel
+PUT_ASIDE = 3           # exit code of a drawing process that left scenes for later
+FEW = {1: 4, 2: 3}       # browsers' worth of drawing beside so many pages of stills (browser_budget.SHARE beside more)
 RECORDERS = {"obs64.exe", "obs32.exe", "obs"}
 
 
 # ---------- what may be drawn ----------
 def targets(home, names):
     if not names:
-        return sorted(p.name for p in home.glob("full-*") if (p / ".writer.json").is_file())
+        return sorted(p.name for p in home.glob("full-*") if (p / ".writer.json").is_file() and not NOTE_COPY.match(p.name))
     found = []
     for name in names:
         name = name if name == "full" or name.startswith("full-") else "full-" + name
@@ -88,6 +111,30 @@ def checked(home, name):
     if latest > limit:
         return None, "changed since its preflight"
     return digest([when, latest, approved(home)]), None
+
+
+def drawable(home, name):
+    """(when it was ready, stamp, None) or (None, None, why not). A chapter copy is drawn once somebody said it is done."""
+    if name == "full" or os.environ.get("CLAUDE_EDIT_WARM_DONE") == "0":
+        stamp, why = checked(home, name)
+        return 0, stamp, why
+    at, why = chapter_done.state(home, name)
+    return (at, digest([at, approved(home)]), None) if at else (None, None, why)
+
+
+def handed_in(home, name):
+    """(stamp, None) for a chapter that passed its preflight and waits for its review, or (None, why not). Its scenes are drawn
+    only with CLAUDE_EDIT_WARM_EARLY=1 and while no done chapter waits: about a third of them
+    stay as they are, and a changed one gets a new key."""
+    if name == "full" or os.environ.get("CLAUDE_EDIT_WARM_DONE") == "0" or os.environ.get("CLAUDE_EDIT_WARM_EARLY") != "1":
+        return None, "only done chapters are drawn"
+    stamp, why = checked(home, name)
+    return (digest(["handed in", stamp]), None) if stamp else (None, why)
+
+
+def enough(home, pid):
+    """There while a done chapter waits for the drawing process `pid`, which draws one that is not done."""
+    return home / "slices/_warm" / f"enough-{pid}"
 
 
 def approved(home):
@@ -134,6 +181,40 @@ def busy(allow_obs=False):
     return None
 
 
+class Pace(browser_budget.Turn):
+    """Gives way by how much the others really do. The stills of one or two pages leave most of the computer free: then drawing
+    goes on at more than the least share. Measured 2026-12-24, two browsers taking stills beside 0, 2, 3 and 4 browsers' worth of
+    drawing: one caller 2.34, 2.62, 2.44, 2.51 s, two callers 3.31, 3.75, 3.82, 3.92 s. A page check of a chapter took 14.3 s,
+    15.8 beside 2 and 17.8 beside 4: page checks and more than two pages of stills therefore keep the least share."""
+
+    def part(self):
+        """Browsers' worth of drawing now, of self.browsers."""
+        least = browser_budget.share()
+        if self.why != "stills" or os.environ.get("CLAUDE_EDIT_WARM_SHARE"):
+            return min(least, self.browsers)
+        busy, waiting = browser_budget.stills()
+        return min(max(least, FEW.get(busy + waiting, 0)), self.browsers)
+
+    def next(self):
+        self.now = self.part()
+        if self.turn % self.browsers < self.browsers - self.now:
+            self.close()
+        else:
+            self.open()
+        self.turn += 1
+
+    def tell(self):
+        """The line of the base class, with the speed it really draws at."""
+        say, self.say = self.say, None
+        try:
+            if say:
+                least = f"{min(browser_budget.share(), self.browsers)}/{self.browsers} speed"
+                self.say = lambda line: say(line.replace(least, f"{self.now}/{self.browsers} speed"))
+            super().tell()
+        finally:
+            self.say = say
+
+
 def stop(process):
     """End the drawing process and everything it started, now."""
     from beat_render import tied
@@ -160,16 +241,27 @@ def waiters():
     return prefinal.live_waiters()
 
 
-def take(who, allow_obs):
-    """The lock, once the machine has sat free for GRACE seconds. False when something else is running."""
+def in_the_way(allow_obs):
+    """What has to end before anything is drawn, or None."""
+    if waiters():
+        return "a waiting job"
+    if why := busy(allow_obs):
+        return why
+    if gpu_lock.LOCK.exists():
+        o = gpu_lock.owner()
+        if o and not gpu_lock.alive(o.get("pid")):
+            gpu_lock.release()
+        elif o is None:
+            gpu_lock.unsigned()         # its owner was ended before it had signed: nobody else would clear it for us
+        return (o or {}).get("who") or "the GPU lock"
+    return None
+
+
+def take(who, allow_obs, grace=GRACE):
+    """The lock, once the machine has sat free for `grace` seconds. False when something else is running."""
     since = time.monotonic()
-    while time.monotonic() - since < GRACE:
-        if waiters() or busy(allow_obs):
-            return False
-        if gpu_lock.LOCK.exists():
-            o = gpu_lock.owner()
-            if o and not gpu_lock.alive(o.get("pid")):
-                gpu_lock.release()
+    while time.monotonic() - since < grace:
+        if in_the_way(allow_obs):
             return False
         time.sleep(POLL)
     try:
@@ -191,8 +283,9 @@ def sweep(home):
     """What a stopped drawing left: its private folder (its links first, never what they point to) and half-written files."""
     for path in home.glob(".worker-warm-*"):
         long_build.unlink(path / "assets")
+        long_build.unlink(path)
         shutil.rmtree(path, ignore_errors=True)
-    for path in (home / "slices").glob("nv-*/_warm-*"):
+    for path in [*(home / "slices/_warm").glob("pause-*"), *(home / "slices/_warm").glob("enough-*"), *(home / "slices").glob("nv-*/_warm-*")]:
         for _ in range(10):         # a program that was just ended lets go of its file a moment later
             try:
                 path.unlink(missing_ok=True)
@@ -202,14 +295,15 @@ def sweep(home):
 
 
 def draw(home, name, res, a):
-    """One chapter at one size in its own process. Returns "done", "failed" or what it gave way to."""
+    """One chapter at one size in its own process. Returns "done", "failed", "put aside" (a.better: a done chapter waits, so the
+    process ends after the reel it is at) or what it gave way to."""
     from beat_render import tied
     cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "--draw", str(home), name, res]
     sweep(home)
     process = tied.spawn(cmd, cwd=TOOLS.parent, env={**os.environ, gpu_lock.ENV: str(os.getpid()), "PYTHONIOENCODING": "utf-8"},
                          start_new_session=os.name != "nt")
     try:
-        looked = 0
+        looked, asked, better = 0, time.monotonic(), getattr(a, "better", None)
         while process.poll() is None:
             time.sleep(POLL)
             why = "a waiting job" if waiters() else None
@@ -222,7 +316,12 @@ def draw(home, name, res, a):
                 give_back()
                 print(f"warm: stopped for {why} in {time.monotonic() - t:.1f} s", flush=True)
                 return why
-        return "failed" if process.returncode else "done"
+            if better and time.monotonic() - asked > 15:
+                if better():
+                    enough(home, process.pid).touch()
+                    better = None
+                asked = time.monotonic()
+        return {0: "done", PUT_ASIDE: "put aside"}.get(process.returncode, "failed")
     finally:
         if process.poll() is None:
             stop(process)
@@ -233,7 +332,7 @@ def main(argv=None):
     parser.add_argument("run", type=Path)
     parser.add_argument("--warm", nargs="*", default=[], metavar="A", help="chapter copies (default: every one), or full")
     parser.add_argument("--res", default="", choices=("", "4k", "both"))
-    parser.add_argument("--watch", action="store_true", help="wait for more chapters to pass their preflight")
+    parser.add_argument("--watch", action="store_true", help="wait for more chapters to be done")
     parser.add_argument("--idle", type=float, default=90, help="with --watch: leave after this many minutes with nothing to do")
     parser.add_argument("--obs-ok", action="store_true", help="draw while OBS records (it costs the recording frames)")
     a = parser.parse_args(argv)
@@ -248,36 +347,64 @@ def main(argv=None):
         raise ValueError("CLAUDE_EDIT_WIDE_KEYS=1: a chapter copy and the whole video have no key in common then")
     sizes = {"": [""], "4k": ["4k"], "both": ["", "4k"]}[a.res]
     done, told, last = {}, {}, time.monotonic()
-    while True:
+    first, own = {}, float("-inf")          # when a chapter was done for the first time; when our last drawing ended
+    drew, waited, summed = [0, 0.], 0., 0   # chapters and seconds of drawing; seconds of waiting for other work; chapters in the last sum
+
+    def total(why):
+        print(f"warm: {why}. {drew[0]} chapters drawn in {drew[1] / 60:.0f} min, {waited / 60:.0f} min of waiting for other work", flush=True)
+
+    def ready(tell=False, early=True):
+        """What could be drawn now, the first to draw first: done chapters, then the ones that wait for their review."""
         jobs = []
         for res in sizes:
             for name in targets(home, a.warm):
-                state, why = checked(home, name)
-                if why and told.get(name) != why:
+                at, state, why = drawable(home, name)
+                if tell and why and told.get(name) != why:
                     print(f"warm: {name} waits ({why})", flush=True)
-                told[name] = why
+                if tell:
+                    told[name] = why
+                # A chapter that is said to be done again after a last repair keeps its place: only what the repair changed is left of it.
+                at, rank = first.setdefault(name, at) if state else 0, 0
+                if not state and early and not res:     # one that was done before is nearly finished: before the others
+                    at, state, rank = 0 if name in first else 1, handed_in(home, name)[0], 1
                 if state and done.get((name, res)) != state:
-                    jobs.append((name, res, state))
-        for name, res, state in jobs:
-            last = time.monotonic()
-            while not take(f"warm {home.name} {name} (yields)", a.obs_ok):
+                    jobs.append((rank, sizes.index(res), at, name, res, state))
+        return sorted(jobs)
+
+    while True:
+        jobs = ready(tell=True)
+        for rank, _, _, name, res, state in jobs[:1]:
+            last, said = time.monotonic(), (float("-inf"), None)
+            a.better = (lambda: bool(ready(early=False))) if rank else None
+            while not take(f"warm {home.name} {name} (yields)", a.obs_ok, AGAIN if last - own < 1 else GRACE):
+                now, why = time.monotonic(), in_the_way(a.obs_ok)
+                if why and now - said[0] > (300 if why == said[1] else 60):     # two jobs that take turns are not news each time
+                    print(f"warm: {name} waits for {why}, {now - last:.0f} s so far, {len(jobs) - 1} more behind it", flush=True)
+                    said = now, why
                 time.sleep(2)
                 if time.monotonic() - last > a.idle * 60:
-                    print("warm: the machine stayed busy, leaving", flush=True)
+                    waited += time.monotonic() - last
+                    total("the machine stayed busy, leaving")
                     return 0
+            began = time.monotonic()
+            waited += max(0, began - last - GRACE)
             try:
                 result = draw(home, name, res, a)
             finally:
                 give_back()
-            last = time.monotonic()
+            last = own = time.monotonic()
+            drew = [drew[0] + (result == "done"), drew[1] + last - began]
             if result in ("done", "failed"):
                 done[name, res] = state     # a failed chapter is tried again when it changes, not in a loop
-            break                           # look again: chapters may have changed, and 1080p comes before 4K
+        # Then look again: chapters may have changed, and 1080p comes before 4K.
         if not jobs:
+            if drew[0] > summed:            # said here too: most watchers are ended from outside before they leave
+                total("nothing left to draw now")
+                summed = drew[0]
             if not a.watch:
                 return 0
             if time.monotonic() - last > a.idle * 60:
-                print("warm: nothing to do, leaving", flush=True)
+                total("nothing to do, leaving")
                 return 0
             time.sleep(5)
 
@@ -314,6 +441,55 @@ def still(project, art):
     return True
 
 
+def twin(w, folder):
+    """The working copy `w` once more, for one reel: what was planned, not what a writer has saved since. The clips are the same files."""
+    for path in w.iterdir():
+        if path.is_file():
+            shutil.copy2(path, folder / path.name)
+    for name in ("tools", "cards"):
+        shutil.copytree(w / name, folder / name)
+    (folder / "compositions").mkdir()
+    (folder / "assets").mkdir()
+    long_build.link(w / "writer-clips", folder / "writer-clips")
+    for path in (w / "assets").iterdir():
+        if path.is_dir():
+            long_build.link(path.resolve(), folder / "assets" / path.name)
+        else:
+            shutil.copy2(path, folder / "assets" / path.name)
+    own_folders(w, folder)
+
+
+def page_of(folder, scene):
+    return (folder / "compositions" / (scene + ".html")).read_text("utf8")
+
+
+def films(w):
+    """{scene: the clips its page shows}, of the build in `w`."""
+    writer = (w / ".writer.json").is_file()
+    plan = object_at(w / "tools/selection.json") if writer else {"slices": read(w / "tools/slices.json"), "clips": read(w / "tools/clips.json", [])}
+    pages = {s["id"]: (w / "compositions" / (s["id"] + ".html")).read_text("utf8") for s in plan["slices"]}
+    return {sid: [c["file"] for c in plan["clips"] if f'"{c["file"]}"' in html] for sid, html in pages.items()}
+
+
+def make_clips(project, w, files, raw, revisions, K):
+    """The clips one reel shows, in `w`. One the writer's own checks have cut already is taken from the chapter copy: make_clips.py
+    reads its bytes and its recipe again, and cuts it anew unless both are exactly what this build asks for. `revisions` are the ones
+    the hashes in `raw` were read at: a cut that has changed since is refused, not cut under the name of the old one."""
+    for rel in files:
+        for path in (project / rel, (project / rel).with_suffix(".json")):
+            dest = w / path.relative_to(project)
+            if path.is_file() and not dest.exists():
+                try:
+                    shutil.copyfile(path, dest)
+                except OSError:             # it is being made again right now
+                    dest.unlink(missing_ok=True)
+    made = subprocess.run([sys.executable, "-B", str(builder(w)), "--preview-files", *files], cwd=w, capture_output=True, text=True,
+                          env={**os.environ, "CLIP_SCALE": str(K), "CLAUDE_EDIT_RAW_HASHES": json.dumps(raw),
+                               "CLAUDE_EDIT_RAW_REVISIONS": json.dumps(revisions)})
+    if made.returncode:
+        raise ValueError("make_clips.py failed:\n" + (made.stdout + made.stderr)[-1200:])
+
+
 def workspace(project, folder):
     """A private copy to build and draw in: small files copied, artwork folders linked, clips made here."""
     for path in project.iterdir():
@@ -329,6 +505,14 @@ def workspace(project, folder):
             long_build.link(path, folder / "assets" / path.name)
         elif path.is_file() and path.stat().st_size <= long_build.SMALL:
             shutil.copy2(path, folder / "assets" / path.name)
+    own_folders(project, folder)
+
+
+def own_folders(project, folder):
+    """The folders a project added to its chapter are linked into a working copy of it: its tools read there, nothing is copied."""
+    for path in project.iterdir():
+        if path.is_dir() and not path.name.startswith(".") and path.name != "__pycache__" and not (folder / path.name).exists():
+            long_build.link(path.resolve(), folder / path.name)
 
 
 def encoder(path):
@@ -338,6 +522,11 @@ def encoder(path):
 
 
 def one(home, name, res):
+    pause = home / "slices/_warm" / f"pause-{os.getpid()}"
+    pause.parent.mkdir(parents=True, exist_ok=True)
+    os.environ.pop("CLAUDE_EDIT_RENDER_PAUSE", None)
+    if browser_budget.on():
+        os.environ["CLAUDE_EDIT_RENDER_PAUSE"] = str(pause)     # read by render_fast.mjs, before every frame
     import render_slices as r
     from long_cache import SliceCache
     project, K, began = home / name, {"": 1, "4k": 2}[res], time.time()
@@ -345,28 +534,35 @@ def one(home, name, res):
     store.mkdir(parents=True, exist_ok=True)
     cut_ok = approved(home)
     art = artwork(home, project, home / "slices/_warm")
-    raw = {}
+    raw, revisions = {}, {}
     if cut_ok:
         for src, file in RAW.items():
             path = home / "raw" / file
             if path.is_file():
-                raw[src] = known_hash(path, media_revision(path)) or sha(path)
+                rev = revisions[src] = media_revision(path)
+                raw[src] = known_hash(path, rev) or sha(path)
+                if media_revision(path) != rev:
+                    raise ValueError(f"raw/{file} changed while it was read")
     # Full priority, like the real render: at a lower one Windows keeps the browser on the slow cores, and it stands still
-    # as soon as those are busy. Giving way is a stop, not a crawl.
+    # as soon as those are busy. Giving way is standing still between two frames, not a crawl.
     unthrottle = qos_watch.start()
+    turn = Pace(pause, int(r.WORKERS) if r.WORKERS.isdigit() else 6, lambda what: print(f"warm {name}: {what}", flush=True))
     with tempfile.TemporaryDirectory(prefix=".worker-warm-", dir=home, ignore_cleanup_errors=True) as tmp:
         w = Path(tmp)
         try:
             workspace(project, w)
-            return _draw(r, SliceCache, home, project, w, store, K, res, cut_ok, art, raw, began)
+            turn.wait()
+            return _draw(r, SliceCache, home, project, w, store, K, res, cut_ok, art, raw, revisions, began, turn)
         finally:
+            turn.stop()
             unthrottle()
             long_build.unlink(w / "assets")
+            long_build.unlink(w)
 
 
-def plan(home, project, w, hashes, raw, cut_ok, K=0):
+def plan(home, project, w, hashes, raw, cut_ok):
     """Build the chapter in `w` and name each scene as the assembled video will. Returns (rows, {id: why it waits}, video.json).
-    K: also make the clips its designed scenes show, at that size."""
+    A key counts a clip by its recipe and the cut's bytes: no clip has to be made to know what there is to draw."""
     writer = project.name != "full"
     scope = ["--sections=" + ",".join(object_at(project / ".writer.json")["sections"])] if writer else []
     done = long_build.node(w, *scope)
@@ -383,19 +579,14 @@ def plan(home, project, w, hashes, raw, cut_ok, K=0):
     fps = long_keys.fps_of(home)
     pages = {s["id"]: (w / "compositions" / (s["id"] + ".html")).read_text("utf8") for s in rows}
     own = {s["id"]: [c for c in clips if f'"{c["file"]}"' in pages[s["id"]]] for s in rows}
-    need = sorted({c["file"] for s in rows if not s.get("ff") for c in own[s["id"]]})
-    if cut_ok and K and need:
-        revisions = {src: media_revision(home / "raw" / file) for src, file in RAW.items() if src in raw}
-        made = subprocess.run([sys.executable, "-B", str(builder(w)), "--preview-files", *need], cwd=w, capture_output=True, text=True,
-                              env={**os.environ, "CLIP_SCALE": str(K), "CLAUDE_EDIT_RAW_HASHES": json.dumps(raw),
-                                   "CLAUDE_EDIT_RAW_REVISIONS": json.dumps(revisions)})
-        if made.returncode:
-            raise ValueError("make_clips.py failed:\n" + (made.stdout + made.stderr)[-1200:])
     scene = long_build.reel_scene(rows)
     shell = None
     if scene:
+        built = {name: (w / name).read_bytes() for name in ("index.html", "tools/selection.json") if (w / name).is_file()}
         page = long_build.reel_page(w, scene)
         shell = long_keys.shell(page, home, project) if page else None
+        for name, data in built.items():    # make_clips.py asks for the page of the whole chapter
+            (w / name).write_bytes(data)
     # The reel build kept one scene's page. The keys read them all.
     for sid, html in pages.items():
         (w / "compositions" / (sid + ".html")).write_text(html, "utf8", newline="")
@@ -418,11 +609,11 @@ def plan(home, project, w, hashes, raw, cut_ok, K=0):
     return rows, left, cfg
 
 
-def _draw(r, SliceCache, home, project, w, store, K, res, cut_ok, art, raw, began):
+def _draw(r, SliceCache, home, project, w, store, K, res, cut_ok, art, raw, revisions, began, turn):
     hashes = {project.name + "/" + rel: row["sha256"] for rel, row in art.items()}
     # Drawn once at 4K, as render_slices.py does: the 1080p slices are cut from that, and the final finds it.
     D = 2 if r.DRAW_4K else K
-    rows, left, cfg = plan(home, project, w, hashes, raw, cut_ok, D)
+    rows, left, cfg = plan(home, project, w, hashes, raw, cut_ok)
     holds = read(w / "tools/holds.json", [])
     cache = SliceCache(store, K, 30, r.frames)
     cache.reels.mkdir(exist_ok=True)
@@ -452,32 +643,106 @@ def _draw(r, SliceCache, home, project, w, store, K, res, cut_ok, art, raw, bega
           + ("" if cut_ok else " (cut not approved: browser pictures only)"), flush=True)
     failed = []
 
-    def cut(jobs):
-        for s, base, win, place in jobs:
+    done = lambda: bool(drawable(home, project.name)[1])
+    early = not done()                      # its scenes may still change
+    aside = enough(home, os.getpid())
+    stopped = None
+
+    def why_not():
+        """Why nothing more of this chapter is begun, or None. Looked at between two reels."""
+        if done():
+            return None
+        if not early:
+            return "it changed, the rest waits until it is done again"
+        if aside.exists():
+            return "a done chapter comes first, the rest waits"
+        return None if handed_in(home, project.name)[0] else "it changed, the rest waits until it has passed its preflight again"
+
+    def cut(s, base, win, place):
+        """One finished slice. They are made beside the next reel; one at a time while somebody waits for stills."""
+        with (single if getattr(turn, "why", None) else contextlib.nullcontext()):
+            turn.wait()
             tmp = store / f"_warm-{s['key']}.mp4"
             ok, got, how, rc = r.make_slice(home, project, s, base, win, place, K, cfg, tmp, store / f"_warm-{s['id']}.log")
-            if ok and still(project, art):
-                cache.publish(tmp, s["mp4"], got)
-                (store / f"_warm-{s['id']}.log").unlink(missing_ok=True)
-            else:
-                failed.append(s["id"])
+        # Footage is read from the cut itself, which nobody else looks at again here.
+        same = not s.get("ff") or all(media_revision(home / "raw" / RAW[src])[:2] == rev[:2] for src, rev in revisions.items())
+        if ok and same and still(project, art):
+            cache.publish(tmp, s["mp4"], got)
+            (store / f"_warm-{s['id']}.log").unlink(missing_ok=True)
+        else:
+            failed.append(s["id"])
 
-    cut(ready)
+    cutter, single, cuts = ThreadPoolExecutor(CUTS), threading.Lock(), []
+    if not early:                           # what may still change gets the browser's part only
+        cuts += [cutter.submit(cut, *job) for job in ready]
     chunks, chunk = [], []
     for s in reel:
-        if chunk and sum(x["frames"] for x in chunk) + s["frames"] > REEL_FRAMES:
+        if chunk and sum(x["frames"] for x in chunk) + s["frames"] > (EARLY_FRAMES if early else REEL_FRAMES):
             chunks.append(chunk)
             chunk = []
         chunk.append(s)
-    for i, chunk in enumerate([*chunks, chunk] if chunk else chunks):
-        t, want = time.time(), sum(s["frames"] for s in chunk)
+    chunks += [chunk] if chunk else []
+    shown = films(w) if cut_ok and chunks else {}
+    size = "4k" if D == 2 else ""
+
+    def prepare(i):
+        """Reel i up to its first frame, in a working copy of its own: its clips, its page, HyperFrames started and waiting."""
+        ids = [s["id"] for s in chunks[i]]
+        files = sorted({file for sid in ids for file in shown.get(sid, ())})
+        if files:
+            make_clips(project, w, files, raw, revisions, D)
+        folder, waiting = Path(tempfile.mkdtemp(prefix=".worker-warm-", dir=home)), None
+        used.append(folder)
+        try:
+            twin(w, folder)
+        except OSError:
+            drop(folder)
+            raise
+        if getattr(r, "FAST", False) and r.HF_BIN.is_file():
+            waiting = r.Waiting(folder, ids, D, drawn.store / f"_warm-{uuid.uuid4().hex}.mp4", drawn.store / f"_warm-reel-{i % 2}.log")
+        return folder, waiting
+
+    def drop(folder):
+        long_build.unlink(folder / "assets")
+        long_build.unlink(folder)
+        shutil.rmtree(folder, ignore_errors=True)
+
+    def put_away(made):
+        """End a reel that is not needed any more and take its working copy away."""
+        try:
+            folder, waiting = made.result()
+        except (ValueError, OSError):
+            return
+        if waiting:
+            waiting.stop()
+        drop(folder)
+
+    def one_reel(i, chunk, folder, ahead):
+        t, want, gave = time.time(), sum(s["frames"] for s in chunk), turn.given()
         out, log = drawn.store / f"_warm-{uuid.uuid4().hex}.mp4", drawn.store / "_warm-reel.log"
-        rc = r.draw_reel(w, [s["id"] for s in chunk], out, "4k" if D == 2 else "", log)
+        rc = -1
+        if ahead:
+            rc = ahead.draw()
+            if not rc:
+                out = ahead.out
+            else:
+                print(f"warm reel {i + 1}: the one made ready stopped (rc {rc}, {ahead.log.name}); drawing it again", flush=True)
+                ahead.stop()
+        if rc:
+            rc = r.draw_reel(folder, [s["id"] for s in chunk], out, size, log)
         got = r.frames(out, D, 30)
         if rc or got not in (want, want + 1) or not still(project, art):
-            failed += [s["id"] for s in chunk]
+            failed.extend(s["id"] for s in chunk)
             print(f"warm reel {i + 1}: FAILED rc={rc}, {got}/{want} frames, or its artwork changed", flush=True)
-            continue
+            return
+        # Its page was built after the plan. The project's tools may read files that nobody watches here (../facts.json, a folder of
+        # the chapter's own): a picture is kept only under the name of the page it shows.
+        other = [s["id"] for s in chunk if page_of(folder, s["id"]) != page_of(w, s["id"])]
+        if other:
+            failed.extend(s["id"] for s in chunk)
+            print(f"warm reel {i + 1}: not kept, something its tools read changed since the plan: scene {', '.join(other)}", flush=True)
+            out.unlink(missing_ok=True)
+            return
         kept = drawn.reels / (hashlib.sha1(",".join(s["pg"]["pkey"] for s in chunk).encode()).hexdigest()[:16] + ".mp4")
         table, at = {}, 0
         for s in chunk:
@@ -489,11 +754,42 @@ def _draw(r, SliceCache, home, project, w, store, K, res, cut_ok, art, raw, bega
         drawn.save_index()
         # On a loaded machine HyperFrames' test of the graphics card can fail, and it then encodes in software without a word.
         soft = "" if "nvenc" in encoder(kept) else ", ENCODED IN SOFTWARE (HyperFrames did not get the graphics card's encoder)"
-        print(f"warm reel {i + 1}: {len(chunk)} scenes, {got} frames, {time.time() - t:.0f} s{soft}", flush=True)
-        if cut_ok:
-            cut([(s, r.page_base(kept, table[s["pg"]["pkey"]][1], D), s["pg"]["win"], s["pg"]["place"]) for s in chunk])
-    print(f"warm {project.name} {res or '1080p'}: done in {time.time() - began:.0f} s" + (f", failed: {', '.join(failed)}" if failed else ""), flush=True)
-    return 1 if failed else 0
+        gave = turn.given() - gave
+        print(f"warm reel {i + 1}: {len(chunk)} scenes, {got} frames, {time.time() - t:.0f} s"
+              + (f", {gave:.0f} s of it giving way" if gave >= 1 else "") + soft, flush=True)
+        if cut_ok and not early:
+            cuts.extend(cutter.submit(cut, s, r.page_base(kept, table[s["pg"]["pkey"]][1], D), s["pg"]["win"], s["pg"]["place"]) for s in chunk)
+
+    pool, made, used = ThreadPoolExecutor(1), {}, []
+    try:
+        for i, chunk in enumerate(chunks):
+            turn.wait()
+            if stopped := why_not():
+                break
+            if i not in made:
+                made[i] = pool.submit(prepare, i)
+            folder, ahead = made.pop(i).result()
+            if i + 1 < len(chunks):
+                made[i + 1] = pool.submit(prepare, i + 1)       # while this one draws
+            one_reel(i, chunk, folder, ahead)
+            pool.submit(drop, folder)
+    finally:
+        for left_over in made.values():
+            pool.submit(put_away, left_over)
+        cutter.shutdown()
+        pool.shutdown()
+        until = time.monotonic() + 3        # Windows keeps a folder until the last program that stood in it has ended
+        while (used := [folder for folder in used if folder.exists()]) and time.monotonic() < until:
+            time.sleep(.1)
+            for folder in used:
+                drop(folder)
+    for job in cuts:
+        job.result()                        # an error in one is an error here
+    if stopped:
+        print(f"warm {project.name} {res or '1080p'}: {stopped}", flush=True)
+    print(f"warm {project.name} {res or '1080p'}: done in {time.time() - began:.0f} s" + (f", {slow}" if (slow := turn.summary()) else "")
+          + (f", failed: {', '.join(failed)}" if failed else ""), flush=True)
+    return 1 if failed else PUT_ASIDE if stopped and aside.exists() else 0
 
 
 if __name__ == "__main__":

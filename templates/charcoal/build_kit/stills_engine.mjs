@@ -1,14 +1,16 @@
 // Contains short excerpts of HyperFrames 0.9.13 (Apache-2.0), changed in memory.
 // One warm browser of the still taker (stills.py -> stills_server.mjs -> this, one process per browser).
 // Every picture is made by HyperFrames' own `snapshot` code: its bundler, page opening, exact seek, video-frame
-// injection and screenshot. Six small in-memory patches, pinned to a hash of the whole package, only let it
+// injection and screenshot. Seven small in-memory patches, pinned to a hash of the whole package, only let it
 //   1. take a page with fewer scene hosts, 2. borrow a browser that is already open, 3. keep decoded clip frames,
 //   4. keep what it read about each clip, 5. look for self-closed media tags in the smaller page,
-//   6. write its lossless PNG with the faster setting.
+//   6. write its lossless PNG with the faster setting, 7. (CLAUDE_EDIT_STILLS_LEAN) read clip frames with fewer decoder
+//   threads, fast compression and fewer program starts.
 // Nothing under node_modules or in the project is written. A page is opened fresh for every job, so an edited scene,
 // picture or clip is always read again; whatever changed while the job ran is reported and the job is done over.
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import * as modules from 'node:module';
 import {createHash,randomUUID} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
@@ -20,6 +22,7 @@ export const PIN='45e5cbc85fb153a255db28db082a5a11b1fa3974acb67861f60ceaa1b47abf
 const sha=x=>createHash('sha256').update(x).digest('hex');
 export const fingerprint=()=>sha(fs.readdirSync(dist).filter(n=>n.endsWith('.js')).sort().map(n=>n+' '+sha(fs.readFileSync(path.join(dist,n)))+'\n').join(''));
 
+const LEAN=process.env.CLAUDE_EDIT_STILLS_LEAN!=='0';
 function swap(source,from,to){
  if(source.split(from).length!==2)throw Error('changed snapshot implementation');
  return source.replace(from,()=>to);
@@ -39,7 +42,20 @@ const edits=()=>new Map([
   s=swap(s,'function probeHeldVideo(path, cache, ffprobe = findFFprobe()) {','function probeHeldVideo(path, cache, ffprobe = findFFprobe()) {\n  if (cache.edit && !cache.get(path)) cache.set(path, cache.edit(path, () => probeHeldVideo(path, new Map(), ffprobe)));');
   s=swap(s,'const frameBank = createFrameBank({','const frameBank = opts.edit ? opts.edit.bank(createFrameBank, shouldUseVp9AlphaDecoder) : createFrameBank({');
   s=swap(s,'page.screenshot({ type: "png", omitBackground: true })','page.screenshot({ type: "png", omitBackground: true, optimizeForSpeed: true })');
-  return s+'\nexport {createFrameBank as editFrameBank, extractVideoFrameToBuffer as editOneFrame};\n';
+  if(LEAN){
+   // One frame needs one or two decoder threads: with ffmpeg's default, a 4K clip decodes some twenty frames ahead and throws them away.
+   // The frame is lossless either way, so save it with the fast setting. Measured: 1189 -> 394 ms of processor time a frame, same pixels.
+   s=swap(s,'args.push("-ss", String(start), "-i", videoPath, "-map", "0:v:0", "-vf", filters.join(","));','args.push("-threads", "2", "-ss", String(start), "-i", videoPath, "-map", "0:v:0", "-vf", filters.join(","));');
+   s=swap(s,'args.push("-q:v", "2", "-y", join(tmp, "%d.png"));','args.push("-q:v", "2", "-compression_level", "1", "-y", join(tmp, "%d.png"));');
+   s=swap(s,'if (seek.seek !== void 0) args.push("-ss", String(seek.seek));','args.push("-threads", "2");\n      if (seek.seek !== void 0) args.push("-ss", String(seek.seek));');
+   s=swap(s,'args.push("-frames:v", "1", "-q:v", "2", "-y", outPath);','args.push("-frames:v", "1", "-q:v", "2", "-compression_level", "1", "-y", outPath);');
+   s=swap(s,'let result = await runFfmpegOnce(ffmpegPath, passArgs(toneMap), timeoutMs);','let result = await (globalThis.__editFfmpeg ?? runFfmpegOnce)(ffmpegPath, passArgs(toneMap), timeoutMs);');
+   s=swap(s,'let result = await runFfmpegOnce(ffmpegPath, frameArgs(toneMap), FFMPEG_EXTRACT_TIMEOUT_MS);','let result = await (globalThis.__editFfmpeg ?? runFfmpegOnce)(ffmpegPath, frameArgs(toneMap), FFMPEG_EXTRACT_TIMEOUT_MS);');
+   // a planned frame is read when its still comes up, one start each: his face track always was. Read all of the job's now, together.
+   s=swap(s,'const start = () => run ??= deps.decode(path, group).catch(() => void 0);','const start = () => run ??= deps.decode(path, group).catch(() => void 0);\n        if (deps.eager) start();');
+   s=swap(s,'const metadata = findFFprobe() ? await extractMediaMetadata(videoPath) : null;','const metadata = findFFprobe() ? await (globalThis.__editMeta ?? extractMediaMetadata)(videoPath) : null;');
+  }
+  return s+'\nexport {createFrameBank as editFrameBank, extractVideoFrameToBuffer as editOneFrame, probeSeekLanding as editLanding, runFfmpegOnce as editRun, parseProbe as editProbe};\n';
  }],
  ['chunk-N2SXD5EG.js',s=>swap(s,'const entryHtml = readTextFile(indexPath);','const entryHtml = options?.editEntry ?? readTextFile(indexPath);')],
 ]);
@@ -57,15 +73,16 @@ let snap,cap,bundle,run,ffprobe,ffmpeg,launch;
 // Failed reads are never kept: the next still asks again.
 const kept=(max,bad)=>{const m=new ByFile(max),put=m.set.bind(m);m.set=(k,v)=>{put(k,v);const drop=()=>{if(m.map.get(k)?.value===v)m.map.delete(k)};Promise.resolve(v?.data??v).then(x=>{if(bad(x))drop()},drop);return m};return m};
 const streams=kept(4000,x=>!x),landings=kept(20000,x=>x===null),held=kept(4000,x=>!(x?.width>0)),packets=kept(200,x=>!x),plans=kept(20000,x=>x===undefined);
-held.edit=(file,make)=>fact(file,'size',v=>v?.width>0,make);
+held.edit=(file,make)=>LEAN?about(file).then(v=>{const r=snap.editProbe(v);return r.width>0?r:make()},make):fact(file,'size',v=>v?.width>0,make);
 const cacheDir=process.env.CLAUDE_EDIT_STILLS_CACHE;
 const tools=()=>[PIN,ffmpeg,idOf(ffmpeg),ffprobe,idOf(ffprobe)];
 function write(at,data){const tmp=at+'.'+randomUUID()+'.tmp';try{fs.writeFileSync(tmp,data);fs.renameSync(tmp,at)}catch{fs.rmSync(tmp,{force:true})}}
 // Small facts about a clip, shared by all browsers. Named by what the file holds; kept only when good and the file stayed as it was.
+const named=file=>LEAN?path.extname(file).toLowerCase()+fs.statSync(file).dev:file;   // the file's id says which file it is
 async function fact(file,what,good,make){
  const id=idOf(file);
  if(!cacheDir||!id)return make();
- const at=path.join(cacheDir,sha(JSON.stringify([...tools(),file,id,what])).slice(0,40)+'.json');
+ const at=path.join(cacheDir,sha(JSON.stringify([...tools(),named(file),id,what])).slice(0,40)+'.json');
  try{const v=JSON.parse(fs.readFileSync(at,'utf8'));if(good(v)){fs.utimes(at,new Date(),new Date(),()=>{});return v}}catch{}
  const v=await make();
  if(good(v)&&idOf(file)===id)write(at,JSON.stringify(v));
@@ -76,13 +93,58 @@ async function fact(file,what,good,make){
 // It only uses the packets around the moment: the frame, the one before, the last three keyframes and, when those do not
 // land, the last packet 5 s back with its keyframe. So give it that part of the same ffprobe list, and the whole list
 // whenever the part could be short of any of those.
-const WINDOW=40,KEYS=5;
-async function windowed(file,time){
- const from=Math.max(0,Math.floor(time-WINDOW));
+const WINDOW=40,KEYS=5,BLOCK=30,SHORT=60;
+const probe=async(file,...ask)=>JSON.parse((await run(ffprobe,['-v','error','-select_streams','v:0',...ask,'-of','json','--',file],{timeoutMs:30000,maxBufferBytes:32*1024*1024})).stdout);
+// What the search below asks about a clip, asked once and shared by all browsers: its clock, its packet list (whole for a short
+// clip, in half-minute blocks for a long one) and where ffmpeg lands for a keyframe. Each stays its own unchanged question.
+// One start answers all of it for a short clip: streams, length and packets (a long clip gets its first minute here).
+const parts=kept(400,x=>!x);
+const once=(file,name,good,make)=>{const key=`${file}\0${name}`;let v=parts.get(key);if(!v){v=fact(file,name,good,make);parts.set(key,v)}return v};
+const about=file=>once(file,'about',v=>v?.streams?.length>0,()=>probe(file,'-read_intervals','%'+(SHORT+2),'-show_format','-show_streams','-show_entries','packet=pts,dts,flags'));
+const clock=file=>about(file);
+const part=(file,name,make)=>once(file,'packets '+name,v=>v?.packets?.length>0,make);
+const shared={streams:{get:clock,set(){}},landings:{get:key=>{let v=landings.get(key);if(!v){const [file,seek]=key.split('\0');v=fact(file,['land',seek],Number.isFinite,()=>landing([file,Number(seek)],()=>snap.editLanding(ffmpeg,file,Number(seek))));landings.set(key,v)}return v},set(){}}};
+// ---- one start for many. Starting a program costs more here than what it does: on Windows every start is scanned by its Security and gets a
+// console host (measured: about 700 starts for 96 stills, and more processor time around them than in the frames). So what is asked for within
+// a few ms goes into one ffmpeg: one input and one output each, with the very arguments HyperFrames wrote. If that ffmpeg
+// reports anything, each is asked again by itself, as before.
+function bundled(merge,most=12,lanes=1,gather=20){
+ let wait=[],busy=0,timer=null;
+ const go=()=>{clearTimeout(timer);timer=null;
+  while(wait.length&&busy<lanes){const lot=wait.splice(0,most);busy++;merge(lot).catch(()=>lot.map(()=>null)).then(async r=>{busy--;go();
+   await Promise.all(lot.map(async(x,i)=>x.done(r[i]??await x.alone())))})}};
+ return (item,alone)=>new Promise(done=>{wait.push({item,alone:()=>alone().catch(()=>null),done});if(!timer&&busy<lanes)timer=setTimeout(go,gather)});
+}
+const readFrames=bundled(async lot=>{
+ if(lot.length<2)return lot.map(()=>null);
+ const ins=[],outs=[];
+ for(const [n,{item:{args}}] of lot.entries()){const at=args.indexOf('-map');ins.push(...args.slice(3,at));outs.push('-map',`${n}:v:0`,...args.slice(at+2))}
+ const got=await snap.editRun(ffmpeg,['-hide_banner','-loglevel','error',...ins,...outs],Math.max(...lot.map(x=>x.item.ms)));
+ return lot.map(()=>got.code===0&&!got.stderr?got:null);
+});
+const together=(program,args,ms)=>program===ffmpeg&&args.slice(0,3).join()==='-hide_banner,-loglevel,error'&&args.filter(a=>a==='-i').length===1&&args[args.indexOf('-map')+1]==='0:v:0'
+ ?readFrames({args,ms},()=>snap.editRun(program,args,ms)):snap.editRun(program,args,ms);
+const landing=bundled(async lot=>{
+ if(lot.length<2)return lot.map(()=>null);
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hf-landings-'));
+ try{
+  const got=await snap.editRun(ffmpeg,['-v','error','-y',...lot.flatMap(({item:[file,seek]})=>['-copyts','-noaccurate_seek','-ss',String(seek),'-i',file]),
+   ...lot.flatMap((_,n)=>['-map',`${n}:v:0`,'-c','copy','-frames:v','1','-f','framecrc',path.join(dir,n+'.txt')])],30000);
+  if(got.code!==0||got.stderr)return lot.map(()=>null);
+  return lot.map((_,n)=>{const t=fs.readFileSync(path.join(dir,n+'.txt'),'utf8'),base=/^#tb 0: (\d+)\/(\d+)/m.exec(t),row=/^0,\s*-?\d+,\s*(-?\d+),/m.exec(t);return base&&row?Number(row[1])*Number(base[1])/Number(base[2]):null});
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+},24);
+async function lean(file,time){
+ const info=await clock(file),length=Number(info?.format?.duration);
+ if(!(length>0))return null;
+ if(length<=SHORT)return info.packets?.length?info:null;
+ return windowed(file,time,true);
+}
+async function windowed(file,time,block=false){
+ const n=Math.floor(time/BLOCK)*BLOCK,from=Math.max(0,Math.floor(block?n-WINDOW:time-WINDOW)),to=block?n+BLOCK+2:Math.ceil(time)+2;
  if(from<=0)return null;
- const {stdout}=await run(ffprobe,['-v','error','-select_streams','v:0','-read_intervals',`${from}%${Math.ceil(time)+2}`,
-  '-show_entries','packet=pts,dts,flags:stream=time_base,start_pts:format=start_time','-of','json','--',file],{timeoutMs:30000,maxBufferBytes:32*1024*1024});
- const data=JSON.parse(stdout),s=data.streams?.[0],[a,b]=String(s?.time_base).split('/').map(Number),tb=a/b;
+ const ask=()=>probe(file,'-read_intervals',`${from}%${to}`,'-show_entries','packet=pts,dts,flags:stream=time_base,start_pts:format=start_time');
+ const data=await (block?part(file,`${from}%${to}`,ask):ask()),s=data.streams?.[0],[a,b]=String(s?.time_base).split('/').map(Number),tb=a/b;
  if(!(tb>0)||!Array.isArray(data.packets)||typeof s.start_pts!=='number')return null;
  const at=p=>(p.pts-s.start_pts)*tb;
  if(!data.packets.every(p=>typeof p.pts==='number'))return null;
@@ -97,8 +159,8 @@ export async function plan(file,time,hold){
  const known=plans.get(key);
  if(known)return known;
  const p=fact(file,['seek',time,hold],v=>Number.isFinite(v?.seek)&&Number.isFinite(v?.select),async()=>{
-  const part=await windowed(file,time).catch(()=>null);
-  const cache={streams,landings,packets:part?{get:()=>({end:Infinity,data:Promise.resolve(part)})}:packets};
+  const part=await (LEAN?lean(file,time):windowed(file,time)).catch(()=>null);
+  const cache={...(LEAN?shared:{streams,landings}),packets:part?{get:()=>({end:Infinity,data:Promise.resolve(part)})}:packets};
   return snap.probeContainingSourceFrameSeek(file,time,hold,{cache,horizon:time});
  });
  plans.set(key,p);
@@ -107,7 +169,7 @@ export async function plan(file,time,hold){
 export const planWhole=(file,time,hold,cache,horizon=time)=>snap.probeContainingSourceFrameSeek(file,time,hold,{cache,horizon}); // tests
 
 const flying=new Map();
-const frameFile=(file,f,alpha)=>path.join(cacheDir,sha(JSON.stringify([...tools(),file,idOf(file),f.seek,f.select,f.displayedPixels,alpha])).slice(0,40)+'.png');
+const frameFile=(file,f,alpha)=>path.join(cacheDir,sha(JSON.stringify([...tools(),named(file),idOf(file),f.seek,f.select,f.displayedPixels,alpha])).slice(0,40)+'.png');
 const readPng=file=>{try{const b=fs.readFileSync(file);if(b.length>8&&b.subarray(-8,-4).toString('latin1')==='IEND'){fs.utimes(file,new Date(),new Date(),()=>{});return b}}catch{}return null};
 export async function decode(file,frames,alphaOf){
  const alpha=await alphaOf(file),out=[],todo=[];
@@ -136,7 +198,7 @@ export async function decode(file,frames,alphaOf){
 // Its own function, asked once per file, moment and size; an error or an empty answer goes back to HyperFrames, which asks again and warns.
 async function single(file,want,alphaOf){
  const alpha=await alphaOf(file),id=idOf(file);
- const name=()=>path.join(cacheDir,sha(JSON.stringify([...tools(),file,idOf(file),'one',want.time.toFixed(6),want.holdLastFrame,want.displayedPixels,alpha])).slice(0,40)+'.png');
+ const name=()=>path.join(cacheDir,sha(JSON.stringify([...tools(),named(file),idOf(file),'one',want.time.toFixed(6),want.holdLastFrame,want.displayedPixels,alpha])).slice(0,40)+'.png');
  const at=cacheDir&&id&&name();
  if(!at)return undefined;
  const had=readPng(at);if(had)return had;
@@ -177,6 +239,17 @@ async function lease(wanted,html,watch){
 // The scene hosts the Charcoal builder writes, as in layout_gate.py.
 export const HOST=/<div id="([\w.-]+)" class="scene" data-composition-id="\1" data-composition-src="compositions\/\1\.html" [^>]*><\/div>/g;
 
+// The page on the film's clock (stills_server.mjs `filmed`): every host starts on its first whole frame.
+export function onFilm(entry,clock){
+ const at=new Map(clock.map(h=>[h.id,h]));
+ entry=entry.replace(HOST,(m,id)=>{const h=at.get(id);return h?m.replace(/data-start="[\d.]+"/,`data-start="${h.start}"`).replace(/data-duration="[\d.]+"/,`data-duration="${h.length}"`):m});
+ // the video's own clock was rounded to its end: up to half a millisecond off, enough to miss a cut of his window
+ entry=entry.replace(/(main\.fromTo\(clock, \{ t: 0 \}, \{ t: )[\d.]+(, duration: ([\d.]+),)/,'$1$3$2');
+ // a window placed for a scene stands there from its first frame (build.mjs `before`), also when rounding wrote it a hair later
+ const starts=clock.filter(h=>!h.moves).map(h=>h.start);
+ return entry.replace(/^(\s*tl\.set\("#facewin", \{.*\}, )([\d.]+)(\);)$/gm,(m,a,t,z)=>{const s=starts.find(s=>t>s&&t-s<=1e-3);return s===undefined?m:a+s+z});
+}
+
 export async function shoot(job){
  const t0=performance.now(),project=job.project,seen=new Map(),errors=[],failed=[];
  const note=file=>{if(!seen.has(file))seen.set(file,idOf(file))};
@@ -184,12 +257,13 @@ export async function shoot(job){
  note(index);
  if(seen.get(index)!==job.index)return {changed:'index.html'};
  let entry=fs.readFileSync(index,'utf8');
+ if(job.clock)entry=onFilm(entry,job.clock);
  if(job.mount){const keep=new Set(job.mount);entry=entry.replace(HOST,(m,id)=>keep.has(id)?m:'')}
  // Start on the clips while the page opens. A wrong guess costs nothing but the decode.
  const wants=job.clips||[],alphas=new Map();
- const alphaOf=file=>{if(!alphas.has(file))alphas.set(file,fact(file,'alpha',v=>typeof v==='boolean',()=>engine.extractMediaMetadata(file).then(m=>m.hasAlpha&&m.videoCodec==='vp9')).catch(()=>false));return alphas.get(file)};
+ const alphaOf=file=>{if(!alphas.has(file))alphas.set(file,fact(file,'alpha',v=>typeof v==='boolean',()=>(globalThis.__editMeta??engine.extractMediaMetadata)(file).then(m=>m.hasAlpha&&m.videoCodec==='vp9')).catch(()=>false));return alphas.get(file)};
  const makeBank=(create,alpha)=>{
-  const bank=create({probe:plan,decode:(file,frames)=>{note(file);return decode(file,frames,alpha)}});
+  const bank=create({eager:LEAN,probe:plan,decode:(file,frames)=>{note(file);return decode(file,frames,alpha)}});
   return {stats:bank.stats,plan:(...a)=>bank.plan(...a),take:async(file,want)=>{note(file);return await bank.take(file,want)??single(file,want,alpha)}};
  };
  const ahead=Promise.all(wants.map(async w=>{try{
@@ -232,6 +306,8 @@ export async function load(){
  launch=await from('chunk-7WSL3PT3.js');
  const tools=await from('chunk-RWQEWEOV.js');
  ffprobe=tools.findFFprobe();ffmpeg=tools.findFFmpeg();
+ if(LEAN)globalThis.__editFfmpeg=together;
+ if(LEAN)globalThis.__editMeta=file=>fact(file,'meta',v=>v?.width>0,()=>engine.extractMediaMetadata(file));
  if(!ffprobe||!ffmpeg)throw Error('ffmpeg or ffprobe is missing');
 }
 

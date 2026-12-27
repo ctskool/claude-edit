@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from paths import project_root
 ROOT = project_root()
 sys.path[:0] = [str(HERE), str(ROOT / "tools" / "beat_render"), str(ROOT / "tools")]
+import ahead
 import clicks
 import look_player
 import review
@@ -105,6 +106,7 @@ def status(project, picture_sha):
 
 def start(project, picture_sha=None, spec=None, *, expected_sound=None, expected_mix=None):
     """Starts the final in its own process, unless one is already running or done for this picture, or the sound is not ready (then it says so and waits)."""
+    ahead.refuse(project, "a final")
     if review.kind_of(project) == "longform":
         raise ValueError("a long-form final is render_slices.py work/<id> --rev final --res 4k (templates/charcoal/CARD.md), not autofinal")
     if picture_sha is None:

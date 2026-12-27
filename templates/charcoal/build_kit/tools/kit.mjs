@@ -55,6 +55,10 @@ export const at = (phrase, after = 0) => {
 export const joinNear = (t) => onJoin(JOINS.slice().sort((p, q) => Math.abs(p - t) - Math.abs(q - t))[0]);
 export const r = (n) => Math.round(n * 10) / 10;
 export const r3 = (n) => Math.round(n * 1000) / 1000;
+// When something in a scene changes in ONE frame, its time is onFrame(T, a, t): a = the scene's start, t = the second in the cut.
+// swap() below does it for whatever appears or goes (a held picture over his recording, a cover). The renderer's first frame of a scene is the next whole
+// one after its start; counted from anywhere else the switch comes a frame early or late and the picture under it flashes.
+export const onFrame = (T, a, t) => Math.max(0, r3(T(a) + (Math.round(mapT(t) * 30) - Math.ceil(mapT(a) * 30 - 1e-4)) / 30 - 0.005));
 
 // ---------- shared look ----------
 export const FONTS = `
@@ -124,6 +128,7 @@ export function put(file, text) {
 export const scenes = [];
 export function scene(id, start, end, { css = "", html, tl, wrap = "left:96px;top:0;width:1060px;height:1080px", exit: doExit = true }) {
   const T = (g) => r3(mapT(g) - mapT(start)); // a second of the video (original time) -> this scene's clock today
+  T.start = start;                            // for swap()
   const body = typeof html === "function" ? html(T) : html;
   const code = tl(T);
   const exit = doExit && end < END0 - 0.001 ? `\n    tl.fromTo("#${id}-wrap", { opacity: 1, filter: "blur(0px)" }, { opacity: 0, filter: "${OUT}", duration: 0.22, ease: "power2.in", immediateRender: false }, ${r3(mapT(end) - mapT(start) - 0.26)});` : "";
@@ -154,6 +159,15 @@ export const show = (sel, at, d = 0.12) => `    tl.fromTo("${sel}", { opacity: 0
 export const slideIn = (sel, at) => `    tl.fromTo("${sel}", { opacity: 0, x: -14 }, { opacity: 1, x: 0, duration: 0.24, ease: "power3.out" }, ${r3(at)});`;
 export const type = (sel, at, per = 0.04) => `    tl.fromTo("${sel}", { opacity: 0 }, { opacity: 1, duration: 0.01, ease: "none", stagger: ${per} }, ${r3(at)});`;
 export const blink = (sel, on, off) => `    tl.fromTo("${sel}", { opacity: 0 }, { opacity: 1, duration: 0.01, ease: "none" }, ${r3(on)});\n    tl.fromTo("${sel}", { opacity: 1 }, { opacity: 0, duration: 0.01, ease: "none", immediateRender: false }, ${r3(off)});`;
+
+// swap(T, sel, on, off): there from second `on` of the cut to second `off`, switched on the film's own whole frames (onFrame).
+// Without `off` it stays. An `on` at or before the scene's start: there from the first frame.
+export const swap = (T, sel, on, off) => {
+  const t = onFrame(T, T.start, on), z = off === undefined ? Infinity : onFrame(T, T.start, off);
+  if (!(z > t)) throw new Error(`swap ${sel}: on at ${on}, off at ${off}: give two seconds of the cut, at least a frame apart, inside the scene`);
+  const cut = (v, w, s, more = "") => `    tl.fromTo("${sel}", { opacity: ${v} }, { opacity: ${w}, duration: 0.001, ease: "none"${more} }, ${s});`;
+  return [cut(t ? 0 : 1, 1, t), ...(z < Infinity ? [cut(1, 0, z, ", immediateRender: false")] : [])].join("\n");
+};
 
 // The real docs page in a card, with an excerpt lifted out of it and highlights swept over measured sentences.
 export function docs(id, pullId, { cardX = 475, cardY = 70, cardW = 640, cardH = 820, headY = 250, exY = 316, withHeading, Z = 2.3, tag, site }) {
@@ -331,7 +345,7 @@ export function screenCard(id, start, end, { src = "screen", crop = CROP.chrome,
 //   face:  his window. Left out, it stays where it is, or takes the first corner clear of the part in both views.
 //   sides: false when the page is narrower than the frame and its left and right edges are not plain background (they are
 //          carried on to the frame's edge, as a browser window does); it then stands on near-black.
-export const WINDOW = { stag: [1400, 372, 472, 590], pipT: [1512, 48, 360, 450], pip: [1512, 582, 360, 450], pipL: [48, 582, 360, 450], inset: [1424, 500, 400, 500], cell: [1428, 411, 444, 555], mid: [1428, 305, 444, 555], right: [1344, 206, 480, 600], corner: [1566, 538, 258, 322], left: [96, 206, 480, 600] };
+export const WINDOW = { stag: [1400, 372, 472, 590], pipT: [1512, 48, 360, 450], pip: [1512, 582, 360, 450], pipL: [48, 582, 360, 450], inset: [1424, 500, 400, 500], cell: [1428, 411, 444, 555], mid: [1428, 305, 444, 555], right: [1344, 206, 480, 600], corner: [1566, 538, 258, 322], cornerUp: [1566, 488, 258, 322], left: [96, 206, 480, 600] };
 export function imageSize(file) {
   const b = fs.readFileSync(file);
   if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return [b.readUInt32BE(16), b.readUInt32BE(20)];
@@ -492,7 +506,7 @@ export function cardFootage(id, a, { src = "screen", crop, page, x, y, w, h, r =
 // Two base shots with hard cuts, no moves: his camera full frame, and his screen full frame with his face in a corner.
 export const FULLW = "left:0;top:0;width:1920px;height:1080px";
 export const SCR = [121, 68, 3598, 2024];          // a 16:9 window of the recorded screen: fills the frame, no bands
-export const SCR_R = [242, 68, 3598, 2024];        // the same, kept flush to the right edge (the tweak bar lives there)
+export const SCR_R = [242, 68, 3598, 2024];        // the same, kept flush to the right edge (the tweak bar lives there; so does a browser's scrollbar: then end it before that)
 // screenFull: the screen fills the frame (1920 wide, 4 px bands top and bottom on near-black). crop is static.
 export function screenFull(id, start, end, { crop = SCR } = {}) {
   const h = Math.round(1920 * crop[3] / crop[2] / 2) * 2, y = Math.round((1080 - h) / 2);

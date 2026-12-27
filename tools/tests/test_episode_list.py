@@ -154,7 +154,8 @@ def test_window_leaving_with_a_new_graphic_is_fine(film):
 
 @pytest.mark.parametrize("at,stops", [(7.0, 1), (5.05, 0), (9.95, 0), (9.8, 1)])
 def test_window_going_off_inside_a_scene_stops(film, capsys, at, stops):
-    film.scene("page", 5, place="right")
+    film.words[4.5] = "Word."
+    film.scene("page", 5, place="right", say="Word.")       # every cut falls between two sentences: only the place in the scene counts
     film.faces.append({"t": at, "place": "off"})
     rest(film).scene("end", 3).write()
     assert el.main([str(film.home)]) == stops
@@ -307,3 +308,164 @@ def test_chapter_copy_reads_the_window_from_its_own_page(tmp_path):
         data = el.load(full)
         assert [f["place"] for f in data["faces"]] == ["right", "corner", "off"]
         assert len(el.look(data)[0]) == stops, change
+
+
+@pytest.mark.parametrize("said, to, why, stops", [
+    ("word", "pip", None, 1), ("end.", "pip", None, 0), ('end."', "pip", None, 0),   # inside a sentence, after one, after a quoted one
+    ("word", "corner2", None, 0), ("word", "pip", "he points there", 0)])            # the same side is no jump (below); a reason is given
+def test_window_jumping_from_left_to_right_inside_a_sentence_stops(film, said, to, why, stops):
+    home = film.part("Demo").scene("a", 5, place="left" if to == "pip" else "pip", say=said).scene("b", 5, place=to).write()
+    if why:
+        film.faces[-1]["why"] = why
+        save(home / "full/faces.json", film.faces)
+    save(home / "full/tools/build.mjs", 'const PLACE = { left: "{ x: 48, y: 582, scale: 0.75 }", pip: "{ x: 1512, y: 582, scale: 0.75 }", '
+                                        'corner2: "{ x: 1566, y: 538, scale: 0.5375 }" };')
+    found = [f for f in el.look(el.load(home / "full"))[0] if "jumps from" in f["text"]]
+    assert len(found) == stops
+    assert all(f["t"] == film.t - 5 and "from left to right" in f["text"] for f in found), found
+
+
+@pytest.mark.parametrize("places,named", [(["pip", "left", "pip"], ["HOLD"]), (["off", "left", "pip"], ["HOLD"]), (["pip", "left", "off"], ["HOLD"]),
+                                          (["pip", "pipT", "pip"], ["MOVES"]), (["off", "left", "off"], [])])
+@pytest.mark.parametrize("seconds", [1.7, 3.3])
+def test_one_side_held_for_a_moment_beside_a_jump_is_named_once(film, places, named, seconds):
+    film.part("Demo")
+    for i, (place, length) in enumerate(zip(places, (9, seconds, 9))):
+        film.scene(f"s{i}", length, place=place, html=f"<b>{i}</b>")
+    home = rest(film).scene("end", 3).write()
+    save(home / "full/tools/build.mjs", 'const PLACE = { left: "{ x: 48, y: 582, scale: 0.75 }", pip: "{ x: 1512, y: 582, scale: 0.75 }", pipT: "{ x: 1512, y: 48, scale: 0.75 }" };')
+    rows = el.window_lines(el.load(home / "full"))
+    if seconds >= el.BRIEF:             # no HOLD any more, only the quick change after it, if there is one
+        named = ["MOVES"] if "off" not in places[1:] else []
+    assert [r["rule"] for r in rows] == named
+    assert all("s1" in r["scenes"] and len(r["frames"]) == 4 for r in rows if r["rule"] == "HOLD")
+    assert all(r["ask"] for r in rows) == (seconds < el.BRIEF or places[1:] != ["pipT", "pip"])     # up and down on one side after a while: listed, not asked
+
+
+def test_what_stood_before_a_chapter_is_not_known(film):
+    film.scene("s1", 2, place="left", html="<b>1</b>").scene("s2", 9, place="off", html="<b>2</b>")
+    data = el.load(rest(film).write() / "full")
+    late = lambda t: {**data, "scenes": [dict(s, a=s["a"] + 50, b=s["b"] + 50) for s in data["scenes"]], "side": {"left": "left", "right": "right"},
+                      "faces": [{"t": 0, "place": "right"}, {"t": t, "place": "left"}, {"t": t + 2, "place": "off"}]}
+    assert not [r for t in (50.001, 50.5) for r in el.window_lines(late(t)) if r["rule"] == "HOLD"]
+
+
+PLACES = 'const PLACE = { left: "{ x: 48, y: 582, scale: 0.75 }", pip: "{ x: 1512, y: 582, scale: 0.75 }", pipT: "{ x: 1512, y: 48, scale: 0.75 }", corner: "{ x: 1566, y: 538, scale: 0.5375 }" };'
+
+
+def cut(film, before, after, was="pip", now="off", why=None, kind="page", at=0, **more):
+    """Two scenes that meet at 10 s, with these words on both sides of the cut: [(seconds from the cut, word)]. Its STOPs."""
+    film.scene("a", 5, place=was).scene("b", 5, kind, place=now, html="<b>new</b>", **more)
+    film.words = {0.0: "Begin.", **{round(10 + t, 2): w for t, w in before + after}, 19.0: "End."}
+    film.faces[-1].update({"t": 10 + at, **({"why": why} if why else {})})
+    home = film.write()
+    save(home / "full/tools/build.mjs", PLACES)
+    return el.look(el.load(home / "full"))[0]
+
+
+def spoken(text, gap=0.0):
+    """Words of 0.4 s back to back up to the cut, or up to `gap` before it."""
+    words = text.split()
+    return [(round((i - len(words)) * .4 - gap, 2), w) for i, w in enumerate(words)]
+
+
+NEXT = [(0.0, "goes"), (.4, "on"), (.8, "here."), (1.2, "Next"), (1.6, "one")]
+
+
+@pytest.mark.parametrize("said,gap,stops", [
+    ("One. This is a longer sentence", 0, 1), ("One. This is a longer sentence,", 0, 1), ("One. This is a sentence.", 0, 0),
+    ("One. This is a longer sentence", .6, 0), ("One. the second looks, uh.", 1.2, 1), ("One. the second looks. Um,", 1.2, 0),
+    ("One. So,", 0, 0), ("One. But, um,", 0, 0), ("One. So you", 0, 1)])
+@pytest.mark.parametrize("was,now", [("pip", "pipT"), ("pipT", "corner"), ("corner", "pip")])
+def test_window_moving_to_any_place_inside_a_sentence_stops(film, was, now, said, gap, stops):
+    found = cut(film, spoken(said, gap), NEXT, was, now)
+    assert len(found) == stops
+    assert all(f["t"] == 10 and f"moves from {was} to {now} inside a sentence, from a to b" in f["text"] for f in found), found
+
+
+def test_a_change_of_sides_after_a_mere_opening_word_still_stops(film):
+    assert len(cut(film, spoken("One. So,"), NEXT, "pip", "left")) == 1
+
+
+@pytest.mark.parametrize("said,gap,stops", [
+    ("One. This is a longer sentence", 0, 1), ("One. This is a longer sentence,", 0, 0), ("One. This is a sentence.", 0, 0),
+    ("One. This is a longer sentence", .6, 0), ("One. the second looks, uh.", 1.2, 1), ("One. the second looks, uh.", 3, 0),
+    ("One. It is fine. Uh,", 0, 0)])
+def test_window_vanishing_in_running_words_stops(film, said, gap, stops):
+    found = cut(film, spoken(said, gap), NEXT)
+    assert len(found) == stops
+    assert all("vanishes (pip to off) in the middle of running words, from a to b" in f["text"] for f in found), found
+
+
+def test_a_stop_says_the_words_and_the_breaks_around_it(film):
+    text = cut(film, spoken("One. This is a longer sentence"), NEXT)[0]["text"]
+    assert '"One. This is a longer sentence | goes on here. Next one"' in text
+    assert 'Sentence breaks: 0:08.0 before "This is a", 0:11.2 before "Next one End."' in text
+
+
+RUNNING = "One. This is a longer sentence"
+
+
+def test_a_window_coming_back_in_running_words_is_fine(film):
+    assert not cut(film, spoken(RUNNING), NEXT, "off", "pip")
+
+
+@pytest.mark.parametrize("gone,stops", [(0.1, 1), (0.9, 1), (1.4, 0)])
+def test_a_window_gone_for_a_blink_and_back_elsewhere_has_jumped(film, gone, stops):
+    film.scene("a", 5, place="pip").scene("b", 5)
+    data = el.load(film.write() / "full")
+    data["words"] = [[i * .4, i * .4 + .38, "word"] for i in range(25)]
+    data["side"] = {"pip": "right", "pipL": "left"}
+    data["faces"] = [{"t": 0, "place": "pip"}, {"t": 5, "place": "off", "why": "x"}, {"t": 5 + gone, "place": "pipL"}]
+    assert len([x for x in el.window_stops(data) if "jumps" in x["text"]]) == stops
+
+
+def test_a_cut_to_his_full_camera_is_no_vanishing(film):
+    assert not cut(film, spoken(RUNNING), NEXT, kind="cam")
+
+
+def test_his_camera_inside_the_next_page_is_no_vanishing(film):
+    film.clips.append({"id": "b-me", "src": "cam", "start": 10, "end": 15, "file": "c.mp4"})
+    film.scene("a", 5, place="pip").scene("b", 5, html=video("b-me", "c.mp4", 480, 600))
+    home = film.write()
+    assert not el.look(el.load(home / "full"))[0]
+    (home / "full/compositions/b.html").unlink()             # a slice build is open: the clip list still knows
+    assert not el.look(el.load(home / "full"))[0]
+
+
+@pytest.mark.parametrize("now,at,stops", [("pipT", 0, 0), ("off", 0, 1), ("off", 1, 0)])
+def test_a_reason_covers_a_move_and_an_off_inside_a_scene_but_no_vanishing_at_its_start(film, now, at, stops):
+    words = [(t + at, w) for t, w in spoken(RUNNING)], [(t + at, w) for t, w in NEXT]
+    film.scene("a0", 1, place="pip")
+    film.t, film.slices = 5, film.slices[:-1]
+    found = cut(film, *words, now=now, why="no free corner", at=at)
+    assert len(found) == stops
+
+
+def test_a_jump_between_two_stretches_of_a_copy_is_another_writers(film):
+    film.scene("a", 5, place="pip").scene("gone", 5, place="pip").scene("b", 5, place="pipT")
+    film.slices = [r for r in film.slices if r["id"] != "gone"]
+    assert not el.look(el.load(film.write() / "full"))[0]
+
+
+@pytest.mark.parametrize("faces,places,stops", [
+    ('face(0, "off", 0); face(5, "left", 0)', ["off", "left"], []),                    # nothing stood there before 5
+    ('face(0, "off", 0); face(4, "left", 0); face(8, "off", 0)', ["off", "left", "off"], [8]),
+    ('face(0, "right", 0); face(4, "left", 0)', ["right", "left"], [4])])
+def test_a_chapter_copy_that_opens_with_his_window_off(tmp_path, faces, places, stops):
+    """build.mjs nests the first place in the line that hides the window."""
+    full = tmp_path / "work/e/full"
+    shutil.copytree(KIT / "tools", full / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+    (full / "compositions").mkdir()
+    (full / "tools/sections").mkdir(exist_ok=True)
+    save(full / "tools/video.json", {"id": "e", "fps": 30, "end0": 12, "face": {"radius": 0}, "series": {"label": "p", "count": 1}})
+    save(full / "tools/retime.json", [])
+    save(full / "assets/words.json", [["Begin", 0.0, .3, 0], ["End", 11, 11.3, 1]])
+    save(tmp_path / "work/e/raw/edit.txt", "\n".join(f"{t / 2:8.2f} {t / 2 + .5:8.2f}  word" for t in range(24)))
+    save(full / "tools/sections/00-one.mjs", 'import { face, scene } from "../kit.mjs";\n' + faces + ";\n" + "".join(
+        f'scene("s{i}", {i * 4}, {i * 4 + 4}, {{ html: "<p>{i}</p>", tl: () => "" }});\n' for i in range(3)))
+    done = subprocess.run(["node", "tools/build.mjs", "--sections=00"], cwd=full, capture_output=True, text=True, encoding="utf8")
+    assert not done.returncode, done.stderr
+    data = el.load(full)
+    assert [f["place"] for f in data["faces"]] == places
+    assert [f["t"] for f in el.look(data)[0]] == stops

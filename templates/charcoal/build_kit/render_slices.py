@@ -32,7 +32,7 @@ Windows, off elsewhere unless CLAUDE_EDIT_FINAL_CANDIDATE=1 (never run there): o
 Writes work/<id>/out/<id>-<rev>.mp4 (slices stream-copied under the full voice track) and <id>-<rev>-chapters.txt.
   python templates/charcoal/build_kit/render_slices.py work/<id> --warm [A B] [--res 4k|both] [--watch]     # tools/long_warm.py
 
---warm renders chapter copies that passed their preflight ahead, in the background, for a later run to find.
+--warm renders chapter copies that were called done (tools/chapter_done.py) ahead, in the background, for a later run to find.
 --dry lists what would render and stops. --no-reel sends every designed slice through the page route. --background is
 for when he is recording: idle priority and one ffmpeg job (a normal run cost a 60 fps NVENC capture 13% of its frames).
 It takes tools/gpu_lock.py, so a second render (or a transcription) waits its turn. Before rendering it runs the project's tools/make_clips.py for the clips designed scenes show. A project made before
@@ -75,6 +75,7 @@ TAGS = ['-colorspace:v', 'bt709', '-color_primaries:v', 'bt709', '-color_trc:v',
         '-video_track_timescale', '15360', '-movflags', '+faststart']
 # The reel is only an intermediate: encoded by NVENC so the CPU stays on frame capture, at a quality well above the slices'.
 REEL_ARGS = '--gpu --crf 10'
+CUTS = 5                    # designed slices cut out of a 1080p reel at once
 REEL_FRAMES = 9000          # frames per HyperFrames call at most (5 min of designed slices): keeps a failed call affordable
 # The three switches below are on by default only on Windows, where they were measured (2026-11-29); elsewhere each is off unless its
 # variable is 1. Each =0 is the old path.
@@ -252,6 +253,21 @@ class Reel:
             if self.w is None or not self.w.exists(): return
             shutil.rmtree(self.w, ignore_errors=True)
             if self.w.exists(): time.sleep(.25)
+
+
+class Waiting(Reel):
+    """A reel for drawing ahead (tools/long_warm.py), in a working copy the caller made and takes away: built and compiled, it waits
+    before its first frame. draw() and stop() as above."""
+
+    def __init__(self, folder, ids, K, out, log):
+        self.p = self.w = None
+        self.folder, self.out, self.log, self.gate = folder, out, log, folder / '.draw'
+        if log.exists(): log.unlink()
+        self.rc = run(['node', 'tools/build.mjs', '--reel=' + ','.join(ids)], folder, log)
+        if self.rc: return
+        env = {**(HF_RUN_ENV or os.environ), 'CLAUDE_EDIT_RENDER_GATE': str(self.gate), 'CLAUDE_EDIT_RENDER_PARENT': str(os.getpid())}
+        with open(log, 'ab') as f:
+            self.p = subprocess.Popen(fast_cmd(K, out), cwd=folder, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, creationflags=PRIO, env=env)
 
 
 raw_time = evidence.raw_time
@@ -587,7 +603,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run', help='work/<id>'); ap.add_argument('--rev', help='name of this render (not needed with --candidate)')
     ap.add_argument('--res', default='', choices=('', '4k'), help='hyperframes --resolution preset, e.g. 4k'); ap.add_argument('--dry', action='store_true')
-    ap.add_argument('--jobs', type=int, default=0, help='ffmpeg slices at once (default: 2 at 1080p, 3 at 4K, the measured best)')
+    ap.add_argument('--jobs', type=int, default=0, help='ffmpeg slices at once (default: 2 of footage at 1080p, 3 at 4K, the measured best; at 1080p 5 cut out of a reel)')
     ap.add_argument('--no-reel', action='store_true', help='render every designed slice on its own (the page route)')
     ap.add_argument('--no-gpu-decode', action='store_true', help='software decode and filters for every slice (still NVENC)')
     ap.add_argument('--background', action='store_true', help='he is recording: idle priority and one ffmpeg job (slower; see the report)')
@@ -624,7 +640,11 @@ def nvidia():
 def picture_sheet(a, job):
     """One sheet of picture faults after a 1080p review render. It only reports."""
     if 'final' not in a.rev and not a.res:
-        subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('picture_check.py')), str(job.out), '--project', str(job.home)])
+        tool = str(Path(__file__).with_name('picture_check.py'))
+        code = subprocess.run([sys.executable, '-B', tool, str(job.out), '--project', str(job.home)]).returncode
+        if code:                                        # it ends with 0 whatever it finds: anything else means that it stopped
+            print(f'PICTURE CHECK DID NOT FINISH (exit code {code}, any error stands above). The film is made, but nothing has looked at '
+                  f'all of its frames. Run it again: python -B "{tool}" "{job.out}" --project "{job.home}"', flush=True)
 
 
 def render(a, job):
@@ -632,7 +652,10 @@ def render(a, job):
     cfg = json.loads((FULL / 'tools' / 'video.json').read_text()); FPS = cfg.get('fps', 30)
     if FPS != 30: sys.exit('this renderer is for 30 fps projects; use render_slices_x264.py --no-ff')
     K = {'': 1, '4k': 2}[a.res]
-    if not a.jobs: a.jobs = 2 if K == 1 else 3
+    # Footage is decoded from 4K on the card: more than two at once made each other slower at 1080p. Cutting a designed slice out of
+    # a 1080p reel is mostly the start of a program, and the browser stands still meanwhile.
+    cuts = a.jobs or (CUTS if K == 1 else 3)
+    a.jobs = a.jobs or (2 if K == 1 else 3)
     slices = job.build()
     if not a.dry:
         if getattr(job, 'built', None) is None: snapshot(job, FULL)     # the build fell back to full/ itself
@@ -692,8 +715,8 @@ def render(a, job):
     # Windows can park a background app's helpers on the efficiency cores (HyperFrames' Chrome workers then take 2-3x as
     # long): mark this render's processes as not to be throttled. Not with --background, which is meant to give way.
     unthrottle = (lambda: None) if a.background else qos_watch.start()
-    tasks = queue.Queue()           # (slice, base, win, place, route name): one ffmpeg each, a.jobs at a time
-    lock = threading.Lock()
+    tasks = queue.Queue()           # (slice, base, win, place, route name): one ffmpeg each, `cuts` at a time, a.jobs of them footage
+    lock = threading.Lock(); films = threading.Semaphore(max(1, a.jobs))
 
     def encode(s, base, win, place, route, K=K, cache=cache, mp4=None):
         store = cache.store; mp4 = mp4 or s['mp4']
@@ -711,7 +734,7 @@ def render(a, job):
             t = tasks.get()
             try:
                 if t is None: return
-                encode(*t)
+                with films if t[4] == 'footage' else contextlib.nullcontext(): encode(*t)
             except Exception as exc:
                 with lock: bad.append(f"{t[0]['id']}: {exc}")
             finally:
@@ -836,7 +859,7 @@ def render(a, job):
         tasks.put((s, page_base(s['cached'][0], s['cached'][1], s['cached_at']), s['pg']['win'], s['pg']['place'], 'kept'))
     # Footage first, then the browser: run together they fight for the CPU and the card and both crawl (measured at
     # 1080p: the reel took 609 s beside the footage jobs, 169 s on its own).
-    gts = [threading.Thread(target=gpu_work) for _ in range(max(1, a.jobs))]
+    gts = [threading.Thread(target=gpu_work) for _ in range(max(1, cuts))]
     [t.start() for t in gts]
     try:
         prepare(0)

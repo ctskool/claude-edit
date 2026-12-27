@@ -1,8 +1,10 @@
 """The still taker: same pictures as `hyperframes snapshot`, never an old one, and nothing left running."""
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
@@ -137,6 +139,468 @@ def test_changed_means_what_the_viewer_sees(project):
     assert stills.changed(project, prints()) == []
 
 
+# ---- a page as the builder writes it: his window, the ground, one style for all scenes ----
+KIT_CSS = ".h{color:#fff}\n    .k b{color:red}\n    .only{left:0}"
+
+
+def built(p, moves=(), css=KIT_CSS, own=None, length=(2.004, 2, 2.03), first="{ x: 1, y: 2, scale: 0.75 }", drift="x: -40", ground="..::--", stage="#1a1917", script="main.seek(0);", total=6.034, face="0.004"):
+    """Scenes a, b, c. Each begins inside a frame, as his words do."""
+    for d in ("compositions", "tools", "assets/fonts", "assets/clips", "assets/vendor"):
+        (p / d).mkdir(parents=True, exist_ok=True)
+    for name in ("assets/fonts/f.woff2", "assets/fonts/g.woff2", "assets/face.mp4", "assets/voice.m4a", "assets/clips/b.mp4", "assets/vendor/gsap.min.js"):
+        if not (p / name).exists():
+            (p / name).write_bytes(name.encode() * (90000 if name.endswith("mp4") else 1))
+    hosts, t = [], 0
+    for i, n in zip("abc", length):
+        body = {"a": '<p class="h">A</p>', "b": '<p class="k"><b>B</b></p><video src="assets/clips/b.mp4"></video>', "c": '<p class="h">C</p>'}[i]
+        style = "\n    ".join(f"#{i}-wrap {rule.strip()}" for rule in css.splitlines())
+        (p / f"compositions/{i}.html").write_text(f"""<template>
+  <style>
+    @font-face {{ font-family: "G"; src: url("assets/fonts/g.woff2") format("woff2"); }}
+    {style}
+  </style>
+  <div id="root" data-composition-id="{i}"><div id="{i}-wrap">{(own or {}).get(i, body)}</div></div>
+  <script>
+    const tl = gsap.timeline({{ paused: true }});
+  </script>
+</template>""", encoding="utf8")
+        hosts.append((i, round(t, 3), n))
+        t += n
+    lines = "\n".join(f'      tl.{x}' for x in moves)
+    rows = "\n".join(f'      <div id="{i}" class="scene" data-composition-id="{i}" data-composition-src="compositions/{i}.html" data-start="{a}" data-duration="{n}" data-track-index="1"></div>' for i, a, n in hosts)
+    (p / "index.html").write_text(f"""<!doctype html>
+<html><head><script src="assets/vendor/gsap.min.js"></script><style>
+      @font-face {{ font-family: "F"; src: url("assets/fonts/f.woff2") format("woff2"); }}
+      #stage {{ background: {stage}; }}
+</style></head><body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="{total}" data-width="1920">
+      <div id="ground-clip"><pre id="ground">{ground}</pre></div>
+
+{rows}
+
+      <div id="facewin">
+        <video id="face" src="assets/face.mp4" data-start="0" data-duration="{total}" data-media-start="{face}"></video>
+      </div>
+      <audio id="voice" src="assets/voice.m4a" data-start="0" data-duration="{total}" data-volume="1"></audio>
+    </div>
+    <script>
+      const tl = gsap.timeline({{ paused: true }});
+      gsap.set("#facewin", {{ transformOrigin: "0 0", ...{first} }});
+      tl.fromTo("#ground", {{ x: 0 }}, {{ {drift}, duration: 6, ease: "none" }}, 0);
+{lines}
+      const main = gsap.timeline({{ paused: true }});
+      main.fromTo(clock, {{ t: 0 }}, {{ t: {total}, duration: {total}, ease: "none" }}, 0);
+      {script}
+    </script></body></html>
+<!-- chapter map {hash(lines)} -->""", encoding="utf8")
+    (p / "tools/slices.json").write_text(json.dumps([{"id": i, "frame0": -int(-a * 30 // 1), "frames": -int(-(a + n) * 30 // 1) + int(-a * 30 // 1)} for i, a, n in hosts]))
+    page, rows = stills.clocks(p)
+    return stills.fingerprints(p, page, rows)
+
+
+def other(a, b):
+    return "".join(i for i in a if a[i] != b[i])
+
+
+OFF, ON = 'set("#facewin", { opacity: 0 }, %s);', 'set("#facewin", { opacity: 1 }, %s);'
+PUT = 'set("#facewin", { x: %s, y: 2, scale: 0.75 }, %s);'
+GLIDE = 'fromTo("#facewin", { x: 1, y: 2, scale: 0.75 }, { ...{ x: 9, y: 2, scale: 0.75 }, duration: %s, ease: "power3.inOut", immediateRender: false }, %s);'
+
+
+def test_a_window_line_counts_only_for_the_scenes_it_is_seen_in(tmp_path):
+    plain = built(tmp_path)
+    assert other(plain, built(tmp_path, [PUT % (9, 2.004), PUT % (1, 4.004)])) == "b"
+    assert other(plain, built(tmp_path, [PUT % (9, 4.004)])) == "c"
+    assert other(plain, built(tmp_path, [OFF % 2.004, ON % 4.004])) == "b"
+    assert other(plain, built(tmp_path, [PUT % (9, 0.5), PUT % (1, 2.004)])) == "a"
+    assert other(plain, built(tmp_path, [PUT % (1, 2.004), ON % 2.004])) == ""             # said again where it already is
+    assert other(plain, built(tmp_path, first="{ x: 7, y: 2, scale: 0.75 }")) == "abc"
+    assert other(built(tmp_path, [PUT % (3, 2.004)]), built(tmp_path, [PUT % (3, 2.004)], first="{ x: 7, y: 2, scale: 0.75 }")) == "a"
+
+
+def test_a_move_that_runs_into_the_next_scene_counts_there(tmp_path):
+    done = built(tmp_path, [GLIDE % (0.4, 1.5)])
+    assert other(done, built(tmp_path, [PUT % (9, 1.5)])) == "a"                          # over before b begins: only where it ended counts
+    late = built(tmp_path, [GLIDE % (0.4, 1.9)])
+    assert other(late, built(tmp_path, [PUT % (9, 1.9)])) == "ab"
+    assert other(late, built(tmp_path, [GLIDE % (0.6, 1.9)])) == "ab" and other(late, built(tmp_path, [GLIDE % (0.4, 1.8)])) == "ab"
+    twice = built(tmp_path, [GLIDE % (0.4, 1.0), PUT % (5, 1.2)])                          # two at once: both count from there on
+    assert other(twice, built(tmp_path, [PUT % (5, 1.2)])) == "abc"
+
+
+def test_a_line_that_is_no_plain_step_counts_everywhere(tmp_path):
+    plain = built(tmp_path)
+    for line in ('to("#facewin", { x: 5, repeat: 3 }, 4.5);', 'fromTo("#facewin", { x: 0 }, { x: 5, duration: 1 }, 4.5);', 'set("#facewin", { x: () => 5 }, 4.5);',
+                 'to("#facewin", { x: 5 }, "+=1");', 'timeScale(2);', 'set(".scene", { x: 5 }, 4.5);'):
+        assert other(plain, built(tmp_path, [line])) == "abc", line
+
+
+def test_everything_a_scene_is_built_from_counts(tmp_path):
+    plain = built(tmp_path)
+    assert built(tmp_path) == plain
+    assert other(plain, built(tmp_path, own={"c": '<p class="h">C!</p>'})) == "c"
+    assert other(plain, built(tmp_path, length=(2.004, 2, 2.05))) == "c"
+    for what in ({"stage": "#1a1918"}, {"script": "main.seek(1);"}, {"ground": "..::-="}, {"drift": "x: -41"}, {"face": "0.104"}):
+        assert other(plain, built(tmp_path, **what)) == "abc", what
+    for name, seen in (("assets/clips/b.mp4", "b"), ("assets/fonts/f.woff2", "abc"), ("assets/fonts/g.woff2", "abc"), ("assets/vendor/gsap.min.js", "abc"), ("assets/voice.m4a", "")):
+        f = tmp_path / name
+        raw, day = f.read_bytes(), f.stat().st_mtime_ns
+        os.utime(f, (1, 1))
+        assert built(tmp_path) == plain, name                                              # another date, or written anew
+        f.unlink()
+        f.write_bytes(raw)
+        assert built(tmp_path) == plain, name
+        f.write_bytes(raw[:-1] + b"?")                                                     # the same size
+        assert other(plain, built(tmp_path)) == seen, name
+        f.unlink()
+        assert other(plain, stills.fingerprints(tmp_path, *stills.clocks(tmp_path))) == seen, name
+        f.write_bytes(raw)
+        os.utime(f, ns=(day, day))
+        assert built(tmp_path) == plain, name
+
+
+def test_his_face_counts_only_where_his_window_shows(tmp_path):
+    moves = [OFF % 2.004, ON % 4.004]
+    plain = built(tmp_path, moves)
+    (tmp_path / "assets/face.mp4").write_bytes(b"another take" * 200000)
+    assert other(plain, built(tmp_path, moves)) == "ac"
+
+
+def test_the_way_a_picture_is_drawn_counts(tmp_path, monkeypatch):
+    plain = built(tmp_path)
+    monkeypatch.setattr(stills, "ENGINE", tmp_path / "engine.mjs")
+    (tmp_path / "engine.mjs").write_text("another way")
+    assert other(plain, built(tmp_path)) == "abc"
+
+
+def test_a_style_rule_for_another_scene_is_no_change(tmp_path):
+    plain = built(tmp_path)
+    more = lambda rule, **k: built(tmp_path, css=f"{KIT_CSS}\n    {rule}", **k)
+    assert other(plain, more(".new{top:0}")) == "" and other(plain, more(".new .h,.k .new{top:0}")) == ""
+    assert other(plain, more(".h{top:0}")) == "ac" and other(plain, more(".new,.k{top:0}")) == "b"
+    for rule in ("p{top:0}", ".h:not(.new){top:0}", "[class=new]{top:0}", "/* .new */ .h{top:0}", ":root{--a:1}"):
+        assert other(plain, more(rule)) == "abc", rule                                     # it may match: it counts
+    makes = {"a": '<p class="h">A</p><script>x.classList.add("n" + "ew")</script>'}
+    assert other(built(tmp_path, own=makes), more(".new{top:0}", own=makes)) == "a"
+
+
+def test_a_crop_that_is_not_cut_yet_counts(tmp_path):
+    clip = {"file": "assets/clips/b.mp4", "src": "screen", "crop": [0, 0, 100, 100], "w": 100, "h": 100, "start": 1.01, "end": 3.01}
+    note = lambda name, data: (tmp_path / name).write_text(json.dumps(data))
+    built(tmp_path)
+    note("assets/clips/b.json", {**clip, "frames": 60})
+    note("tools/clips.json", [clip])
+    plain = built(tmp_path)
+    note("tools/clips.json", [{**clip, "start": 1.015, "end": 3.015}])
+    assert built(tmp_path) == plain                                                        # the same whole frames
+    for new in ({"crop": [5, 0, 100, 100]}, {"start": 1.043, "end": 3.043}, {"end": 3.043}, {"src": "cam"}):
+        note("tools/clips.json", [{**clip, **new}])
+        assert other(plain, built(tmp_path)) == "b", new
+
+
+# ---- which clips are cut again: exactly those that make_clips.py would take from other frames ----
+CUT = re.compile(r"^(made|ok|copied|FAIL)\b", re.M)
+
+
+def cutter(full, monkeypatch):
+    """{file: the note make_clips.py writes beside it}, by the tool's own code up to the cutting."""
+    class Enough(Exception):
+        pass
+
+    def stop(out, recipe, rev):
+        raise Enough(recipe)
+    monkeypatch.chdir(full)
+    spec = importlib.util.spec_from_file_location("the_cutter", KIT / "tools/make_clips.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    tool.match, notes = stop, {}
+    for c in tool.clips:
+        with pytest.raises(Enough) as got:
+            tool.cut(c, Path(c["file"]), ("raw", None), [])
+        notes[c["file"]] = got.value.args[0]
+    return notes
+
+
+def frames_of(note, fps):
+    """What ffmpeg takes for it: the first frame at or after the second it seeks to, and how many."""
+    return -(-round(note["start"] * 1000) * fps // 1000), note["frames"]
+
+
+@pytest.mark.parametrize("fps", [30, 60])
+@pytest.mark.parametrize("holds", [[], [[40.0, 2.4], [90.0, -1.2333333], [200.5, 0.7666667]]])
+def test_a_clip_is_old_when_the_cutter_takes_other_frames_and_never_otherwise(tmp_path, monkeypatch, fps, holds):
+    full, pick = tmp_path / "full", random.Random(fps + len(holds))
+    for d in (full / "tools", full / "assets/clips", tmp_path / "raw"):
+        d.mkdir(parents=True)
+    (full / "tools/holds.json").write_text(json.dumps(holds))
+    (tmp_path / "raw/edl.json").write_text(json.dumps({"fps": fps}))
+    rows, shots = [], []
+    for i in range(200):
+        start = pick.choice([pick.uniform(0, 400), pick.randrange(12000) / 30, pick.randrange(24000) / 60])
+        rows.append({"id": f"c{i}", "file": f"assets/clips/c{i}.mp4", "src": "screen", "crop": [0, 0, 64, 64], "w": 64, "h": 64,
+                     "start": round(start, 3), "end": round(start + pick.uniform(.3, 9), 3), **({"footage": f"s{i}"} if i % 3 == 0 else {})})
+        if i % 6 == 0:                                                                     # plain footage: its shot says how long it is
+            shots.append({"id": f"s{i}", "ff": {}, "frames": round((rows[-1]["end"] - rows[-1]["start"]) * 30) + pick.choice([-1, 0, 1])})
+    (full / "tools/slices.json").write_text(json.dumps(shots))
+
+    def asks(rows):
+        (full / "tools/clips.json").write_text(json.dumps(rows))
+        recipes = stills.clip_recipes(full)
+        assert len(recipes) == len(rows)
+        return {f for f in recipes if stills.outdated(full, f, recipes)}, cutter(full, monkeypatch)
+    notes = asks(rows)[1]
+    for f, note in notes.items():
+        (full / f).write_bytes(b"x")
+        (full / f).with_suffix(".json").write_text(json.dumps(note))
+    assert asks(rows)[0] == set()
+    for move in ({"start": 1}, {"start": -1}, {"end": 1}, {"end": -1}, {"start": 1, "end": 1}, {"start": 2, "end": 2}, {"start": .2, "end": .2}):
+        old, now = asks([{**r, **{k: max(0, round(r[k] + n / 30, 3)) for k, n in move.items()}} for r in rows])
+        assert old == {f for f in notes if frames_of(now[f], fps) != frames_of(notes[f], fps)}, move
+        if not holds and move.get("start", 0) >= 1:                                         # 2.067 and 2.1 are one frame to the cutter, two frames never
+            assert len(old) == 200 if move["start"] == 2 else len(old) > 140, (move, len(old))
+
+
+def test_the_list_the_cutter_reads_is_the_one_that_counts(tmp_path):
+    row = {"file": "a.mp4", "src": "screen", "crop": [0, 0, 64, 64], "w": 64, "h": 64, "start": 1.0, "end": 2.0}
+    (tmp_path / "tools").mkdir()
+    note = lambda name, start: (tmp_path / "tools" / name).write_text(json.dumps([{**row, "start": start}] if name == "clips.json" else {"clips": [{**row, "start": start}], "slices": []}))
+    asked = lambda: {n: c["start"] for n, c in stills.clip_recipes(tmp_path).items()}
+    (tmp_path / "index.html").write_text("<!doctype html>\n<!-- Generated -->")
+    assert asked() == {}
+    note("clips.json", 1.0)
+    assert asked() == {"a.mp4": 1.0}
+    note("selection.json", 1.5)                                                            # left there by an earlier chapter build
+    assert asked() == {"a.mp4": 1.0}
+    (tmp_path / "index.html").write_text("<!doctype html>\n<!-- Charcoal chapter selection -->")
+    assert asked() == {"a.mp4": 1.5}
+    (tmp_path / "tools/selection.json").unlink()                                           # a chapter without its list: unknown, not the other list
+    assert asked() == {}
+
+
+def test_one_frame_is_seen_in_a_chapter_copy(tmp_path):
+    row = {"file": "writer-clips/a.mp4", "src": "screen", "crop": [0, 0, 64, 64], "w": 64, "h": 64, "start": 2.0, "end": 4.0}
+    copy = tmp_path / "full-A"
+    for d in (copy / "tools", copy / "writer-clips", tmp_path / "raw"):
+        d.mkdir(parents=True)
+    (tmp_path / "raw/edl.json").write_text('{"fps": 30.0}')
+    (copy / "index.html").write_text("<!doctype html>\n<!-- Charcoal chapter selection -->")
+    (copy / row["file"]).write_bytes(b"x")
+
+    def old(note={}, **new):
+        (copy / "writer-clips/a.json").write_text(json.dumps({**{k: v for k, v in row.items() if k != "file"}, "frames": 60, **note}))
+        (copy / "tools/selection.json").write_text(json.dumps({"clips": [{**row, **new}], "slices": []}))
+        return stills.outdated(copy, row["file"])
+    assert not old() and not old({"start": 2.029}, start=2.001, end=4.001)                 # moved to its first picture by the cutter
+    assert old(start=2.033, end=4.033) and old(start=1.966, end=3.966) and old(end=4.033) and old(end=3.967)
+
+
+@pytest.fixture
+def joined(tmp_path):
+    """A whole video, work/<id>/full, with an invented recording and the kit's own cutter."""
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        pytest.skip("needs ffmpeg")
+    full = tmp_path / "full"
+    for d in (full / "compositions", full / "tools", tmp_path / "raw"):
+        d.mkdir(parents=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=30:duration=4", "-c:v", "libx264", str(tmp_path / "raw/cut.mp4")], check=True)
+    (tmp_path / "raw/edl.json").write_text('{"fps": 30.0}')
+    shutil.copy(KIT / "tools/make_clips.py", full / "tools")
+    (full / "index.html").write_text("<!doctype html>")
+    rows = [{"id": i, "file": f"assets/clips/{i}.mp4", "src": "screen", "crop": [0, 0, 64, 64], "w": 64, "h": 64, "start": 1.0, "end": 1.5} for i in "ab"]
+    for i in "ab":
+        (full / f"compositions/{i}.html").write_text(f'<video src="assets/clips/{i}.mp4"></video>')
+
+    def ask(**new):
+        (full / "tools/clips.json").write_text(json.dumps([{**rows[0], **new}, rows[1]]))
+    ask()
+    return full, ask
+
+
+def test_stills_of_the_whole_video_cut_a_moved_clip_once(joined, monkeypatch, capsys):
+    full, ask = joined
+    clips, runs, run = full / "assets/clips", [], subprocess.run
+
+    def seen(cmd, **k):
+        r = run(cmd, **k)
+        runs.append(CUT.findall(r.stdout))
+        return r
+
+    def look():
+        runs.clear()
+        stills.cut_clips(full, ["a", "b"])
+        assert not stills.missing_clips(full, ["a", "b"])
+        return sum(runs, [])
+    monkeypatch.setattr(stills.subprocess, "run", seen)
+    (full / "tools/selection.json").write_text(json.dumps({"clips": [], "slices": []}))   # of an earlier chapter build
+    assert look() == ["made", "made"] and look() == [] and runs == []
+    was, other = (clips / "a.mp4").read_bytes(), (clips / "b.mp4").stat().st_mtime_ns
+    ask(start=1.033, end=1.533)                                                            # one frame later
+    assert look() == ["made"] and (clips / "a.mp4").read_bytes() != was
+    assert look() == [] and runs == []
+    ask(start=1.033, end=1.567)                                                            # one frame longer
+    assert look() == ["made"] and look() == [] and runs == []
+    for broken in (None, "{", "[]", "{}"):
+        (clips / "a.json").unlink()
+        if broken:
+            (clips / "a.json").write_text(broken)
+        assert stills.missing_clips(full, ["a", "b"]) == ["assets/clips/a.mp4"]
+        assert look() == ["made"] and look() == [] and runs == [], broken
+    assert (clips / "b.mp4").stat().st_mtime_ns == other and capsys.readouterr().err == ""
+
+
+def test_clips_a_render_cut_for_4k_stay_as_large(joined):
+    full, ask = joined
+    clips = full / "assets/clips"
+    subprocess.run([sys.executable, "-B", str(KIT / "tools/make_clips.py")], cwd=full, env={**os.environ, "CLIP_SCALE": "2"}, check=True, capture_output=True)
+    other = (clips / "b.mp4").stat().st_mtime_ns
+    ask(start=1.033, end=1.533)
+    stills.cut_clips(full, ["a", "b"])
+    notes = [json.loads((clips / f"{i}.json").read_text()) for i in "ab"]
+    assert [n["k"] for n in notes] == [2, 2] and notes[0]["start"] > 1 and (clips / "b.mp4").stat().st_mtime_ns == other
+
+
+@pytest.mark.parametrize("before", ["missing", "old"])
+def test_stills_never_shrink_the_clips_a_4k_render_cuts_at_the_same_time(joined, monkeypatch, before):
+    full, ask = joined
+    clips, run = full / "assets/clips", subprocess.run
+    cutter = [sys.executable, "-B", str(KIT / "tools/make_clips.py")]
+    if before == "old":
+        run(cutter, cwd=full, check=True, capture_output=True)                             # of a 1080p review
+        ask(start=1.033, end=1.533)
+
+    def render_first(cmd, **k):                                                            # stills has looked already, the render's cutter is first
+        run(cutter, cwd=full, env={**os.environ, "CLIP_SCALE": "2"}, check=True, capture_output=True)
+        render_first.left = {f.name: f.stat().st_mtime_ns for f in clips.glob("*.mp4")}
+        return run(cmd, **k)
+    monkeypatch.setattr(stills.subprocess, "run", render_first)
+    stills.cut_clips(full, ["a", "b"])
+    assert [json.loads((clips / f"{i}.json").read_text())["k"] for i in "ab"] == [2, 2]
+    assert {f.name: f.stat().st_mtime_ns for f in clips.glob("*.mp4")} == render_first.left and len(render_first.left) == 2
+
+
+def test_where_nothing_can_be_cut_the_old_clip_stays_and_is_named(joined, capsys):
+    full, ask = joined
+    stills.cut_clips(full, ["a", "b"])
+    clip = full / "assets/clips/a.mp4"
+    was = clip.read_bytes()
+    ask(start=2.0, end=2.5)
+    (full.parent / "raw/cut.mp4").unlink()
+    stills.cut_clips(full, ["a", "b"])
+    assert "not cut yet" in (said := capsys.readouterr().err) and "assets/clips/a.mp4" in said and "b.mp4" not in said
+    assert clip.read_bytes() == was and stills.missing_clips(full, ["a"]) == ["assets/clips/a.mp4"]
+    ask()
+    (full / "assets/clips/a.json").unlink()
+    (full / "tools/make_clips.py").write_text("# a project's own cutter, which writes no notes")
+    assert stills.missing_clips(full, ["a"]) == []                                         # it would be asked again every time
+    (full / "tools/make_clips.py").unlink()
+    assert stills.missing_clips(full, ["a"]) == []
+    (full / "tools/clips.json").write_text("[]")
+    shutil.copy(KIT / "tools/make_clips.py", full / "tools")
+    assert stills.missing_clips(full, ["a"]) == []                                         # not in the build: nobody could cut it
+
+
+def test_a_writers_still_and_a_review_set_name_the_same_state(tmp_path):
+    built(tmp_path, [GLIDE % (0.4, 1.9)])
+    page, hosts = stills.clocks(tmp_path)
+    rows = stills.current_slices(tmp_path)
+    assert [r["start"] for r in rows] != [h["start"] for h in hosts]                       # whole frames, and his words
+    assert stills.shows(tmp_path, page, rows) == stills.shows(tmp_path, page, hosts)
+    assert [s[1:] for s in stills.shows(tmp_path, page, rows).values()] == [[0, 0], [2.004, 61], [4.004, 121]]
+
+
+# ---- the film's clock (a switch of one frame looked right in a still and came one frame late in the film) ----
+def test_a_second_is_the_frame_that_contains_it():
+    assert [stills.frame_at(t) for t in (0, 0.032, 0.033, 0.0333, 0.05, 908.1, 908.13, 908.133, 908.133333, 915.4, 2.1)] == [0, 0, 1, 1, 1, 27243, 27243, 27244, 27244, 27462, 63]
+    assert [stills.frame_at(round(f / 30, 3)) for f in range(40000)] == list(range(40000))      # the seconds stills.py prints
+    # a scene written from 908.103 is first seen on frame 27244; 908.11 still shows the scene before it
+    rows = [{"id": "a", "start": 900., "end": 27244 / 30, "frame0": 27000, "frames": 244}, {"id": "b", "start": 27244 / 30, "end": 915.4, "frame0": 27244, "frames": 218}]
+    got = stills.at_seconds([908.11, 908.133, 914.31, 915.4], rows)
+    assert [(s["scene"], round(s["time"] * 30), round(s["local"] * 30)) for s in got] == [("a", 27243, 243), ("b", 27244, 0), ("b", 27429, 185), ("b", 27461, 217)]
+    assert got[2]["name"] == "b_at-914.31s.png"                                            # named as it was asked for
+    # without the render's own list: the first whole frame, and a sum of decimals is no new frame
+    assert stills.scene_frames({"start": 908.103, "end": 915.403}) == (27244, 219)
+    assert stills.scene_frames({"start": 2.1, "end": 2.1 + 1.9}) == (63, 57)
+
+
+def late(p):
+    """Scene two is written from 2.003 and switches for one frame, at 0.55 and 0.583 of its own time."""
+    page = index(["one", "two", "three"]).replace('data-start="2" data-duration="2"', 'data-start="2.003" data-duration="2"').replace('data-start="4" data-duration="2"', 'data-start="4.003" data-duration="1.997"')
+    (p / "index.html").write_text(page, encoding="utf8")
+    (p / "compositions/two.html").write_text(scene("two", '<p id="two-t" style="position:absolute;left:400px;top:400px;width:600px;height:600px;background:red;opacity:0"></p>',
+                                                   'tl.set("#two-t", { opacity: 1 }, 0.55); tl.set("#two-t", { opacity: 0 }, 0.583);'), encoding="utf8")
+    (p / "tools/slices.json").write_text(json.dumps([{"id": "one", "frame0": 0, "frames": 61}, {"id": "two", "frame0": 61, "frames": 60}, {"id": "three", "frame0": 121, "frames": 59}]))
+
+
+def test_what_is_taken_over_knows_the_clock(project, monkeypatch):
+    late(project)
+    page, hosts = stills.clocks(project)
+    assert stills.cut_frames(project, page) == {"one": (0, 61, 0.0), "two": (61, 60, 2.003), "three": (121, 59, 4.003)}
+    # 2.034 can be the rounded start of frame 61 (2.0333) or a start just after it, seen from frame 62: two pictures of one page
+    (project / "index.html").write_text(page.replace('data-start="2.003"', 'data-start="2.034"'), encoding="utf8")
+    page, hosts = stills.clocks(project)
+    seen = []
+    for first in (61, 62):
+        (project / "tools/slices.json").write_text(json.dumps([{"id": "two", "frame0": first, "frames": 121 - first}]))
+        seen.append(stills.shows(project, page, hosts)["two"])
+    assert seen[0][:2] == seen[1][:2] and [s[2] for s in seen] == [61, 62]
+    # a list of another build says nothing: the rule of build.mjs counts
+    (project / "tools/slices.json").write_text(json.dumps([{"id": "two", "frame0": 90, "frames": 60}]))
+    assert stills.cut_frames(project, page)["two"] == (62, 59, 2.034)
+    # pictures made by an older rule
+    new = set(stills.fingerprints(project, page, hosts).values())
+    monkeypatch.setattr(stills, "CLOCK", "scenes from their written start")
+    assert len(new) == 3 and not set(stills.fingerprints(project, page, hosts).values()) & new
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_page_runs_on_the_films_clock(project):
+    late(project)
+    window = '      tl.set("#facewin", { opacity: 0 }, {});'
+    page = (project / "index.html").read_text(encoding="utf8")
+    page = page.replace("      tl.set", "\n".join(window.replace("{});", f"{t});") for t in ("2.003", "2.034", "2.04", "4.0335")) + "\n      main.fromTo(clock, { t: 0 }, { t: 6.667, duration: 6.6666, ease: \"none\" }, 0);\n      tl.set", 1)
+    (project / "index.html").write_text(page, encoding="utf8")
+    got = node(f"""import fs from 'node:fs';const s=await import({json.dumps((KIT / 'stills_server.mjs').as_uri())}),e=await import({json.dumps((KIT / 'stills_engine.mjs').as_uri())});
+      const dir={json.dumps(str(project))},p=s.project(dir),text=fs.readFileSync(dir+'/index.html','utf8');
+      const move=p.hosts.map(h=>h.id==='two'?{{...h,moves:true}}:h);
+      console.log(JSON.stringify([p.hosts,e.onFilm(text,p.hosts),e.onFilm(text,move),e.onFilm(text,s.filmed([{{id:'x',start:51.667,length:1.333}}],new Map([['x',{{frame0:1550,frames:40}}]])))]))""")
+    hosts, film, moving, _ = got
+    assert [(h["start"], h["first"], h["frames"]) for h in hosts] == [(0, 0, 61), (2.03333, 61, 60), (4.03333, 121, 59)]
+    assert 'data-start="2.03333" data-duration="2"' in film and 'data-start="4.03333" data-duration="1.966"' in film
+    assert "{ t: 6.6666, duration: 6.6666," in film                                        # rounding never puts the video's clock ahead
+    cuts = lambda text: re.findall(r'"#facewin", \{ opacity: 0 \}, ([\d.]+)', text)
+    assert cuts(film) == ["2.003", "2.03333", "2.04", "4.03333"] and cuts(moving) == ["2.003", "2.034", "2.04", "4.03333"]
+    # what stands in both languages is one rule
+    assert {h["id"]: (h["first"], h["frames"]) for h in hosts} == {i: c[:2] for i, c in stills.cut_frames(project, page).items()}
+
+
+def test_the_ordinary_command_is_asked_for_the_same_picture(project):
+    late(project)
+    assert stills.written_second(project, 1.0) == 1.0                                      # scene one starts on a whole frame
+    assert stills.written_second(project, 61 / 30) == 2.003
+    assert abs(stills.written_second(project, 78 / 30) - (2.003 + 17 / 30)) < 2e-6
+
+
+def test_the_storyboard_asks_the_ordinary_command_for_the_films_frames(project, tmp_path, monkeypatch):
+    """Its own call passed the seconds as they were written: half a frame off, and a scene written off the film's frames ran ahead."""
+    import storyboard
+    late(project)
+    if not (home := project.parent / "full").exists():
+        shutil.copytree(project, home)
+    asked = []
+
+    def run(cmd, **_):
+        asked.extend(float(t) for t in cmd[cmd.index("--at") + 1].split(","))
+        out = Path(cmd[cmd.index("-o") + 1])
+        for i, t in enumerate(asked):
+            (out / f"frame-{i:02d}-at-{t:.1f}s.png").write_bytes(str(t).encode())
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setenv("CLAUDE_EDIT_FAST_STILLS", "0")
+    monkeypatch.setattr(stills.subprocess, "run", run)
+    storyboard.snapshot(home.parent, [1.01, 2.62, 2.625], tmp_path)
+    assert [round(t, 6) for t in asked] == [1.0, round(2.003 + 17 / 30, 6), round(2.003 + 17 / 30, 6)]
+    assert {p.name for p in tmp_path.glob("at-*")} == {"at-1.01s.png", "at-2.62s.png", "at-2.625s.png"}
+
+
 def node(code):
     r = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, encoding="utf8", cwd=ROOT)
     assert r.returncode == 0, r.stderr
@@ -267,6 +731,39 @@ def test_camera_clips_are_cut_before_the_first_stills(project, tmp_path, monkeyp
     assert len(asked) == 2 and "not cut yet" not in capsys.readouterr().err
 
 
+# ---- scenes that make everybody wait ----
+def test_a_heavy_scene_is_told_and_never_refused(project, monkeypatch):
+    Image.new("RGB", (2624, 1476)).save(project / "assets/stills/wide.jpg")
+    piece = '<div class="ti" style="position:absolute;background-image:url(assets/stills/wide.jpg);background-size:1312px 738px"></div>'
+    page = project / "compositions/one.html"
+
+    def note(body):
+        page.write_text(scene("one", body), encoding="utf8")
+        return stills.heavy(project, ["one"], 12)
+    assert note(piece * 16) == [] and note("<b></b>" * 2000) == []
+    said = note(piece * 432)
+    assert len(said) == 1 and "one is heavy to draw" in said[0] and "1673 megapixels" in said[0] and "432 pictures" in said[0]
+    assert note('<img src="assets/stills/wide.jpg">' * 36) and note('<img src="assets/stills/none.jpg">' * 36) == []
+    page.write_text(scene("one", '<i class="ti a"></i>' * 40).replace("<style>", "<style>.ti { background: url('assets/stills/wide.jpg') 0 0/10px }"), encoding="utf8")
+    assert stills.heavy(project, ["one"], 12)
+    monkeypatch.setenv("CLAUDE_EDIT_HEAVY_NOTE", "0")
+    assert stills.heavy(project, ["one"], 12) == []
+
+
+def test_a_scene_that_was_slow_is_told_next_time(project):
+    stills.remember_pace(project, ["one"], 9.0)
+    assert "9 s a still" in stills.heavy(project, ["one"], 3)[0]
+    stills.remember_pace(project, ["one"], 1.0)                # it was the computer, not the scene
+    stills.remember_pace(project, ["one"], 9.0)
+    assert stills.heavy(project, ["one"], 3) == []
+    stills.remember_pace(project, ["two", "three"], 9.0)       # two scenes on a page: nobody knows which
+    assert stills.heavy(project, ["two", "three"], 3) == []
+    stills.remember_pace(project, ["two"], 9.0)
+    page = project / "compositions/two.html"
+    page.write_text(page.read_text(encoding="utf8") + "<!-- lighter now -->", encoding="utf8")
+    assert stills.heavy(project, ["two"], 3) == []             # another page: the old time says nothing
+
+
 def test_a_stale_chapter_is_refused(project, capsys):
     page = project / "index.html"
     page.write_text("<!-- Charcoal chapter selection -->\n" + page.read_text(encoding="utf8"), encoding="utf8")
@@ -316,7 +813,7 @@ def test_pictures_match_and_are_never_old(project, tmp_path, warm):
     make_clip("testsrc2=")
     three = project / "compositions/three.html"
     three.write_text(scene("three", '<video id="three-v" class="clip" src="assets/media/clip.mp4" data-start="0" data-duration="2" data-media-start="0" data-track-index="0" muted playsinline style="position:absolute;left:300px;top:300px;width:640px;height:360px"></video>'), encoding="utf8")
-    at = "0,0.7,1.9667,2,3.1,4,5.2,5.9667"
+    at = "0,0.7,1.966667,2,3.1,4,5.2,5.966667"
     shoot(project, tmp_path / "a", "--at", at)
     plain = tmp_path / "plain"
     subprocess.run(["node", str(HF / "bin/hyperframes.mjs"), "snapshot", str(project), "--no-end", "--at", at, "-o", str(plain)], check=True, capture_output=True, cwd=ROOT)
@@ -356,6 +853,23 @@ def test_pictures_match_and_are_never_old(project, tmp_path, warm):
     (project / "tools/slices.json").write_text(json.dumps(rows))
     shoot(project, tmp_path / "e", "--at", "2.2,2.6")
     assert color(tmp_path / "e/at-2.2s.png", 700, 700) == (26, 25, 23) and color(tmp_path / "e/two_at-2.6s.png", 700, 700) == (0, 0, 255)
+
+
+@needs_browser
+def test_a_switch_of_one_frame_is_where_the_film_has_it(project, tmp_path, warm):
+    late(project)
+    # the film: the scene's own clock is 0 on frame 61, so 0.55 is first passed on its frame 17 (0.5667) and 0.583 on 18 (0.6)
+    asked = [60, 61, 76, 77, 78, 79, 80, 120, 121]
+    shoot(project, tmp_path / "a", "--at", ",".join(f"{f / 30:.3f}" for f in asked))
+    red = lambda out: [f for f in asked if color(next(out.glob(f"*at-{f'{f / 30:.3f}'.rstrip('0').rstrip('.')}s.png")), 700, 700) == (255, 0, 0)]
+    assert red(tmp_path / "a") == [78]
+    assert (tmp_path / "a/one_at-2s.png").is_file() and (tmp_path / "a/two_at-2.033s.png").is_file()
+    # any second inside a frame gives that frame, and the ordinary command shows the same switch
+    shoot(project, tmp_path / "b", "--at", "2.59,2.61,2.63,2.64")
+    assert [color(tmp_path / f"b/two_at-{s}s.png", 700, 700) == (255, 0, 0) for s in ("2.59", "2.61", "2.63", "2.64")] == [False, True, True, False]
+    r = cli(project, "--at", "2.567,2.6,2.634", "--out", str(tmp_path / "c"), env={"CLAUDE_EDIT_FAST_STILLS": "0"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [color(tmp_path / f"c/two_at-{s}s.png", 700, 700) == (255, 0, 0) for s in ("2.567", "2.6", "2.634")] == [False, True, False]
 
 
 @needs_browser

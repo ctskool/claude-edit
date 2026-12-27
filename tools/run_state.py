@@ -423,6 +423,8 @@ def report(root):
              "A historical approval does not establish current delivery approval. Missing measurements are n/a.", "",
              "| " + " | ".join(headers) + " |", "| " + " | ".join(["---"] * len(headers)) + " |"]
     for path in sorted((Path(root) / "work").glob("*/run.json")):
+        if (path.parent / "ahead.json").is_file():
+            continue                        # a provisional copy (ahead.py): its time belongs to the real project
         try:
             state = load_run(root, path.parent.name)
             d = metrics(root, path.parent.name, at=stamp)

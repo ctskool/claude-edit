@@ -10,6 +10,9 @@
 Also: --at-pct 10,50 (other places in the scene, with --scenes, --changed or --all), --frames 8 (of a strip), --out DIR,
 --cell 640 (smaller pictures on the sheets), --as-built (sources changed since the build: show the old build anyway).
 
+A still is the film's own frame: second t shows the picture of the frame that contains t, and a scene's time counts from its
+first whole frame, as the render counts it. A switch that is right here is right in the film.
+
 Writes full-size PNGs and labelled sheets (four stills of 1100 px on each) to <project>/.hyperframes/stills/<run>/, and
 prints one line per still: scene, place, second, file, what he says there with the current word in [brackets].
 Read the sheets first; open a PNG when a detail needs its full size.
@@ -26,6 +29,7 @@ from html import unescape
 import http.client
 from itertools import islice, takewhile
 import json
+import math
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -48,6 +52,8 @@ PLACES = (25, 60, 95)
 HOST = re.compile(r'<div id="([\w.-]+)" class="scene" data-composition-id="\1" data-composition-src="compositions/\1\.html" [^>]*></div>')
 HOST_TIME = re.compile(r'data-start="([\d.]+)" data-duration="([\d.]+)"')
 KEEP_RUNS = 40
+DRAWN = "drawn.json"
+HOME = Path(tempfile.gettempdir()) / "claude-edit-stills"
 
 
 def fast():
@@ -55,14 +61,52 @@ def fast():
 
 
 # ---- what to shoot ----
-def clocks(project):
-    page = (project / "index.html").read_text(encoding="utf8")
+def hosts_of(page):
     rows = []
     for m in HOST.finditer(page):
         t = HOST_TIME.search(m[0])
         if t:
             rows.append({"id": m[1], "start": float(t[1]), "end": float(t[1]) + float(t[2])})
-    return page, rows
+    return rows
+
+
+def clocks(project):
+    page = (project / "index.html").read_text(encoding="utf8")
+    return page, hosts_of(page)
+
+
+# The film shows frame F from F/30 on, and a scene from its first whole frame on: build.mjs snapF. stills_server.mjs puts the
+# scenes of the page on that clock; here are the same rules for what is asked and for the ordinary command.
+CLOCK = "scenes from their first whole frame"           # part of every print: a picture made by another rule is never taken over
+
+
+def first_frame(t):
+    return math.ceil(t * FPS - 1e-4)
+
+
+def frame_at(t):
+    """The frame of the film that contains second t. Times are written with three decimals: 908.133 is frame 27244 (908.1333)."""
+    return math.floor(t * FPS + 0.016)
+
+
+def cut_frames(project, page):
+    """{scene: (its first frame, its frames, its written start)} of the built page: what build.mjs gave the render, or its rule."""
+    hosts = hosts_of(page)
+    try:
+        rows = json.loads((project / "tools" / ("selection.json" if is_selection(project) else "slices.json")).read_bytes())
+        rows = {r["id"]: (r["frame0"], r["frames"]) for r in (rows["slices"] if isinstance(rows, dict) else rows)}
+    except (OSError, ValueError, KeyError, TypeError):
+        rows = {}
+
+    def fits(frame, t):
+        return -1e-3 < frame / FPS - t < 1 / FPS + 1e-3
+    out = {}
+    for h in hosts:
+        a, n = rows.get(h["id"], (-99, 0))
+        if n < 1 or not fits(a, h["start"]) or not fits(a + n, h["end"]):
+            a, n = scene_frames(h)
+        out[h["id"]] = (a, n, h["start"])
+    return out
 
 
 def still(scene, frame, first, count, label):
@@ -71,8 +115,8 @@ def still(scene, frame, first, count, label):
 
 
 def scene_frames(row):
-    a = row["frame0"] if "frame0" in row else -int(-row["start"] * FPS // 1)
-    n = row["frames"] if "frames" in row else max(1, round(row["end"] * FPS) - a)
+    a = row["frame0"] if "frame0" in row else first_frame(row["start"])
+    n = row["frames"] if "frames" in row else max(1, first_frame(row["end"] - 1e-3) - a)      # start and length were rounded apart
     return a, n
 
 
@@ -95,11 +139,13 @@ def strip(row, frames):
 
 
 def at_seconds(times, rows):
-    out = []
+    out, last = [], max((sum(scene_frames(r)) for r in rows), default=0) - 1
     for t in times:
-        row = next((r for r in reversed(rows) if r["start"] - 1e-6 <= t < r["end"] + 1e-6), None)
+        f = frame_at(t)
+        f = last if f == last + 1 and rows else f            # the end of the video: its last picture
+        row = next((r for r in reversed(rows) if 0 <= f - scene_frames(r)[0] < scene_frames(r)[1]), None)
         s = f"{t:.3f}".rstrip("0").rstrip(".")
-        out.append({"scene": row["id"] if row else "", "time": t, "local": t - row["start"] if row else t, "label": "", "name": f"{row['id'] + '_' if row else ''}at-{s}s.png"})
+        out.append({"scene": row["id"] if row else "", "time": round(f / FPS, 6), "local": (f - scene_frames(row)[0]) / FPS if row else f / FPS, "label": "", "name": f"{row['id'] + '_' if row else ''}at-{s}s.png"})
     return out
 
 
@@ -112,50 +158,160 @@ def stamp(path):
         return None
 
 
-def fingerprints(project, page, rows, only=None):
-    """The scene's own page, the pictures and clips it names, its length, the face window over it and what every scene shares.
-    Its place in the video is left out: a pause added earlier moves a scene without changing it."""
-    moves = []                                            # the window's steps: second (None when not a number), text, length, what it sets
+def named(text):
+    """The pictures, clips and fonts a page names."""
+    return sorted({*re.findall(r"(?:assets|writer-clips)/[\w./%@+~-]+", text),
+                   *(unescape(n) for n in re.findall(r"""["'(]((?:assets|writer-clips)/[^"'<>\n?#]*?)["')]""", text))})      # names with spaces too
+
+
+def content(path):
+    """What a file holds, whatever its date: [size, hash]. A large one is read once for all chapter copies that link to it."""
+    try:
+        s = path.stat()
+        if s.st_size <= 1 << 20:
+            return [s.st_size, hashlib.sha256(path.read_bytes()).hexdigest()]
+        note = HOME / "content" / hashlib.sha256(json.dumps([s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns]).encode("ascii")).hexdigest()[:40]
+        try:
+            known = note.read_text(encoding="ascii")
+            if len(known) == 64:
+                return [s.st_size, known]
+        except OSError:
+            pass
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            while part := f.read(8 << 20):
+                h.update(part)
+        if stamp(path) == [s.st_size, s.st_mtime_ns]:      # nobody wrote to it meanwhile
+            try:
+                note.parent.mkdir(parents=True, exist_ok=True)
+                tmp = note.with_suffix(f".{os.getpid()}-{time.time_ns()}")
+                tmp.write_text(h.hexdigest(), encoding="ascii")
+                os.replace(tmp, note)
+            except OSError:
+                pass
+        return [s.st_size, h.hexdigest()]
+    except OSError:
+        return stamp(path)
+
+
+STEP = re.compile(r'\s*(?:tl\.(set|to|fromTo)\("(#[\w-]+)", (\{.*\}), ([\d.]+)|gsap\.set\("(#facewin)", (\{.*\}))\);$')
+ODD = re.compile(r"\b(delay|repeat|yoyo|stagger|keyframes|on[A-Z]\w*) ?:|=>|\(")
+
+
+def window_steps(page):
+    """([(second, what it moves, text, length, {property: value it ends on})] in order, the page without these lines).
+    A line that is not one of the builder's own plain steps stays in the page, so it counts for every scene."""
+    steps, rest = [], []
     for x in page.splitlines():
-        if x.lstrip().startswith("tl.") and "#ground" not in x:
-            t = re.search(r",\s*([\d.]+)\);$", x)
-            body = x[:t.start()] if t else x
-            run = re.search(r"\bduration: ?([\d.]+)", body)
-            what = body.split("{", 1)
-            moves.append((float(t[1]) if t else None, body, float(run[1]) if run else 0, what[0] + ",".join(re.findall(r"(\w+):", what[-1]))))
-    shared = HOST.sub("", page)
-    shared = re.sub(r'<pre id="ground">.*?</pre>', "", shared, flags=re.S)
-    shared = re.sub(r"^\s*(//|tl\.|main\.).*$", "", shared, flags=re.M)
-    shared = re.sub(r"<!--.*?-->", "", shared, flags=re.S)
-    shared = re.sub(r'data-(duration|media-start)="[\d.]+"', "", shared)
-    media, out = {}, {}
+        m = STEP.match(x)
+        body = m and (m[3] or m[6])
+        plain = m and "#ground" not in x and not ODD.search(re.sub(r'"[^"]*"', "", body))
+        if plain and (m[1] == "to" or re.search(r"""["'][-+*/]=""", body)):      # starts from what stands there, which these steps do not say
+            plain = False
+        if plain and m[1] == "fromTo":                    # without this its first values show from second 0 on
+            plain = "immediateRender: false" in body and body.count("}, {") == 1
+        ends = {k: v.strip() for k, v in re.findall(r"""(\w+): ?("[^"]*"|[^,{}]+)""", body.split("}, {")[-1])} if plain else {}
+        run = ends.get("duration", "0.5") if m and m[1] in ("to", "fromTo") else "0"
+        if not plain or not re.fullmatch(r"\d*\.?\d+", run):
+            rest.append(x)
+            continue
+        for k in ("duration", "ease", "immediateRender"):
+            ends.pop(k, None)
+        steps.append((float(m[4]) if m[1] else -1., m[2] or m[5], f"{m[1]} {body}", float(run), ends))
+    return sorted(steps, key=lambda m: m[0]), "\n".join(rest)
 
-    def files(text):
-        names = sorted({*re.findall(r"(?:assets|writer-clips)/[\w./%@+~-]+", text),
-                        *(unescape(n) for n in re.findall(r"""["'(]((?:assets|writer-clips)/[^"'<>\n?#]*?)["')]""", text))})      # names with spaces too
-        for n in names:
-            if n not in media:
-                media[n] = stamp(project / unquote(n))
-        return [[n, media[n]] for n in names]
 
-    shared = hashlib.sha256(json.dumps([shared, files(shared), [m[1] for m in moves if m[0] is None]]).encode("utf8")).hexdigest()
-    moves = sorted((m for m in moves if m[0] is not None), key=lambda m: m[0])
-    before, moving, k = {}, [], 0
+def places_over(steps, rows):
+    """{scene: [where everything stands when it begins, the steps that run during it with their place in it]}. "off" when his window never shows."""
+    out, state, moving, k = {}, {}, [], 0
     for row in sorted(rows, key=lambda r: r["start"]):
         a, b = row["start"], row["end"]
-        while k < len(moves) and moves[k][0] <= a + 1e-3:
-            before[moves[k][3]] = moves[k]
-            moving.append(moves[k])
+        while k < len(steps) and steps[k][0] <= a + 1e-3:
+            t, who, text, run, ends = steps[k]
+            for name, value in ends.items():
+                was, until = state.get((who, name), ("", -1))
+                # two steps on one property at the same time: which one stays depends on the browser's way there, so both count
+                state[who, name] = (f"{was} | {text} at {t}" if t < until - 1e-3 else value, max(until, t + run))
+            moving.append(steps[k])
             k += 1
-        moving = [m for m in moving if m[0] + m[2] > a + 1e-3]
-        if only is not None and row["id"] not in only:
+        moving = [m for m in moving if m[0] + m[3] > a + 1e-3]
+        during = [[round(m[0] - a, 3), m[1], m[2]] for m in moving + list(takewhile(lambda m: m[0] < b - 1e-3, islice(steps, k, None)))]
+        off = state.get(("#facewin", "opacity"), ("",))[0] == "0" and not any(m[1] == "#facewin" for m in during)
+        out[row["id"]] = [sorted([who, name, v[0]] for (who, name), v in state.items() if not (off and who == "#facewin" or (name, v[0]) == ("opacity", "1"))), during, off]
+    return out
+
+
+# A page that makes elements or names while it runs keeps its whole style.
+MAKES = re.compile(r"""classList|className|innerHTML|outerHTML|insertAdjacent|createElement|cloneNode|importNode|DOMParser|document\.write|setAttribute\(\s*(?!["'](?!class|id)\w)|setAttributeNS|Object\.assign|\[\s*["'](?:class|id)|\battr["']? ?:|\.id ?=|cssRules|styleSheets|<script[^>]+src=|import\s*\(""")
+
+
+def drawn_page(text, scene):
+    """The scene's page without the rules of its style that can match nothing on it: the kit and the section give all their
+    scenes one style, so a rule written for one scene stands in every page."""
+    rest = re.sub(r"(<style\b[^>]*>).*?(</style>)", r"\1\2", text, flags=re.S)
+    if MAKES.search(rest):
+        return text
+    there = set(re.findall(r"[\w-]+", rest.lower()))
+
+    def idle(m):
+        if re.search(r":(?!:?(?:before|after)\b)|[\[\\/]", m[1]):       # :not(.x), [a="b.c"], a remark: not judged
+            return m[0]
+        return "" if all(any(n.lower() not in there for n in re.findall(r"[.#]([\w-]+)", one)) for one in m[1].split(",")) else m[0]
+    rule = re.compile(rf"^[ \t]*(#{re.escape(scene)}-wrap [^{{}}@;]*)\{{[^{{}}]*\}}[ \t]*\n", flags=re.M)
+    return re.sub(r"(?<=>)[^<]*(?=</style>)", lambda m: rule.sub(idle, m[0]), text)
+
+
+def fingerprints(project, page, rows, only=None):
+    """The scene's own page, what the pictures, clips and fonts it names hold, its length, the face window over it and what every
+    scene shares. Its place in the video is left out: a pause added earlier moves a scene without changing it. The built page
+    says when a scene runs, so a writer's stills and a review set give the same state the same print."""
+    at = {r["id"]: r for r in hosts_of(page)}
+    rows = [at.get(r["id"], r) for r in rows]
+    steps, shared = window_steps(page)
+    over = places_over(steps, rows)
+    total = re.search(r'<div id="root"[^>]*? data-duration="([\d.]+)"', page)
+    shared = re.sub(r"<!--.*?-->|<audio\b[^>]*>(\s*</audio>)?", "", HOST.sub("", shared), flags=re.S)
+    shared = re.sub(r"^\s*//.*$", "", shared, flags=re.M)
+    if total:                                             # a longer video is no change by itself
+        shared = re.sub(rf'(data-duration="){re.escape(total[1])}"', r'\1"', shared)
+        shared = re.sub(r"^\s*main\..*$", lambda m: re.sub(rf"(?<![\d.]){re.escape(total[1])}(?![\d.])", "end", m[0]), shared, flags=re.M)
+    his = "".join(re.findall(r'<div id="facewin">.*?</div>', shared, flags=re.S))
+    shared = re.sub(r'<div id="facewin">.*?</div>', "", shared, flags=re.S)
+    ground = re.findall(r'<pre id="ground">.*?</pre>', shared, flags=re.S)
+    shared = re.sub(r"\s+", " ", re.sub(r'<pre id="ground">.*?</pre>', "", shared, flags=re.S))
+    media, recipes, out = {}, clip_recipes(project), {}
+
+    def files(text):
+        names = [n for n in named(text) if not n.endswith((".m4a", ".mp3", ".wav"))]
+        for n in names:
+            if n not in media:
+                media[n] = [n, content(project / unquote(n))]
+                if n in recipes and outdated(project, n, recipes):       # its new crop or moment is asked for, not cut yet
+                    media[n].append([recipes[n].get(k) for k in ("src", "crop", "w", "h", "start", "end")])
+        return [media[n] for n in names]
+
+    drawer = [CLOCK, content(ENGINE), content(HF / "package.json")]
+    shared = hashlib.sha256(json.dumps([shared, ground, files(shared), drawer]).encode("utf8")).hexdigest()
+    for row in rows:
+        i = row["id"]
+        if only is not None and i not in only:
             continue
-        text = (project / "compositions" / f"{row['id']}.html").read_text(encoding="utf8")
-        # a step that is still moving when the scene begins counts with its place, a finished one only with its result
-        during = [[round(m[0] - a, 2), m[1]] for m in moving + list(takewhile(lambda m: m[0] < b - 1e-3, islice(moves, k, None)))]
-        raw = json.dumps([text, round(b - a, 2), sorted(m[1] for m in before.values()), during, files(text), shared])
-        out[row["id"]] = hashlib.sha256(raw.encode("utf8")).hexdigest()
-    return {r["id"]: out[r["id"]] for r in rows if r["id"] in out}
+        text = (project / "compositions" / f"{i}.html").read_text(encoding="utf8")
+        text, off = drawn_page(text, i), over[i][2]
+        raw = json.dumps([text, round(row["end"] - row["start"], 3), over[i], [] if off else [re.sub(r"\s+", " ", his), files(his)], files(text), shared])
+        out[i] = hashlib.sha256(raw.encode("utf8")).hexdigest()
+    return out
+
+
+def shows(project, page, rows, only=None):
+    """{scene: [its print, its second in the video, its first frame]}: two pictures of one moment with the same `shows` are the same picture."""
+    prints, at = fingerprints(project, page, rows, only), cut_frames(project, page)
+    out = {}
+    for r in rows:
+        if r["id"] in prints:
+            first, _, start = at.get(r["id"]) or (*scene_frames(r), r["start"])
+            out[r["id"]] = [prints[r["id"]], round(start, 3), first]
+    return out
 
 
 def last_file(project, scene):
@@ -218,7 +374,7 @@ def server_key():
 
 class Warm:
     def __init__(self):
-        self.home = Path(tempfile.gettempdir()) / "claude-edit-stills"
+        self.home = HOME
         self.home.mkdir(parents=True, exist_ok=True)
         self.state = self.home / f"{server_key()}.json"
 
@@ -333,11 +489,21 @@ def full_speed(pid):
         sys.path.remove(str(ROOT / "tools"))
 
 
+def written_second(project, t):
+    """Where the page itself shows the scene as the film does at t. The scene is exact there; his window and the ground, which
+    run on the video's clock, can stand one frame early."""
+    f = frame_at(t)
+    for a, n, start in cut_frames(project, (project / "index.html").read_text(encoding="utf8")).values():
+        if 0 <= f - a < n:
+            return math.ceil((start + (f - a) / FPS) * 1e6 - 1e-3) / 1e6
+    return f / FPS
+
+
 def ordinary(project, stills, out, got):
-    """`hyperframes snapshot`, as before. Returns its warnings."""
+    """`hyperframes snapshot` of the page as it stands on disk, with the written starts. Returns its warnings."""
     part = Path(tempfile.mkdtemp(prefix=".part-", dir=out))
     try:
-        stills = sorted(stills, key=lambda s: s["time"])
+        stills = sorted(({**s, "time": written_second(project, s["time"])} for s in stills), key=lambda s: s["time"])
         cmd = ["node", str(HF / "bin" / "hyperframes.mjs"), "snapshot", str(project), "--no-end", "--at", ",".join(f"{s['time']:.6f}".rstrip("0").rstrip(".") for s in stills), "-o", str(part)]
         p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf8", errors="replace")
         for i, s in enumerate(stills):
@@ -411,6 +577,7 @@ def run_folder(project):
 
 def take(project, stills, out, whole=False, on=lambda s, file: None, fallback=True):
     """Fills out/ with one PNG per still ({"time": seconds, "name": file name}). Returns {route, warnings, failed, code, why}."""
+    stills = [{**s, "time": frame_at(s["time"]) / FPS} for s in stills]                         # the film has whole frames only
     names = {s["name"]: s for s in stills}
     done, warnings, note, code = {}, [], "", 0
 
@@ -431,12 +598,17 @@ def take(project, stills, out, whole=False, on=lambda s, file: None, fallback=Tr
         note = "the fast route is off here (CLAUDE_EDIT_FAST_STILLS)"
     else:
         for attempt in range(2):
-            why = ""
+            why, page = "", []                            # the pictures of a page come together, then its line
             try:
                 for m in Warm().shoot(project, missing(), out, whole, got):
                     why = m.get("why") or m.get("fatal") or why
                     warnings += m.get("warnings", []) + [f"script error on the page: {e}" for e in m.get("errors", [])] + [f"did not load: {f}" for f in m.get("missing", [])]
                     code = code or int(bool(m.get("unread")))
+                    page += [names[m["name"]]] if "file" in m else []
+                    if "page" in m:
+                        if page and m["page"].get("scenes") == 1 and isinstance(m["page"].get("ms"), dict):
+                            remember_pace(project, list({s.get("scene", "") for s in page}), m["page"]["ms"].get("all", 0) / 1000 / len(page))
+                        page = []
             except (OSError, Unavailable) as e:
                 why = str(e)
             if not missing():
@@ -447,7 +619,7 @@ def take(project, stills, out, whole=False, on=lambda s, file: None, fallback=Tr
     route = "fast"
     if missing() and fallback:
         route = "ordinary command"
-        print(f"Using the ordinary HyperFrames command for {len(missing())} still(s): {note}", file=sys.stderr)
+        print(f"Using the ordinary HyperFrames command for {len(missing())} still(s): {note}. The scene is the film's frame in them, his window can be one frame early.", file=sys.stderr)
         more, rc = ordinary(project, missing(), out, got)
         warnings += more
         code = code or rc
@@ -475,20 +647,164 @@ def missing_clips(project, scenes):
     """Clips of his camera or screen these scenes show that were never cut. preflight.py cuts them; before it, stills showed an empty frame."""
     pages = [project / "compositions" / f"{s}.html" for s in scenes if s]
     names = {n for p in pages if p.is_file() for n in re.findall(r"""["'(]((?:assets/clips|writer-clips)/[^"'<>\n?#)]+\.mp4)""", p.read_text(encoding="utf8", errors="replace"))}
-    return sorted(n for n in names if not (project / n).is_file())
+    recipes = clip_recipes(project)
+    return sorted(n for n in names if not (project / n).is_file() or outdated(project, n, recipes))
+
+
+def clip_list(project):
+    """The list make_clips.py cuts from, by the same rule. A whole video's folder may still hold a selection.json of an earlier
+    chapter build: its page says that it is not one."""
+    return "selection.json" if is_selection(project) or (project / ".writer.json").is_file() else "clips.json"
+
+
+def source_frame(t, fps):
+    """The first frame of the recording that a clip cut from second t shows."""
+    return math.ceil(t * fps - 1e-3)
+
+
+def clip_recipes(project):
+    """{clip: what make_clips.py takes for it now}: its first frame of the recording and how many frames, counted as it counts them."""
+    def read(path, other):
+        return json.loads(path.read_bytes()) if path.is_file() else other
+    tools, out = project / "tools", {}
+    try:
+        clips = json.loads((tools / clip_list(project)).read_bytes())
+        rows = clips if isinstance(clips, dict) else read(tools / "slices.json", [])
+        rows = rows.get("slices", []) if isinstance(rows, dict) else rows
+        clips = clips["clips"] if isinstance(clips, dict) else clips
+        shots = {s["id"]: s.get("frames") for s in rows if s.get("ff")}
+        holds, fps = read(tools / "holds.json", []), read(project.parent / "raw/edl.json", {}).get("fps", 60)
+        if holds:
+            from long_evidence import raw_time
+        for c in reversed(clips):
+            if c.get("file"):
+                t = raw_time(c["start"], holds) if holds else c["start"]
+                up = source_frame(t, fps) / fps
+                t = round(up - .004, 4) if fps < 59 and up - t > .0155 else t        # make_clips.picture_t
+                out[c["file"]] = {**{k: c[k] for k in ("src", "crop", "w", "h", "start", "end")}, "fps": fps, "first": source_frame(round(t, 3), fps),
+                                  "frames": shots.get(c.get("footage")) or round((c["end"] - c["start"]) * 30 + 1e-6)}
+        return out
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ZeroDivisionError):
+        return {}
+
+
+def outdated(project, name, recipes=None):
+    """True when a clip was cut for another crop, size or moment than its scene asks for now, to the frame. make_clips.py wrote
+    beside it what it holds. A clip without that note is cut once more, which writes it. One the build does not list is left alone."""
+    want = (clip_recipes(project) if recipes is None else recipes).get(name)
+    if not want:
+        return False
+    try:
+        have = json.loads((project / name).with_suffix(".json").read_text(encoding="utf8"))
+        return any(want[k] != have[k] for k in ("src", "crop", "w", "h", "frames")) or want["first"] != source_frame(have["start"], want["fps"])
+    except (OSError, ValueError, KeyError, TypeError):
+        from preflight import builder                    # a project's own cutter may write no notes: it would cut for ever
+        return (project / name).is_file() and builder(project) == KIT / "tools/make_clips.py"
 
 
 def cut_clips(project, scenes):
-    if not missing_clips(project, scenes):
+    todo, env = missing_clips(project, scenes), None
+    if not todo:
         return
     from preflight import clip_command
     try:
-        r = subprocess.run([str(x) for x in clip_command(project, set(scenes))], cwd=project, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        cmd = [str(x) for x in clip_command(project, set(scenes))]
+        if clip_list(project) == "clips.json" and "--preview-files" in cmd:
+            # The whole video's clips are its render's too, which may be cutting them for 4K right now: only these are cut, and
+            # always for 4K, or the last of the two would leave it a small one. A page shows both at the same size.
+            cmd[cmd.index("--preview-files") + 1:] = todo
+            env = {**os.environ, "CLIP_SCALE": "2"}
+        r = subprocess.run(cmd, cwd=project, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
         said = "" if r.returncode == 0 else ((r.stdout + r.stderr).strip().splitlines() or ["no reason given"])[-1]
     except (OSError, ValueError) as error:
         said = str(error)
     if left := missing_clips(project, scenes):
         print(f"note: not cut yet, so empty in these stills: {', '.join(left[:4])}. {said}", file=sys.stderr)
+
+
+# ---- scenes that make everybody wait ----
+# Every still on this computer goes through the same few browsers, and a page costs what its pictures cost: each <img> or
+# background is scaled as a whole, even when it shows one small piece. Measured 2026-12-24, 12 stills of one scene, nobody
+# else asking: 4 megapixels 1.5 s, 70 (18 pieces of a 2624x1476 picture) 4 s, 139 (36 pieces) 11 to 16 s, 558 19 s. 432 plain
+# tiles over one picture took 1.2 s.
+HEAVY_MEGAPIXELS = 100          # the most in the 208 scenes of one long video was 66
+SLOW = 4.0                      # seconds for one still, seen before; a normal one takes well under one
+FRAMES_IN_SET = 15              # what a review set asks of a scene: three stills and a strip
+
+
+def painted(project, text):
+    """(megapixels of every picture the page paints, how many pictures that are). A picture counts each time it is used."""
+    from PIL import Image
+    text = re.sub(r"@font-face\s*\{[^}]*\}", "", text)
+    css = "".join(re.findall(r"<style\b[^>]*>(.*?)</style>", text, flags=re.S))
+    url = r"""background(?:-image)?\s*:[^;}]*?url\(\s*["']?([^"')]+)"""
+    rules = {c: m[2] for m in re.finditer(r"([^{}]+)\{[^{}]*?" + url, css) for one in m[1].split(",") for c in re.findall(r"\.([\w-]+)", one)[-1:]}
+    size, total, count = {}, 0, 0
+    for tag in re.findall(r"<[a-zA-Z][^>]*>", re.sub(r"<(script|style)\b.*?</\1>", "", text, flags=re.S)):
+        used = [m[1] for m in re.finditer(url, unescape(tag))]
+        used += [unescape(m[1]) for m in re.finditer(r"""\bsrc=["']([^"']+)""", tag)] if tag.startswith("<img") else []
+        used += [rules[c] for m in re.finditer(r"""\bclass=["']([^"']*)""", tag) for c in m[1].split() if c in rules]
+        for name in used:
+            if name not in size:
+                try:
+                    with Image.open(project / unquote(re.split("[?#]", name)[0])) as im:
+                        size[name] = im.width * im.height / 1e6
+                except (OSError, ValueError):             # drawn by code, or no picture file
+                    size[name] = 0
+            total, count = total + size[name], count + bool(size[name])
+    return total, count
+
+
+def pace_file(project, scene):
+    return last_file(project, scene).with_suffix(".pace")
+
+
+def remember_pace(project, scenes, seconds):
+    """A page with one scene on it tells what that scene costs. The best time counts: the others were a busy computer."""
+    if len(scenes) != 1 or not scenes[0]:
+        return
+    page = project / "compositions" / f"{scenes[0]}.html"
+    path = pace_file(project, scenes[0])
+    try:
+        now, best = stamp(page), seconds
+        try:
+            was = json.loads(path.read_text(encoding="ascii"))
+            if was[0] == now:
+                best = min(best, was[1])
+        except (OSError, ValueError, IndexError, TypeError):
+            pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}-{time.time_ns()}")
+        tmp.write_text(json.dumps([now, round(best, 2)]), encoding="ascii")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def heavy(project, scenes, stills):
+    """A line of advice for every scene that will hold up the queue. It never stops anything. CLAUDE_EDIT_HEAVY_NOTE=0 turns it off."""
+    if os.environ.get("CLAUDE_EDIT_HEAVY_NOTE") == "0":
+        return []
+    out = []
+    for s in scenes:
+        page = project / "compositions" / f"{s}.html"
+        try:
+            (size, count), seen = painted(project, page.read_text(encoding="utf8")), 0
+            try:
+                was = json.loads(pace_file(project, s).read_text(encoding="ascii"))
+                seen = was[1] if was[0] == stamp(page) else 0
+            except (OSError, ValueError, IndexError, TypeError):
+                pass
+        except OSError:
+            continue
+        big = size >= HEAVY_MEGAPIXELS
+        if big or seen >= SLOW:
+            cost = f"{seen:.0f} s a still at its best so far, against well under 1 s for a normal scene" if seen >= SLOW else "it can take many times as long as a normal scene"
+            why = f"The browser scales {size:.0f} megapixels of pictures for every frame ({count} pictures; a normal scene has under 70 megapixels). " if big else ""
+            out.append(f"note: {s} is heavy to draw: {cost}. {why}Everybody else's stills wait behind these {stills}, and the render pays for every frame. "
+                       + ("If one picture is cut into pieces, show it once and put plain covers over it (background: rgba(...)). If they are many pictures, save them at the size they are shown."
+                          if big else "Look for what is drawn again and again: large filters, masks, many big pictures.") + " Keep the picture as you want it: this is about how it is drawn, never about showing less.")
+    return out
 
 
 def main(argv=None):
@@ -580,8 +896,12 @@ def main(argv=None):
     cut_clips(project, list(dict.fromkeys(s["scene"] for s in stills if s["scene"])))
     # Whose stills count as looked at: a reviewer's own --out folder and a single second do not hide a scene from --changed.
     seen = {s["scene"] for s in stills} - {""} if not a.at and (a.changed or not a.out) else set()
-    prints = fingerprints(project, page, rows, seen) if seen else {}
+    state = shows(project, page, rows, seen) if seen else {}
+    prints = {i: s[0] for i, s in state.items()}
 
+    count = {i: sum(s["scene"] == i for s in stills) for i in dict.fromkeys(s["scene"] for s in stills) if i}
+    for note in heavy(project, list(count), max(count.values(), default=0)):
+        print(note, file=sys.stderr, flush=True)
     said = Words(project)
     for s in stills:
         s["said"] = said.at(s["time"])
@@ -609,7 +929,12 @@ def main(argv=None):
         except OSError:
             now = {}
         lost = {s["scene"] for s in stills if s["name"] in result["failed"]}
-        remember(project, prints, [i for i in dict.fromkeys(s["scene"] for s in made) if i and i not in lost and now.get(i) == prints[i]])
+        sure = [i for i in dict.fromkeys(s["scene"] for s in made) if i and i not in lost and now.get(i) == prints[i]]
+        remember(project, prints, sure)
+        if sure and not a.as_built and not result["warnings"] and not result["code"] and result["route"] == "fast":
+            # What these pictures show, so that a review set can take them over instead of drawing them again.
+            (out / DRAWN).write_text(json.dumps({"scenes": {i: state[i] for i in sure},
+                                                 "frames": {s["name"]: [s["scene"], round(s["time"] * FPS)] for s in made if s["scene"] in sure}}), encoding="utf8")
 
     print(f"{out}")
     for s in made:

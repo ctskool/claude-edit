@@ -142,12 +142,15 @@ def test_chapter_preflight_flags_missing_and_stale_measurements(tmp_path, monkey
     (full / "index.html").write_text("test")
 
     def execute(jobs, folder, serial):
-        assert [j.name for j in jobs] == ["cues", "joins", "clips", "layout"]
-        assert jobs[-1].after == "clips" and "--preview-scenes" in jobs[-1].args
+        assert [j.name for j in jobs] == ["cues", "joins", "clips", "layout", "edges", "lines"]
+        assert jobs[3].after == "clips" and "--preview-scenes" in jobs[3].args
+        assert jobs[4].args[-1] == jobs[5].args[-1] == "intro"
         assert "--partial" in jobs[1].args
         if failure == "stale":
             (full / "index.html").write_text("edited")
         (folder / "cues.log").write_text("01-test.mjs MISSING caption" if failure == "missing cue" else "")
+        (folder / "edges.log").write_text("look intro: its last 1 frame\nedges: 1 to look at")
+        (folder / "lines.log").write_text("look intro: a bright line 14 px wide in the recording along the right edge; end the crop at x 3810\nedge lines: 1 to look at")
         write_json(folder / "layout.json", {"samples": 4, "rows": [],
                                             "missing_media": ["lost"] if failure == "missing media" else []})
         return {"checks": {j.name: {"exit": int(failure == j.name.rstrip("s"))} for j in jobs}}
@@ -156,6 +159,9 @@ def test_chapter_preflight_flags_missing_and_stale_measurements(tmp_path, monkey
     assert episode.main([str(home), "--partial", "--scenes", "intro"]) == code
     (log,) = (home / "checks").glob("preflight-*/preflight.json")
     assert read(log)["partial"] and read(log)["scenes"] == ["intro"] and read(log)["exit"] == code
+    assert read(log)["edges"] == ["look intro: its last 1 frame"]       # advice: it never changes the code
+    line = "intro: a bright line 14 px wide in the recording along the right edge; end the crop at x 3810"
+    assert line in read(log)["scene_times"]["look"] and [i["text"] for i in read(log)["answer"]] == [line]       # the writer answers it
     for bad in ("missing", "intro,", "../elsewhere"):
         with pytest.raises(ValueError):
             episode.main([str(home), "--scenes", bad])

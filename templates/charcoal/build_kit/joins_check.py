@@ -163,7 +163,7 @@ def main(argv=None):
     scope.add_argument("--writer", help="check active selections in full-X, e.g. --writer A")
     args = parser.parse_args(argv)
     try:
-        r = check(args.home, args.partial, args.writer)
+        r = check(args.home.resolve(), args.partial, args.writer)
     except (ValueError, TypeError, KeyError, OSError, ArithmeticError) as error:
         print(f"Cannot check joins. {error}", file=sys.stderr)
         return 2

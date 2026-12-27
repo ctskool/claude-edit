@@ -131,7 +131,7 @@ for (let j = 0; j < ROWS; j++) {
 
 // Face window: 480 x 600, a 4:5 crop of the camera file (video.json face.crop); corner radius from video.json face.radius.
 // video.json face.ring (optional): the window's box-shadow, for a video with its own look (a pink edge on 1113-nod).
-const PLACE = { stag: "{ x: 1400, y: 372, scale: 0.9833 }", pipT: "{ x: 1512, y: 48, scale: 0.75 }", pip: "{ x: 1512, y: 582, scale: 0.75 }", pipL: "{ x: 48, y: 582, scale: 0.75 }", inset: "{ x: 1424, y: 500, scale: 0.8333 }", cell: "{ x: 1428, y: 411, scale: 0.925 }", mid: "{ x: 1428, y: 305, scale: 0.925 }", right: "{ x: 1344, y: 206, scale: 1 }", corner: "{ x: 1566, y: 538, scale: 0.5375 }", left: "{ x: 96, y: 206, scale: 1 }" };
+const PLACE = { stag: "{ x: 1400, y: 372, scale: 0.9833 }", pipT: "{ x: 1512, y: 48, scale: 0.75 }", pip: "{ x: 1512, y: 582, scale: 0.75 }", pipL: "{ x: 48, y: 582, scale: 0.75 }", inset: "{ x: 1424, y: 500, scale: 0.8333 }", cell: "{ x: 1428, y: 411, scale: 0.925 }", mid: "{ x: 1428, y: 305, scale: 0.925 }", right: "{ x: 1344, y: 206, scale: 1 }", corner: "{ x: 1566, y: 538, scale: 0.5375 }", cornerUp: "{ x: 1566, y: 488, scale: 0.5375 }", left: "{ x: 96, y: 206, scale: 1 }" };
 faces.sort((a, b) => a.t - b.t);
 if (!faces.length) faces.push({ t: 0, place: "right", dur: 0 });
 // [2026-11-29, measured on a copy of 1128-design-god: 63 moving-window slices became 18 and the

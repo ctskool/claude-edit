@@ -100,7 +100,7 @@ Left is the raw take. Right is the edit Claude made from it, on the same seconds
 
 1. **Raw in.** Hand it one or more raw takes. Claude transcribes them on your computer, drops the failed takes, false starts and long pauses, and checks the cut by transcribing it again.
 2. **The cut review.** A page opens that looks like a simple timeline: your camera on top, one row of clips below. You hear the tight cut, drag any join that sounds wrong, and approve. Nothing visual is final until you do. While you listen, Claude already checks the facts and captures the pages you mention.
-3. **The first edit.** One agent checks the facts, plans every beat (which words land on what, which real screenshot or clip shows it, where the layout switches) and checks its own plan against a short list. It shows you stills of the hook and first step so you can steer early, then builds the whole video in your look and renders it at review quality.
+3. **The first edit.** One agent checks the facts, plans every beat (which words land on what, which real screenshot or clip shows it, where the layout switches) and checks its own plan against a short list. It shows you stills of the hook and first step so you can steer early, then builds the whole video in your look and renders it at review quality. While you look at that pilot it goes on in a separate provisional copy, which is thrown away if you change the look or direction.
 4. **Its own defects round.** A fresh reviewer that never saw the plan looks at the rendered frames for broken frames, clipped text and anything that hides your face, and a script checks for one-frame jumps. Claude fixes what they find before you see it.
 5. **Your notes, at exact seconds.** The review player opens in your browser. Pause where you want a change, press **N**, type. Each note is saved with the exact frame and the picture it was left on.
 6. **The note round.** Say "go" in the chat. Claude maps each note to the one piece of source that drew that frame, changes only that, and re-renders only the beats it touched. Then you look again. Repeat as often as you like.
@@ -148,8 +148,9 @@ The `charcoal` template edits a widescreen YouTube video: your screen recording 
 2. **A stills storyboard** of the whole video, approved before anything renders.
 3. **A pilot** of the intro and first chapter in the player.
 4. **The build:** your screen full frame with your face in a corner, or your camera full frame, and a designed graphic for each idea.
-5. **Notes by segment** in the player. [Preview a few scenes or replace a still](docs/v3/long.md#fast-feedback-during-revisions) without rebuilding unrelated scenes. Run the assembled layout check before sharing the revision.
-6. **The 4K final**, with chapters and captions for the upload.
+5. **Two independent checkers** look at the finished film before you get the link. A wrong picture or number, an early reveal, private data or a broken cut is fixed first.
+6. **Notes by segment** in the player. While you watch, Claude can prepare corrections to your saved notes in separate copies. The video you are watching stays as it is, and nothing goes in until you say go. [Preview a few scenes or replace a still](docs/v3/long.md#fast-feedback-during-revisions) without rebuilding unrelated scenes. Run the assembled layout check before sharing the revision.
+7. **The 4K final**, with chapters and captions for the upload.
 
 Eight chapter writers now work in parallel by default, each in its own copy of the project, with quicker stills and layout checks. On one 18-minute video, 204 scenes, that and the faster tools brought the first version from about 95 to 63 minutes on the author's Windows PC with an NVIDIA card. The 4K can be prepared while you watch the review, so your approval mostly has to publish it. Most of the [speed switches](.claude/skills/claude-edit/switches.md) are on only on Windows. None of this has run on a Mac or Linux, and no brand-new long video has gone from raw take to final through all of it yet.
 

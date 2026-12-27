@@ -42,7 +42,7 @@ Use the second command only while a final is running. Check status when each eve
 
 After a click, update the desktop next-step box when available. Replace the old question with what actually happened and the next real decision, if any. Keep chat and the visible status consistent.
 
-A saved note is separate from permission to implement it. Keep the visible picture stable while Chase reviews. Approved background cache work may continue. Use [short notes](short-notes.md) only after his go-ahead. Resume a frozen round from the actual ledger. Do not waive findings, discard a note or approve on his behalf.
+A saved note is separate from permission to implement it. Keep the visible picture stable while Chase reviews. Approved background cache work may continue. On a long-form review, corrections may be prepared in separate copies while he watches ([his notes](long.md#7-his-notes)): that changes nothing he sees, is never reported to him as done, and goes into the project only after his go-ahead. Use [short notes](short-notes.md) only after his go-ahead. Resume a frozen round from the actual ledger. Do not waive findings, discard a note or approve on his behalf.
 
 ## Recovery and delivery
 

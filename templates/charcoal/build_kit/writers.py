@@ -111,7 +111,8 @@ def stage_assets(source, dest, copy_assets):
         (dest / name).mkdir(exist_ok=True)
 
 
-def prepare(home, specs, *, copy_assets=False):
+def prepare(home, specs, *, copy_assets=False, stage=stage_assets):
+    """stage(full/assets, <copy>/assets, copy_assets) fills the copy's artwork. tools/note_drafts.py brings only what one section shows."""
     groups = split(specs)
     home = Path(home).absolute()
     full, assets = home / "full", home / "full/assets"
@@ -161,7 +162,7 @@ def prepare(home, specs, *, copy_assets=False):
             dest = slot / path.relative_to(full)
             dest.parent.mkdir(exist_ok=True, parents=True)
             shutil.copy2(path, dest)
-        stage_assets(assets, slot / "assets", copy_assets)
+        stage(assets, slot / "assets", copy_assets)
         receipt.update(lead=shared, staged=inputs(slot))
         if inputs(full) != shared:
             raise ValueError("project refreshed during setup. Finish the media refresh and use fresh suffixes.")

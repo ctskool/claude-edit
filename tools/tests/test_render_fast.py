@@ -184,6 +184,21 @@ def test_one_4k_drawing_serves_the_review_and_the_4k_pass(designed, seeds, monke
     assert not list(designed.glob(".worker-*"))
 
 
+@pytest.mark.parametrize("ends, says", [("print('  1. 0:00.50 WRONG PICTURE')", False), ("raise SystemExit('cannot read it')", True), ("import os; os._exit(9)", True)])
+def test_a_picture_check_that_stopped_is_said_last_and_the_film_stands(designed, seeds, monkeypatch, capfd, ends, says):
+    cut_in_software(monkeypatch, seeds); ordinary(monkeypatch, seeds, [])
+    monkeypatch.setattr(render_slices, "FAST", False)
+    stub, real = designed / "stub.py", subprocess.run
+    stub.write_text(ends)
+    monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: real([str(stub) if str(x).endswith("picture_check.py") else x for x in cmd]
+                                                                     if isinstance(cmd, list) else cmd, *a, **k))
+    film = render(designed, args("one"), gpu=True)              # no error: the exit code of the render stays what it was
+    last = capfd.readouterr().out.splitlines()[-1]
+    assert film.is_file() and ("PICTURE CHECK DID NOT FINISH" in last) == says
+    if says:
+        assert f'picture_check.py" "{film}" --project "{designed}"' in last
+
+
 @pytest.mark.parametrize("body", ["process.exit(1);", "fs.writeFileSync(out, 'half a film');", GATE + "process.exit(86);"])
 def test_a_failed_fast_reel_is_drawn_the_ordinary_way_and_says_so(designed, seeds, monkeypatch, capsys, body):
     cut_in_software(monkeypatch, seeds); calls = []; ordinary(monkeypatch, seeds, calls)

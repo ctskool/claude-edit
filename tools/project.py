@@ -17,6 +17,7 @@ import sys
 
 if __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ahead
 import cut_binding
 import editor_config as config
 import editor_route
@@ -36,6 +37,7 @@ def project_home(root, run_id):
     home = run_state.run_home(root, run_id)
     if home.resolve() != home or config.frozen_id(run_id) or (home / "bundle.json").exists():
         raise ValueError(f"open the working project, never a link or frozen final: {run_id}")
+    ahead.refuse(home, "opening it as a project")
     return home
 
 

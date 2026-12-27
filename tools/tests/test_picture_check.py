@@ -1,5 +1,6 @@
 """picture_check.py and camera_check.py: every fault put in by hand is found, fair pictures stay quiet, and nothing is off by a frame."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -154,6 +155,32 @@ def test_a_real_file_in_parts_and_by_scene(project):
     assert one["findings"] == [] and one["looked_at"] <= 116
     with pytest.raises(SystemExit):
         pc.check(mp4, project, only=["nope"], gpu=False)
+
+
+def test_a_look_at_a_few_scenes_leaves_the_report_of_the_whole_film_alone(project, monkeypatch, capsys):
+    mp4 = project / "out/x-v1.mp4"
+    whole = pc.check(mp4, project, gpu=False)
+    kept = {p: p.read_bytes() for p in (project / "review").iterdir()}
+    monkeypatch.setattr(sys, "argv", ["picture_check.py", str(mp4), "--project", str(project), "--scenes", "title", "--cpu"])
+    pc.main()
+    said = capsys.readouterr().out
+    assert {p: p.read_bytes() for p in kept} == kept and json.loads((project / "review/picture-x-v1.json").read_text())["looked_at"] == N
+    part = project / "review/picture-x-v1-scenes.json"
+    assert str(part) in said and str(part.with_suffix(".jpg")) in said and json.loads(part.read_text())["looked_at"] < N
+    assert whole["sheets"] == [str(project / "review/picture-x-v1.jpg")]
+    pc.check(mp4, project, only=["title"], gpu=False, out=project / "mine.jpg")          # a name that is asked for is used
+    assert (project / "mine.json").is_file()
+
+
+def test_findings_and_odd_letters_in_his_words_are_no_failed_check(project):
+    """render_slices.py takes any exit code but 0 for a check that stopped."""
+    save(project / "raw/cut_words.json", [["\u2192", 10.9, 11.1, 0]])
+    r = subprocess.run([sys.executable, "-B", pc.__file__, str(project / "out/x-v1.mp4"), "--project", str(project), "--cpu"], capture_output=True,
+                       env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+    assert r.returncode == 0 and b"WRONG PICTURE" in r.stdout, r.stderr
+    (project / "out/x-v1.mp4").write_bytes(b"half a film")
+    r = subprocess.run([sys.executable, "-B", pc.__file__, str(project / "out/x-v1.mp4"), "--project", str(project), "--cpu"], capture_output=True)
+    assert r.returncode == 1
 
 
 def test_a_gpu_decode_that_fails_falls_back_and_says_so(project, monkeypatch):
@@ -374,7 +401,7 @@ def test_both_renderers_make_the_sheet_and_only_an_nvidia_card_counts(monkeypatc
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "templates/charcoal/build_kit"))
     import render_slices, render_slices_x264
     ran = []
-    monkeypatch.setattr(render_slices.subprocess, "run", lambda cmd, **k: ran.append(cmd) or NS(stdout=" V....D h264_nvenc "))
+    monkeypatch.setattr(render_slices.subprocess, "run", lambda cmd, **k: ran.append(cmd) or NS(stdout=" V....D h264_nvenc ", returncode=0))
     job = NS(out="v1.mp4", home="work/film")
     render_slices.picture_sheet(NS(rev="v1", res=""), job)
     assert len(ran) == 1 and "picture_check.py" in ran[0][2]

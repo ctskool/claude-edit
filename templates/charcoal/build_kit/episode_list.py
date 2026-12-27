@@ -6,6 +6,11 @@
 
 STOP (exit 1): his face window goes off in the middle of a scene. Move it to the scene's start, or say why in the
 section: face(t, "off", 0, { why: "the chart needs the corner" }).
+STOP also when his window changes place or size inside a running sentence, a comma included: let it change between two
+sentences, or say why in the same way ("he points there"). After a mere "So," or "But" only a change of sides stops. Gone for under a second and back elsewhere counts as a change of place.
+STOP also when his window vanishes in the middle of running words: no mark and no pause before the cut. "Uh" is neither. At a
+scene's start a "why" does not help: "no free corner" says why it goes, not why there. His full camera, or his camera inside
+the next scene, is no vanishing. Coming back is never a fault.
 The list (exit 0) is at most 12 lines, most important first. Fix a line or leave it: nothing in it is a failure.
   FACE    his camera alone for over 8.5 s, too long without a picture
   DEMO    his camera between two shots of his own recording: the demo stays the picture
@@ -13,7 +18,9 @@ The list (exit 0) is at most 12 lines, most important first. Fix a line or leave
   WINDOW  his window leaves in mid-sentence while the same graphic stays: it looks like a mistake
   TWICE   the same seconds of the same file in two chapters (one line for all of them)
   LATE    something appears under 0.8 s before its scene ends, and is gone in the next (one line for all of them)
+  HOLD    his window stands on one side for under 3 s, with a jump between left and right before or after it
   MOVES   the window changes corner again within 8 s
+preflight.py asks the chapter's writer for an answer to each WINDOW, and to a MOVES under 3 s or from side to side (answers.py). A HOLD is repaired.
 The closing opinion and the Chase AI+ read may stay on his face, so they are not listed. A first chapter titled Chase AI+ makes
 the whole video a pitch: FACE, CENTER and DEMO are then off, and the list says so. Chase AI+ is the author's own product: put
 yours in PLUS below.
@@ -21,6 +28,7 @@ yours in PLUS below.
 import argparse
 from collections import Counter, defaultdict
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -36,6 +44,14 @@ EDGE = 0.1        # a change of the window this close to a scene's edge belongs 
 FADE = 0.3        # a fade out (0.25 s) that ends on the edge does too
 REVEAL = 0.8
 AGAIN = 8.0
+BRIEF = 3.0       # one side held shorter than this beside a jump reads as a twitch
+BLINK = 1.0       # his window gone for less than this and back elsewhere is a jump, not a departure
+PAUSE = 0.5       # a sentence without its full stop in the transcript: a silence this long ends it too
+HESITATES = 2.0   # "the second one looks, uh. (1.2 s) A little slower": one sentence, until the silence is this long
+END = re.compile(r"[.?!][\"'”’)]*$")
+MARK = re.compile(r"[.?!,;:…–—-][\"'”’)]*$")
+OPENER = re.compile(r"((so|and|but|or|well|now|then|okay|ok|yeah|like|again|you know|i mean|uh|uhm|um|er|erm|hmm)( |$))+")
+FILLER = re.compile(r"(uh|uhm|um|er|erm|hmm)\W*", re.I)
 LINES = 12
 SAME = 0.9        # two pages with this share of their markup in common are one graphic
 VIDEO = re.compile(r"<video\b[^>]*>")
@@ -68,7 +84,7 @@ def number(tag, name):
 
 def window(page, places):
     """The face window's changes as the built page has them: [{t, place, fade}]. A chapter copy has no faces.json."""
-    first = re.search(r'gsap\.set\("#facewin", \{([^}]*)\}', page)
+    first = re.search(r'gsap\.set\("#facewin", \{(.*)\}\);', page)      # to the line's end: the place in it has braces of its own
     if not first:
         return []
 
@@ -126,18 +142,19 @@ def load(project):
         film = row.get("ff") or {}
         place = (film or row.get("pg") or {}).get("place")
         s = {"id": row["id"], "a": row["start"], "b": row["end"], "place": place, "html": "", "cam": 0.0, "film": 0.0,
-             "screen": film.get("src") == "screen", "videos": [], "pictures": False,
+             "him": film.get("src") == "cam", "screen": film.get("src") == "screen", "videos": [], "pictures": False,
              "part": next((i for i, q in enumerate(sections) if q["start"] - .01 <= first["start"] < q["end"] - .01), None)}
         path = project / "compositions" / (row["id"] + ".html")
         if path.is_file():
             s["html"] = path.read_text("utf8")
         else:
             missing += 1
+            s["him"] = s["him"] or any(c["src"] == "cam" and i.startswith(row["id"] + "-") for i, c in clips.items())
         for tag in VIDEO.findall(s["html"]):
             clip, size = clips.get(attr(tag, "id")), SIZE.search(tag)
             area = float(size[1]) * float(size[2]) / (1920 * 1080) if size else 0.0
             if clip and clip["src"] == "cam":
-                s["cam"] = max(s["cam"], area)
+                s["cam"], s["him"] = max(s["cam"], area), True
                 continue
             s["film"] = max(s["film"], area)
             s["pictures"] = True
@@ -152,7 +169,8 @@ def load(project):
         s["screen"] = s["screen"] and not s["face"]
         s["large"] = not s["face"] and s["pictures"] and s["cam"] > max(.2, s["film"])
         scenes.append(s)
-    return {"scenes": scenes, "sections": sections, "faces": faces, "fades": fades, "words": words,
+    side = {n: "left" if x + 480 * s / 2 < 960 else "right" for (x, _, s), n in places.items()}
+    return {"scenes": scenes, "sections": sections, "faces": faces, "fades": fades, "words": words, "side": side,
             "missing": missing, "end": words[-1][1]}
 
 
@@ -230,13 +248,137 @@ def whole_pitch(data):
     return data["scenes"][0]["part"] == 0 and data["scenes"][0]["a"] < .1 and bool(PLUS.search(data["sections"][0]["title"]))
 
 
+def quote(data, a, b, most=12):
+    """What he says there. Whole words only: one that is mostly outside belongs to the neighbour."""
+    got = [w for x, y, w in data["words"] if a - .02 <= (x + y) / 2 < b]
+    return '"' + " ".join(got[:most]) + (" ..." if len(got) > most else "") + '"' if got else "(nothing said)"
+
+
+def split(words, t):
+    """What he has begun to say at a cut, and what comes after it."""
+    return [w for w in words if w[0] < t - .05], [w for w in words if w[0] >= t - .05]
+
+
+def inside(words, t):
+    """Where a cut at t falls: "words" (nothing marks it), "clause" (a comma), None between two sentences."""
+    heard, coming = split(words, t)
+    if not (heard and coming):
+        return None
+    silence = coming[0][0] - heard[-1][1]
+    if FILLER.fullmatch(heard[-1][2]) and silence < HESITATES:
+        said = next((w for w in reversed(heard) if not FILLER.fullmatch(w[2])), None)
+        if said and not END.search(said[2]):
+            return "words"
+    if END.search(heard[-1][2]) or silence >= PAUSE:
+        return None
+    return "clause" if MARK.search(heard[-1][2]) else "words"
+
+
+def opened(words, t):
+    """Only "So," or "But, um," of the sentence is said: the cut still reads as its beginning."""
+    heard, said = split(words, t)[0], []
+    for w, after in zip(reversed(heard), [None, *reversed(heard)]):
+        if END.search(w[2]) or after and after[0] - w[1] >= PAUSE:
+            break
+        said.insert(0, re.sub(r"\W", "", w[2].lower()))
+    return bool(OPENER.fullmatch(" ".join(said)))
+
+
+def breaks(words, t):
+    """The full stops nearest to t, with the words that follow them: what a writer's cue() needs. No full stops at all: the pauses."""
+    starts = [i for i in range(1, len(words)) if END.search(words[i - 1][2]) and not (FILLER.fullmatch(words[i - 1][2]) and inside(words, words[i][0]))]
+    starts = starts or [i for i in range(1, len(words)) if words[i][0] - words[i - 1][1] >= PAUSE]
+    near = [i for i in starts if words[i][0] < t - .05][-1:] + [i for i in starts if words[i][0] > t + .05][:1]
+    return "Sentence breaks: " + ", ".join(f"{clock(words[i][0])} before \"{' '.join(w for *_, w in words[i:i + 3])}\"" for i in near) + "." if near else ""
+
+
+def window_stops(data):
+    """His window changing place, or vanishing, inside a sentence."""
+    scenes, words, side, was, out = data["scenes"], data["words"], data.get("side", {}), None, []
+    stood = (None, 0)
+    for f in data["faces"]:
+        t, now, before = f["t"], f["place"], was
+        was = now
+        if now == "off" and before not in (None, "off"):
+            stood = (before, t)
+        elif before == "off" and t - stood[1] < BLINK:
+            before = stood[0]
+        fades = now == "off" and round(t, 2) in data["fades"]
+        start = next((s for s in scenes if -EDGE <= s["a"] - t <= (FADE if fades else EDGE)), None)
+        s = start or next((s for s in scenes if s["a"] <= t < s["b"]), None)
+        last = next((q for q in scenes if s and q["a"] <= min(t, s["a"] if start else t) - .02 < q["b"]), None)
+        if before in (None, "off", now) or not (s and last):       # nothing stood there, or not known: another writer's scene
+            continue
+        cut, a, b = inside(words, t), side.get(before), side.get(now)
+        jumps = a and b and a != b
+        if cut and fades:
+            cut = inside(words, t + FADE)
+        if not cut or not jumps and opened(words, t):
+            continue
+        if now == "off":
+            if cut != "words" or s["him"] or f.get("why") and not start:
+                continue
+            what = f"vanishes ({before} to off) in the middle of running words"
+        elif f.get("why"):
+            continue
+        else:
+            what = (f"jumps from {a} to {b} ({before} to {now})" if jumps else f"moves from {before} to {now}") + " inside a sentence"
+        where = f"from {last['id']} to {s['id']}" if start else f"{t - s['a']:.1f} s into {s['id']}"
+        heard, coming = split(words, t)
+        said = " | ".join(" ".join(w for *_, w in part) for part in (heard[-6:], coming[:5]))
+        out.append({"kind": "STOP", "t": round(t, 2), "text": f'his window {what}, {where}: "{said}". {breaks(words, t)}'.rstrip()})
+    return out
+
+
+def window_lines(data):
+    """The places where his window may be a fault, one by one: [{rule, ask, t, text, scenes, frames, key}]. `ask`: its writer answers."""
+    scenes, faces, side = data["scenes"], data["faces"], data.get("side", {})
+    first, last = scenes[0]["a"], scenes[-1]["b"]
+    frame = lambda t: min(max(round(t * FPS), math.ceil(first * FPS - .005)), round(last * FPS) - 1)
+    there = lambda *times: list(dict.fromkeys(s["id"] for t in times for s in scenes if s["a"] <= t < s["b"]))
+    out = []
+
+    def add(rule, t, text, times, key, ask=True):
+        out.append({"rule": rule, "ask": ask, "t": round(t, 2), "text": text, "scenes": there(*times) or [scenes[0]["id"]],
+                    "frames": sorted({frame(x) for x in times}), "key": key})
+    for p, q in zip(scenes, scenes[1:]):
+        if p["place"] in (None, "off") or q["place"] != "off" or p["face"] or q["face"] or not (p["html"] and q["html"]):
+            continue
+        before = [w for w in data["words"] if w[0] < q["a"] - .06]
+        if before and not re.search(r"[.?!]$", before[-1][2]) and q["a"] - before[-1][1] < .5 and alike(p, q) >= SAME:
+            add("WINDOW", q["a"], f"his window leaves in mid-sentence and the graphic may stay ({p['id']} to {q['id']}). {quote(data, q['a'] - 2, q['a'] + 1.5)}",
+                (q["a"] - .1, q["a"] + .1), [p["place"]])
+
+    held = []        # [from, side, place]: left, right, off, or neither
+    for f in faces:
+        now = "off" if f["place"] == "off" else side.get(f["place"])
+        if f["t"] < first - .05:
+            now = None               # before this chapter: the build's own first place, not what the neighbour shows
+        if not held or held[-1][1] != now:
+            held.append((f["t"], now, f["place"]))
+    short = []
+    for (_, was, _), (a, now, place), (b, then, after) in zip(held, held[1:], held[2:]):
+        if now in ("left", "right") and b - a < BRIEF and {was, then} & {"left", "right"} and first + .05 < a < last:
+            short.append((a, b))
+            add("HOLD", a, f"his window stands {now} for only {b - a:.1f} s, until {clock(b)}, with a jump between left and right beside it. {quote(data, a - 1, b + 1)}",
+                (a - .1, a + .1, b - .1, b + .1), [was, now, then, round(b - a, 1)])
+
+    seen = [f for f in faces if first - .5 <= f["t"] < last]
+    for p, q in zip(seen, seen[1:]):
+        length = q["t"] - p["t"]
+        if "off" in (p["place"], q["place"]) or p["place"] == q["place"] or length >= AGAIN or any(q["t"] == a or a <= p["t"] and q["t"] <= b for a, b in short):
+            continue
+        add("MOVES", q["t"], f"his window goes from {p['place']} to {q['place']} after {length:.1f} s. {quote(data, q['t'] - 1.5, q['t'] + 1.5)}",
+            (q["t"] - .1, q["t"] + .1), [p["place"], q["place"], round(length, 1)],
+            length < BRIEF or side.get(p["place"]) != side.get(q["place"]))      # up or down on one side after a while is the director's to weigh
+    return out
+
+
 def look(data):
     scenes, words, sections = data["scenes"], data["words"], data["sections"]
 
     def said(a, b, most=12):
-        # Whole words only: one that is mostly outside belongs to the neighbour.
-        got = [w for x, y, w in words if a - .02 <= (x + y) / 2 < b]
-        return '"' + " ".join(got[:most]) + (" ..." if len(got) > most else "") + '"' if got else "(nothing said)"
+        return quote(data, a, b, most)
 
     pitch = whole_pitch(data)
 
@@ -267,7 +409,11 @@ def look(data):
             if not s:
                 continue   # between two sections of a chapter copy: another writer's scene
             stops.append({"kind": "STOP", "t": round(f["t"], 2), "text": f"his window goes off {f['t'] - s['a']:.1f} s into {s['id']}, "
-                          f"{s['b'] - f['t']:.1f} s before it ends. {said(f['t'] - 1.5, f['t'] + 1.5)}"})
+                          f"{s['b'] - f['t']:.1f} s before it ends. {said(f['t'] - 1.5, f['t'] + 1.5)}"
+                          + (" The scene itself starts in mid-words. " + breaks(words, s["a"]) if inside(words, s["a"]) == "words" else "")})
+
+    have = {f["t"] for f in stops}
+    stops = sorted(stops + [f for f in window_stops(data) if f["t"] not in have], key=lambda f: f["t"])
 
     demos, small = defaultdict(list), defaultdict(list)
     for i, j in runs(scenes, "face"):
@@ -295,12 +441,10 @@ def look(data):
         if total > DEMO:
             add("DEMO", spots[0][0], f"{part(at)}: {len(spots)} cut{'s' * (len(spots) > 1)} to his face inside his recording, {total:.0f} s: {places(spots)}. {said(*big, 8)}")
 
-    for p, q in zip(scenes, scenes[1:]):
-        if p["place"] in (None, "off") or q["place"] != "off" or p["face"] or q["face"] or not (p["html"] and q["html"]):
-            continue
-        before = [w for w in words if w[0] < q["a"] - .06]
-        if before and not re.search(r"[.?!]$", before[-1][2]) and q["a"] - before[-1][1] < .5 and alike(p, q) >= SAME:
-            add("WINDOW", q["a"], f"his window leaves in mid-sentence and the graphic may stay ({p['id']} to {q['id']}). {said(q['a'] - 2, q['a'] + 1.5)}")
+    window = window_lines(data)
+    for w in window:
+        if w["rule"] != "MOVES":
+            add(w["rule"], w["t"], w["text"])
 
     uses, twice = defaultdict(list), defaultdict(lambda: [0.0, None, None])
     for s in scenes:
@@ -350,13 +494,11 @@ def look(data):
         s = gone[0][1]
         add("LATE", s["b"] - gone[0][0], f"on screen for under {REVEAL} s, then gone: {some}{more(gone, 4)}. {said(s['b'] - 2, s['b'], 8)}")
 
-    seen = [f for f in data["faces"] if scenes[0]["a"] - .5 <= f["t"] < scenes[-1]["b"]]
-    quick = [(q["t"] - p["t"], q["t"], p["place"], q["place"]) for p, q in zip(seen, seen[1:])
-             if "off" not in (p["place"], q["place"]) and p["place"] != q["place"] and q["t"] - p["t"] < AGAIN]
+    quick = [(w["key"][2], w["t"], *w["key"][:2]) for w in window if w["rule"] == "MOVES"]
     if quick:
         some = ", ".join(f"{clock(t)} {a} to {b} after {d:.1f} s" for d, t, a, b in sorted(quick)[:3])
         add("MOVES", min(quick)[1], f"his window changes place within {AGAIN:.0f} s of the last change, {len(quick)} time{'s' * (len(quick) > 1)}. Quickest: {some}")
-    order = ["FACE", "CENTER", "DEMO", "WINDOW", "TWICE", "LATE", "MOVES"]
+    order = ["FACE", "CENTER", "DEMO", "WINDOW", "HOLD", "TWICE", "LATE", "MOVES"]
     found.sort(key=lambda f: (order.index(f["kind"]), f["t"]))
     return stops, found
 
@@ -413,9 +555,10 @@ def main(argv=None):
     if not stops and not found:
         print("  nothing to look at")
     if stops:
-        print('Move each STOP to its scene\'s start, or give the reason: face(t, "off", 0, { why: "..." }).')
+        print("Repair a STOP inside a sentence in one go: leave his window as it is over that cut and lay the scene out around it, or cut at one of the breaks named.")
+        print('An "off" inside a scene goes to the scene\'s start. If it must be: face(t, place, 0, { why: "..." }), but no reason lets him vanish in mid-words at a scene\'s start.')
     if args.json:
-        args.json.write_text(json.dumps({"project": str(project), "stops": stops, "list": found, "missing": data["missing"]}, indent=1), "utf8")
+        args.json.write_text(json.dumps({"project": str(project), "stops": stops, "list": found, "ask": [w for w in window_lines(data) if w["ask"]], "missing": data["missing"]}, indent=1), "utf8")
     return 1 if stops else 0
 
 

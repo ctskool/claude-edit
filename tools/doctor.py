@@ -35,7 +35,7 @@ PACKAGES = {
     "torch": ("torch", True),
     "transformers": ('"transformers>=5.13,<6"', True),
     "soundfile": ("soundfile", True),
-    "psutil": ("psutil", True),  # keeps a render off the Windows efficiency cores and stops one cleanly; only rendering ahead (long_warm.py) needs it
+    "psutil": ("psutil", True),  # keeps a render off the Windows efficiency cores and stops one cleanly; only rendering ahead (long_warm.py) needs it, and on Windows note_drafts.py lowers its priority with it
     "pytest": ("pytest", True),  # only tools/tests needs it; no edit does
     "demucs": ("-e _ext/demucs-lib", True),
     "earshot": ("-e _ext/earshot", True),
@@ -361,11 +361,11 @@ def check_layout(root):
     needed = (".claude/skills/claude-edit/SKILL.md", ".agents/skills/claude-edit-v3/SKILL.md",
               ".claude/skills/claude-edit/creative/episode.md", "templates/charcoal/CARD.md",
               "templates/charcoal/build_kit/writers.py", "templates/charcoal/build_kit/chapter_scope.py",
-              "templates/charcoal/build_kit/assemble_chapters.py", "templates/charcoal/build_kit/preflight.py",
+              "templates/charcoal/build_kit/assemble_chapters.py", "templates/charcoal/build_kit/preflight.py", "templates/charcoal/build_kit/answers.py",
               "templates/charcoal/build_kit/joins_check.py", "templates/charcoal/build_kit/layout_gate.py",
               "templates/charcoal/build_kit/layout_audit.mjs", "templates/charcoal/build_kit/layout_shards.py",
               "templates/charcoal/build_kit/layout_shards.mjs", "templates/charcoal/build_kit/tools/make_clips.py",
-              "tools/long_art.py", "tools/long_clips.py", "tools/long_keys.py", "tools/long_build.py", "tools/long_warm.py", "tools/edit_checks.py", "tools/page_check.py", "tools/page_check.mjs", "tools/beat_render/preflight.py",
+              "tools/long_art.py", "tools/long_clips.py", "tools/long_keys.py", "tools/long_build.py", "tools/long_warm.py", "tools/chapter_done.py", "tools/browser_budget.py", "tools/ahead.py", "tools/note_drafts.py", "tools/final_set.py", "tools/edit_checks.py", "tools/page_check.py", "tools/page_check.mjs", "tools/beat_render/preflight.py",
               "templates/charcoal/build_kit/storyboard.html", "templates/charcoal/build_kit/tools/build.mjs",
               "templates/HOUSE.md", "templates/ivory/TEMPLATE.md", "templates/ivory/build_kit",
               "templates/ivory/build_kit/assets/fonts", "templates/ivory/build_kit/assets/vendor/gsap.min.js",

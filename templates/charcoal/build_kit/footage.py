@@ -47,6 +47,7 @@ KIT = Path(__file__).resolve().parent
 ROOT = KIT.parents[2]
 sys.path[:0] = [str(KIT), str(ROOT / "tools")]
 from edit_files import exclusive, process_alive, write_json
+from long_clips import into_place
 import stills
 
 REV = 1                                     # raise when a small copy or a cut is made differently
@@ -568,7 +569,7 @@ def cut(home, copy, c):
         W, H = w, h
     recipe = {"rev": REV, "key": key, "from": c["from"], "moving": moving, "frames": frames, "speed": c["speed"], "crop": crop, "size": [W, H]}
     receipt = cache(home) / "cuts" / f"{copy.name}--{c['name']}.json"
-    with exclusive(cache(home) / "locks" / f"cut-{copy.name}-{c['name']}", timeout=120):
+    with exclusive(cache(home) / "locks" / f"cut-{copy.name}-{c['name']}", timeout=300):
         with contextlib.suppress(OSError, ValueError):
             s, old = out.stat(), json.loads(receipt.read_bytes())
             if old == dict(recipe, out=[s.st_size, s.st_mtime_ns]):
@@ -597,14 +598,10 @@ def cut(home, copy, c):
                 raise Refused(f"it came out with {got[-1]} frames, not {frames} at {W}x{H}: {src.name} runs out of pictures")
             if identity(src) != key:
                 raise Refused(f"{src.name} changed while it was cut. Run it again.")
-            for wait in (.1, .3, 1, 2, 4, None):
-                try:
-                    os.replace(stage, out)
-                    break
-                except PermissionError:                                # a browser taking stills has the old one open
-                    if wait is None:
-                        raise Refused(f"{out.name} is in use. Run it again in a moment.") from None
-                    time.sleep(wait)
+            try:
+                into_place(stage, out)                                 # a browser taking stills may have the old one open
+            except PermissionError:
+                raise Refused(f"{out.name} is in use. Run it again in a moment.") from None
         s = out.stat()
         receipt.parent.mkdir(exist_ok=True)
         write_json(receipt, dict(recipe, out=[s.st_size, s.st_mtime_ns]))

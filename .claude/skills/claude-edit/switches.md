@@ -39,7 +39,9 @@ Each was built and measured on a copy of a real project, on Windows 11 with an N
 | `LOOK_PARTIAL` | Sky and blueprint note round: only the frames that changed are drawn and joined into the kept render. It draws the whole short when it is not certain, and says why | one card changed: 196 of 1,993 frames drawn, the whole `player` step 548 s -> 309 s on a busy machine (its first run against the note round) |
 | `LOOK_DIRECT_PICTURE` | Sky and blueprint review: the picture he reviews is the finished whole render, encoded once | 93 s less on an 84 s short |
 
-**Settings, not on or off.** `RENDER_SLICES_WORKERS` (6) is the number of browsers per reel. `CLAUDE_EDIT_LAYOUT_LANES` caps the browsers of one layout check, otherwise chosen by cores and free memory, at most 8. `CLAUDE_EDIT_EDITIONS_JOBS` (2) is how many versions `editions.py` renders at once. `CUT_COPY_JOBS` (3) and `FACE_JOBS` (4) are how many stretches of the camera copy and the face track are made at once, 1 outside Windows.
+`CLAUDE_EDIT_STILLS_LEAN` belongs to `CLAUDE_EDIT_FAST_STILLS` and acts only where that is on: a clip frame for a still is read with two decoder threads and saved with fast compression, 1,189 ms -> 394 ms of processor time a frame, same pixels. `0` is the old way.
+
+**Settings, not on or off.** `RENDER_SLICES_WORKERS` (6) is the number of browsers per reel. `CLAUDE_EDIT_LAYOUT_LANES` caps the browsers of one layout check, otherwise chosen by cores and free memory, at most 8. `CLAUDE_EDIT_EDITIONS_JOBS` (2) is how many versions `editions.py` renders at once. `CUT_COPY_JOBS` (3) and `FACE_JOBS` (4) are how many stretches of the camera copy and the face track are made at once, 1 outside Windows. `CLAUDE_EDIT_STILLS_STORE_GB` (8) is how much disk the fast stills may use in the system's temporary folder for clip frames they have already read. Frames older than three days go by themselves.
 
 **The same on every system:**
 
@@ -47,11 +49,26 @@ Each was built and measured on a copy of a real project, on Windows 11 with an N
 - `CLAUDE_EDIT_WIDE_KEYS=1` goes back to long-form slice keys that hold whole files, so a small edit to a shared file draws every designed scene again.
 - `CLAUDE_EDIT_TIMES=0` stops the commands from writing their start and end to `work/<id>/times.jsonl`, which `tools/timesheet.py` reads. The file stays on your disk.
 
+**Added 2026-12-27, on by default on every system.** These change the order of the work or what is prepared, never what is approved. None has run on a Mac or Linux. `0` turns each off.
+
+| Switch | What it does | With `0` |
+|---|---|---|
+| `CLAUDE_EDIT_NOTE_DRAFTS` | Long-form: corrections to his saved notes are prepared in separate copies while he watches (`tools/note_drafts.py`). They go in only after his go-ahead. It makes no copy that would leave less than 20 GB of disk free | Notes are worked on after he submits |
+| `CLAUDE_EDIT_AHEAD` | Shorts: the rest is built in a provisional copy while he looks at the pilot (`tools/ahead.py`). It makes no copy that would leave less than 20 GB of disk free | Wait for his answer, then build the rest |
+| `CLAUDE_EDIT_REVIEW_SET` | Long-form: `review_set.py` makes numbered sets that never change, with motion strips, both sides of every cut, and before and after | The plain stills of `stills.py --all` |
+| `CLAUDE_EDIT_JOBS` | `job.py start` comes back at once and the command runs beside your work | The command runs right there |
+| `CLAUDE_EDIT_HEAVY_NOTE` | `stills.py` names a scene that is slow to draw. Advice only | No such line |
+| `CLAUDE_EDIT_BROWSER_BUDGET` | Stills, page checks and drawing ahead share one number of browsers. Stills come first, drawing ahead goes slower beside them | Nobody looks at the others |
+| `CLAUDE_EDIT_WARM_DONE` | Drawing ahead (NVIDIA card only) takes only chapters `tools/chapter_done.py` was run on | It draws every chapter that passed its preflight |
+
+`CLAUDE_EDIT_BROWSERS` sets that number of browsers (half the processors, at least 4). `CLAUDE_EDIT_WARM_SHARE` (2) is how many browsers' worth of drawing goes on while others work, `0` lets it stand still.
+
 **Off by default.** Set to `1` to try one.
 
 | Switch | What it does | Why it is off |
 |---|---|---|
 | `CLAUDE_EDIT_LOCK_TAIL=1` (the `bp.py` part) | Sky and blueprint player: the lock is held only while HyperFrames runs | Not run in a real player session |
+| `CLAUDE_EDIT_WARM_EARLY` | Drawing ahead also takes chapters that passed their preflight and still wait for a review, while no finished one waits | Estimated on one run: about 35 s less at the end for a third more frames drawn |
 | `RENDER_SLICES_DRAW_4K` | Long-form: the review is cut from slices drawn once at 4K. Needs `RENDER_SLICES_FAST` | Less work in all, but the first review of an 18-minute video took 23 minutes |
 
 **Leave off:** `CLAUDE_EDIT_RENDER_LPT` (4 to 6 s, pixels cannot be proven), `ASR_LIGHT_PROBE` (3 to 4 s).

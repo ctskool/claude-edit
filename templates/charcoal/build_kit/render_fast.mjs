@@ -63,6 +63,18 @@ function editBatch(page) {
 }
 `;
 
+// Drawing ahead (tools/long_warm.py) gives way to the writers' stills and page checks between two frames: while its pause
+// file is there no browser begins another one. A frame is held 40 s at most, because HyperFrames takes a minute without
+// one for a hang. The file is named after the drawing process: when that is gone, nobody would take the file away, and
+// nothing is held. Without the variable, which only drawing ahead sets, the code is not there at all.
+const PAUSE=`
+async function editPause() {
+  const from = Date.now(), gate = process.env.CLAUDE_EDIT_RENDER_PAUSE, drawer = Number(/-(\\d+)$/.exec(gate)?.[1]);
+  const gone = () => { try { if (drawer) process.kill(drawer, 0); return false; } catch (error) { return error.code === "ESRCH"; } };
+  while (editPauseFs.existsSync(gate) && Date.now() - from < 4e4 && !gone()) await new Promise((done) => setTimeout(done, 60));
+}
+`;
+
 function engine(source){
  let out=source;
  // A clip's frames are kept between renders by the clip's path. The renderer's working copies have a new path every
@@ -144,6 +156,10 @@ function canonicalKeyBlob(input) {`);
   out=replace(out,'return Object.assign(inject, { fresh:',`// PNG frames (clips with transparency) keep HyperFrames' own route: its file server rewrites a PNG's colour tags.
   const editPlain = [...frameLookup.videos.values()].every(({ extracted }) => { const [first] = extracted.framePaths.values(); return !first || first.endsWith(".jpg") && first.includes("__hyperframes_video_frames"); });
   return Object.assign(inject, { editBatches: editPlain, fresh:`);
+ }
+ if(process.env.CLAUDE_EDIT_RENDER_PAUSE){
+  const head='async function prepareFrameForCapture(session, frameIndex, time, seekOptions, heldVideoTime) {';
+  out='import * as editPauseFs from "node:fs";\n'+replace(out,head,PAUSE+head+'\n  await editPause();');
  }
  return out;
 }

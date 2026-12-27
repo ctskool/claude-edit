@@ -208,3 +208,10 @@ def test_rows_keep_a_scene_on_its_join():
     assert rows(old, [[0, 60], [90, 140]], 30) == [[3.9833, -.333333]]          # the tail: the end of the video moves
     assert rows(old, [[0, 50], [95, 150]], 30) == [[1.9833 + 5 / 30, -.5]] or rows(old, [[0, 50], [95, 150]], 30) == [[2.15, -.5]]
     assert rows(old, old, 30) == []
+
+
+def test_a_draft_for_a_note_on_the_old_version_is_left_alone(film, capsys):
+    shutil.copytree(film.home / "full-A", film.home / "full-note00-abcdef")     # tools/note_drafts.py makes these
+    approve(film)
+    assert ac.main([str(film.home)]) == 0, capsys.readouterr()
+    assert "preflight-A" in film.calls and not any("note00" in name for name in film.calls)

@@ -47,7 +47,7 @@ If verification stops after writing a cut, check that the saved cut is current a
 
 Start with the actual words and evidence. Keep draft work private. Reconcile timing, notes and source changes against the accepted cut before showing timed work.
 
-- **Shorts.** Start the [requested framing](prep.md) on draft footage. An eligible 30 fps camera crop can create its timing map and half-face video with a single decode. Inspect the real framing. The [kit review](../../tools/beat_render/README.md#checks-during-capture) can flag a suspect join during capture. Check the complete stitched review, including sound and the surrounding motion.
+- **Shorts.** Start the [requested framing](prep.md) on draft footage. An eligible 30 fps camera crop can create its timing map and half-face video with a single decode. Inspect the real framing. The [kit review](../../tools/beat_render/README.md#checks-during-capture) can flag a suspect join during capture. Check the complete stitched review, including sound and the surrounding motion. While the creator looks at the pilot, the rest can go on in a [provisional copy](../../.claude/skills/claude-edit/short-build.md#4-first-edit-in-the-chosen-look).
 - **Long form.** Gather original examples and start [independent chapters](long.md#parallel-chapters) as passages settle. Run each chapter's checks and stills review as soon as it is ready. Keep the GPU available for the accepted cut. Sync changed inputs, check connections across chapters, and run the full checks on the assembled scope before each handoff. Preserve the storyboard, pilot and full review.
 
 ## After the cut listen

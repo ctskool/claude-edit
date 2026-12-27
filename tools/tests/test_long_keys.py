@@ -168,7 +168,9 @@ def test_ground_is_the_kits_own():
 @pytest.mark.parametrize("extra", [
     "document.body.style.color='red'", "el.src='assets/x.png'", "const a='assets/'", "fetch('x')", "new Image()", "window.foo()",
     "el.style.backgroundImage='x'", "el['inner'+'HTML']; el.innerHTML='x'", "'\\u0061'", "eval('1')", "import('x')",
-    "el.setAttribute('href','x')", "document.createElement('img')", "[].constructor", "document['body']"])
+    "el.setAttribute('href','x')", "document.createElement('img')", "[].constructor", "document['body']",
+    "el.setAttribute(name,'x')", "el.setAttribute('src','x')", "el.setAttribute('style',x)", "el.setAttribute('d', a['src'])",
+    "el['setAttribute']('href','x')", "c.getContext('webgl')", "c.getContext(kind)", "c.getContext('2d').drawImage(new Image(),0,0)"])
 def test_a_script_that_could_load_a_file_is_not_named(extra):
     page = "<template><style>p{}</style><script>document.querySelector('p'); window.__timelines={}; %s</script></template>"
     assert long_keys.loads(page % "", scripts=1) == set()
@@ -523,3 +525,10 @@ def test_a_link_to_the_shared_camera_is_not_a_change_of_it(tmp_path):
     assert not long_warm.still(project, art)
     face.unlink()
     assert not long_warm.still(project, art)
+
+
+@pytest.mark.parametrize("body, script", [
+    ('<svg><path id="p" d="M0 0" vector-effect="non-scaling-stroke"/></svg>', """p.setAttribute("d", x || "M0 0"); p.setAttribute('stroke-width', 2)"""),
+    ('<canvas id="c" width="20" height="10"></canvas><img src="assets/stills/a.png">', 'c.getContext("2d").drawImage(img, 0, 0)')])
+def test_a_drawn_line_and_a_flat_canvas_are_named(body, script):
+    assert long_keys.loads(f"{body}<script>{script}</script>", scripts=1) == ({"assets/stills/a.png"} if "img" in body else set())

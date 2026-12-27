@@ -11,6 +11,9 @@ stage size for a 4K render; render_slices.py sets it and runs this itself before
 A scene that is only footage is built by ffmpeg straight from the cut (slices.json `ff`), so its clip file is not
 needed for a render and is skipped. --all makes those too: for `npx hyperframes preview`, a snapshot of such a scene,
 or `hyperframes check` on the whole page. Prepared chapter copies use their own writer-clips/.
+
+Any number of these may run at once in one folder (stills, a preflight and a render each start their own): a clip is made by
+one of them, the others wait for that one and take it. A clip and its receipt are only ever replaced by finished files.
 """
 import argparse, contextlib, hashlib, json, math, os, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +24,8 @@ SRC = {"screen": Path("../raw/cut.mp4"), "cam": Path("../raw/cam_cut.mp4")}
 # V3 sends the same SHA-256 it used for the slice key. Standalone previews check their local source.
 RAW_HASHES = json.loads(os.environ.get("CLAUDE_EDIT_RAW_HASHES", "{}"))
 RAW_REVISIONS = json.loads(os.environ.get("CLAUDE_EDIT_RAW_REVISIONS", "{}"))
-media_revision = remember_hash = None
+media_revision = remember_hash = exclusive = None
+into_place = os.replace
 # Run from work/<id>/full[-X] or use the shipped templates/charcoal/build_kit/tools/ script.
 here = Path(__file__).resolve().parent
 roots = [Path.cwd().parent.parent.parent]
@@ -33,6 +37,8 @@ for root in roots:
         from long_clips import known_hash, media_revision
         with contextlib.suppress(ImportError):       # a project may stand beside older shared tools
             from long_clips import remember_hash
+            from edit_files import exclusive
+            from long_clips import into_place
         break
 writer = Path(".writer.json").is_file()
 page = Path("index.html")
@@ -177,18 +183,37 @@ def match(path, recipe, rev):
         return None
 
 
+@contextlib.contextmanager
+def turn(out):
+    """One process at a time makes a clip. The lock ends with its process, however that ends. Without one (older shared
+    tools, a folder that cannot lock, ten minutes of waiting) the clip is made here too: nobody writes into another's file."""
+    with contextlib.ExitStack() as held:
+        if exclusive:
+            with contextlib.suppress(OSError):
+                held.enter_context(exclusive(Path(".hyperframes/clip-locks") / f"{out.parent.name}-{out.stem}.lock", timeout=600))
+        yield
+
+
 def publish(stage, out, recipe, checksum, rev):
     if rev and media_revision(SRC[recipe["src"]]) != rev:
         raise ValueError("cut changed while preparing a clip")
     receipt = stage.with_suffix(".json")
     receipt.write_text(json.dumps(dict(recipe, clip_sha256=checksum), sort_keys=True), encoding="utf8")
-    os.replace(stage, out)
-    os.replace(receipt, out.with_suffix(".json"))
+    into_place(stage, out)
+    into_place(receipt, out.with_suffix(".json"))
 
 
 def make(c, source, chapters):
-    source_hash, rev = source
     out = Path(c["file"])
+    with turn(out):
+        try:
+            return cut(c, out, source, chapters)
+        except PermissionError as error:
+            return f"FAIL  {c['id']}: {out.name} is in use by another program ({error}). Run it again in a moment."
+
+
+def cut(c, out, source, chapters):
+    source_hash, rev = source
     x, y, w, h = c["crop"]
     # A full shot starts and ends on snapped frames. Rounding its duration can be one frame short.
     frames = FF.get(c.get("footage")) or round((c["end"] - c["start"]) * 30 + 1e-6)
@@ -204,13 +229,13 @@ def make(c, source, chapters):
         side = out.with_suffix(".json")
         receipt = json.dumps(dict(recipe, clip_sha256=checksum), sort_keys=True)
         if side.read_text(encoding="utf8") != receipt:            # the clip stands, its place in the cut moved
-            fresh = out.with_suffix(".json.new")
+            fresh = out.with_suffix(f".json.{os.getpid()}")
             fresh.write_text(receipt, encoding="utf8")
-            os.replace(fresh, side)
+            into_place(fresh, side)
         return f"ok    {c['id']}"
 
     # Copy independently, then hash the staged bytes. A chapter may still be changing.
-    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".cut-") as td:
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".cut-", ignore_cleanup_errors=True) as td:
         stage = Path(td) / "new.mp4"
         for folder in chapters:
             candidate = folder / out.name

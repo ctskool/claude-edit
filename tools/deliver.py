@@ -11,6 +11,7 @@ From there on the project is the frozen bundle that picture came from, sound inc
 import argparse, json, os, re, shutil, subprocess, sys, tempfile, threading, time, uuid
 from fractions import Fraction
 from pathlib import Path
+import ahead
 import cut_binding
 import sound_mix as sound
 from doctor import npm_command
@@ -199,6 +200,7 @@ def deliver(a):
             or any(c in a.base for c in (":", "\\", "/"))):
         raise ValueError("base must be a filename without directories")
     project = Path(a.project).resolve()
+    ahead.refuse(project, "delivery")
     v3 = project.parent.name == "v2" and cut_binding.v3(project.parents[1] / "raw")
     if v3 and project.parents[1].parent != ROOT / "work":
         raise ValueError("deliver from the working project in this checkout")

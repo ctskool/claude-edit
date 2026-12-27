@@ -5,13 +5,15 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 
 from edit_files import media_revision
 
 KIT = Path(__file__).resolve().parents[1] / "templates/charcoal/build_kit"
 # The builders shipped before this one, all with today's recipe. A changed local tool may implement a different one.
 PREVIOUS = {"37cc4f7207461cfdcc41272362ba8096afd481ad87f3e8656351cf2f17163b6e",
-            "75342706a1e30ac988201aa28440fe7eec8d1c44ada68ade83f428b1616108c2"}
+            "75342706a1e30ac988201aa28440fe7eec8d1c44ada68ade83f428b1616108c2",
+            "69f3b49b415681e0a251c36e428a0613e90c0d31f34dfeda124d5ecaa06d73cb"}     # the last one before this: two at once could collide
 
 
 READ_BEFORE = "checks/.raw-hashes.json"
@@ -25,6 +27,21 @@ def builder(project):
         if sha256(data).hexdigest() in PREVIOUS or data == current.read_bytes().replace(b"\r\n", b"\n"):
             return current
     return local.resolve()
+
+
+def into_place(stage, out, wait=60.):
+    """Move a finished file over `out` in one step. Windows refuses while anybody reads the old one (stills, a layout check,
+    a hash): then a little later again, for at most `wait` seconds. Whoever reads meanwhile has the whole old file."""
+    end, pause = time.monotonic() + wait, .01
+    while True:
+        try:
+            os.replace(stage, out)
+            return
+        except PermissionError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(pause)
+            pause = min(pause * 1.5, .5)
 
 
 def _object(path):

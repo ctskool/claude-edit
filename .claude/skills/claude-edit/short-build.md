@@ -47,6 +47,12 @@ For **Sky and Blueprint**, run `python -B "$P/short.py" preflight 3.9 8.2` with 
 
 **Pilot look first.** Build the opening and first step before committing the whole video. Take six to eight stills with `npx hyperframes snapshot --at <times>`. Check the motion, especially the first second and any reveal a still cannot judge. Include geometry in the pilot QA. Missing scenes later in the plan may remain UNVERIFIED. After reconciling the approved cut, share the pilot and a sentence about where the rest goes, then wait for Chase. Skip this stop only if he asked to run straight through. Keep his direction in `RUN.md`. For engine-specific pilots use their look guides.
 
+**While he looks, go on in a provisional copy.** Send the pilot first, then run `python -B tools/ahead.py start work/<id>/v2/<style> --pilot <that mp4>`. Build the remaining beats in `work/<id>-ahead/v2/<style>`: captures, facts, scenes, sound cues, preflight, stills, and the review render last. Leave the pilot's own beats and shared styles there as he sees them. The copy is a guess: never show it, never mention it as done, never count it as approved. If the command refuses, wait as before. End every render in the copy before `adopt` or `drop`.
+- **He approves the pilot:** `ahead.py adopt work/<id>/v2/<style> --quote "<his exact words>"`, then the usual full preflight and review render in the real project. The unchanged picture is reused, so this is short. If `adopt` says the copy differs from the pilot he saw, open the picture it names before you decide.
+- **He asks for a change inside the pilot:** make it in the real project first, then `adopt`. Look at the later beats again for anything his note also touches.
+- **He changes the look, pace or direction:** `ahead.py drop work/<id>/v2/<style> --why "<his exact words>"`. Facts and captures stay. Rebuild the rest from his answer, never from the old scenes.
+- **You are not sure which it is:** drop it.
+
 The same agent builds, in the real kit:
 ```bash
 python templates/ivory/build_kit/new_project.py <id>     # --from-plan on first plan-only setup, --full-face only with permission

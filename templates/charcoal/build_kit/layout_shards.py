@@ -35,6 +35,7 @@ import time
 KIT = Path(__file__).resolve().parent
 SHORTS = KIT.parents[2]
 sys.path.insert(0, str(SHORTS / "tools"))
+import browser_budget  # noqa: E402
 from beat_render import tied  # noqa: E402
 from edit_files import exclusive, write_text  # noqa: E402
 
@@ -519,7 +520,8 @@ def lanes_for(wanted):
     """How many browsers this check may use now, with the slots held machine-wide: several writers check at once."""
     cores = os.cpu_count() or 1
     limit = os.environ.get("CLAUDE_EDIT_LAYOUT_LANES")
-    most = int(limit) if limit and limit.isdigit() and int(limit) else max(1, min(8, cores // 3, int((free_memory() - 3e9) // 1.1e9)))
+    most = int(limit) if limit and limit.isdigit() and int(limit) else max(1, min(
+        8, cores // 3, int((free_memory() - 3e9) // 1.1e9), browser_budget.for_checks()))      # stills somebody waits for come first
     slots, folder = [], Path(tempfile.gettempdir()) / "claude-edit-layout-lanes"
     try:
         for i in range(max(1, min(MACHINE_LANES, cores // 2))):

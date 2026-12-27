@@ -41,6 +41,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "beat_render")]
 from sound_mix import file_hash  # noqa: E402
 import store  # noqa: E402
 import edit_evidence as evidence  # noqa: E402
+import ahead  # noqa: E402
 import look_partial  # noqa: E402
 
 MARK = "engine.json"
@@ -62,6 +63,7 @@ def audio_inputs(project):
 def sound_only(spec, build, engine, *, from_sha=None):
     """Load a new, unapproved audio revision, without a browser render or a change to any frame."""
     import sound_look
+    ahead.refuse(spec.OUT, "sound")
     return sound_look.publish(spec, build, engine, from_sha=from_sha)
 
 
@@ -519,6 +521,7 @@ def promote(spec, out, finish, rev, picture_sha):
     """The approved picture's 1080p30 final from the whole render it was cut from: refuses unless that render, every input it read and the tools
     that made it are exactly as they were. Returns the finished file, where `final <rev>` puts it."""
     out = Path(out)
+    ahead.refuse(out, "a final")
     rec = store.read_json(out / "renders" / BIND)
     if not rec or rec.get("schema") != 1:
         raise Refused(f"no {BIND}: the approved picture was not rendered whole with {PROMOTE_ENV}=1")
@@ -557,6 +560,9 @@ def promote(spec, out, finish, rev, picture_sha):
 
 def load(spec, mp4, engine, *, unchanged_video_of=None):
     project = project_of(spec)
+    if ahead.is_ahead(project):
+        print(f"whole picture of the provisional copy: {mp4}\nnot loaded in the player: he has not answered about the pilot (tools/ahead.py)")
+        return None
     home, root = project.parents[1], store.open_store(store.root_of(project))
     mp4 = Path(mp4).resolve()
     fps, total, audio = probe(mp4)

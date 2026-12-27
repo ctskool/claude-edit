@@ -51,6 +51,13 @@ def reader():
     return {"reader": sha(HERE / "look_frames.mjs"), "draw": sha(HERE / "look_partial.mjs"), "chrome": sorted(p.name for p in chrome.glob("*")) if chrome.is_dir() else None}
 
 
+def switched_off():
+    """HyperFrames turns its fast parallel capture off for the whole computer after failed renders, until 20 clean ones. A few frames are then
+    drawn the slow way, cannot be joined, and the whole short is drawn after all: twice the wait. Read only, and asked before drawing."""
+    trip = ((_json(Path.home() / ".hyperframes" / "config.json") or {}).get("deParallelRouterBreaker") or {}).get("trip")
+    return bool(trip) and trip.get("version") == "0.9.13" and not os.environ.get("HF_DE_PARALLEL_ROUTER", "").strip()
+
+
 def kept(renders, rec, tools):
     """The last whole render with its list, if every byte is still what was written down. rec: renders/promote.json."""
     data = _json(renders / LIST)
@@ -310,6 +317,7 @@ def draw(out, whole, rows, total, inputs, rec, tools, *, turn=contextlib.nullcon
     the ordinary render has to. rec: the promote.json of the picture before (None at a first picture); turn() is held while a browser draws
     (the graphics card queue, when the caller does not already hold it)."""
     renders = Path(whole).parent
+    renders.mkdir(parents=True, exist_ok=True)     # a short whose first render is this one has no renders/ yet
     package = ROOT / "node_modules" / "hyperframes"
     if (_json(package / "package.json") or {}).get("version") != "0.9.13":
         say("whole render: this HyperFrames is not the one the partial draw was written for")
@@ -330,6 +338,8 @@ def draw(out, whole, rows, total, inputs, rec, tools, *, turn=contextlib.nullcon
                 spans = []
                 try:
                     base = kept(renders, rec, tools)
+                    if switched_off():
+                        raise Whole("HyperFrames has its fast capture switched off on this computer")
                 except Whole as e:
                     reason = str(e)
                 while not (tmp / "list.json").is_file() and page.poll() is None and film.proc.poll() is None:

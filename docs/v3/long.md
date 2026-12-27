@@ -6,7 +6,7 @@ Use this with [the long-form card](../../templates/charcoal/CARD.md). Keep the c
 
 Use the [shared first-edit commands](first-edit.md) for the cut. While the creator listens, connect each stable passage to its source material and start the pilot. Keep dependencies such as a later payoff with the chapter notes. After approval, sync the actual media, revisit every affected passage and its connections, then check the assembled episode. The full layout gate can overlap the two browser checks on separate copies. It still checks the same times and reports unresolved findings.
 
-Read [episode direction](../../.claude/skills/claude-edit/creative/episode.md) before references or scene inventory. The session leads the whole story and gives the [chapter writers](../../templates/charcoal/build_kit/BUILD-BRIEF.md) its short direction, real material and spoken edges. Preserve the four answers in `RUN.md`. One copy owns each section. A new idea can cross any number of cuts. Keep the shared commitments small enough for everyone to start together.
+Read [episode direction](../../.claude/skills/claude-edit/creative/episode.md) before references or scene inventory. The session leads the whole story and gives the [chapter writers](../../templates/charcoal/build_kit/BUILD-BRIEF.md) its short direction, real material and spoken edges. Preserve the four answers in `RUN.md`. One copy owns each section. A new idea can cross any number of cuts.
 
 For a new V3 scaffold the optional setup command takes the exact section names without `.mjs`. Use the real split for this episode. Stems can be new or already written.
 
@@ -30,7 +30,7 @@ python -B templates/charcoal/build_kit/preflight.py work/my-video --writer B
 
 The command runs cues and joins alongside local clip preparation. Layout starts once the clips are ready. For isolated feedback the stock builder prepares just the clips referenced by the preview. Keep `writer-clips/` until assembly has finished. The lead can copy a match without touching a writer's files.
 
-The local join check covers only selected frames, including disjoint sections, and identifies changed timing or a competing edit in `full`. Stills and layout use actual retimed frames. A changed project brief is a reason to read the new direction. It has no power to invalidate a render or grant approval. Pass current stills directly to the existing [independent reviewer](../../templates/charcoal/build_kit/REVIEW-BRIEF.md) for that group. Keep unreviewed work and feedback flowing in parallel.
+The local join check covers only selected frames, including disjoint sections, and identifies changed timing or a competing edit in `full`. Stills and layout use actual retimed frames. A changed project brief is a reason to read the new direction. It has no power to invalidate a render or grant approval. Pass current stills directly to the [independent reviewer](../../templates/charcoal/build_kit/REVIEW-BRIEF.md) for that group.
 
 When the render is idle the lead can collect the ready selections with one command. In this example A and B are ready. Files directly referenced by the selected pages in `assets/stills/` and `assets/media/` come along automatically. Use `--asset` only for extra dependencies such as a filename constructed by a script. Repeat it as needed.
 
@@ -50,7 +50,7 @@ Sync leaves chapter files and artwork alone. It checks for conflicting local edi
 
 ## Assembly checks
 
-Once the last chapter is written, start [drawing ahead](#render-and-review) in the background (`--warm --watch`, needs an NVIDIA card).
+Start [drawing ahead](#render-and-review) in the background when the writers start (`--warm --watch`, needs an NVIDIA card), and say of each chapter when it is done.
 
 After integrating the chapters, build the current scope from `work/my-video/full`. Use `node tools/build.mjs --partial` for the pilot, then `node tools/build.mjs` for the complete episode. After each build run the corresponding command from the editor root.
 
@@ -59,7 +59,7 @@ python -B templates/charcoal/build_kit/preflight.py work/my-video --partial
 python -B templates/charcoal/build_kit/preflight.py work/my-video
 ```
 
-Add `--serial` on a busy machine. Read the individual logs, `layout.json` and timings in the printed `checks/preflight-*/` directory. Exit 1 reports findings, including missing cues. Exit 4 indicates incomplete measurements, changed inputs or a failed command. Investigate all warnings, including distant cues, even on exit 0. Rebuild after changes. The optional `--scenes` preview cannot clear the assembled episode. If an episode has a separate ending after speech, the existing `dialogueEnd0` and `end0` must map to the end of the cut and the end of the build respectively. Start a separate scene on that boundary. Ordinary episodes need only their existing end time.
+Add `--serial` on a busy machine. Read the individual logs, `layout.json` and timings in the printed `checks/preflight-*/` directory. Exit 1 reports findings, including missing cues. Exit 4 indicates incomplete measurements, changed inputs or a failed command. Investigate all warnings, including distant cues, even on exit 0. A line with a short name in front may be a fault and changes no exit code: `python -B templates/charcoal/build_kit/answers.py work/my-video` (`--writer B` for a copy) exits 1 while one is neither repaired nor answered. Rebuild after changes. The optional `--scenes` preview cannot clear the assembled episode. If an episode has a separate ending after speech, the existing `dialogueEnd0` and `end0` must map to the end of the cut and the end of the build respectively. Start a separate scene on that boundary. Ordinary episodes need only their existing end time.
 
 For individual diagnostics, run `node tools/cuecheck.mjs` and `python -B tools/make_clips.py --all` in the relevant copy. From the editor root, run `python -B templates/charcoal/build_kit/joins_check.py work/my-video` with the same scope and `python -B templates/charcoal/build_kit/layout_gate.py work/my-video/full` on the built folder. Use `full-B` for writer B. While awaiting footage, you can already check the cues. The full preflight includes these checks.
 
@@ -69,7 +69,7 @@ The stock preview and render commands use the same verified cut identity. A reus
 
 On standard static pages the renderer tracks the stills and videos used in that scene. New artwork elsewhere can leave the opening untouched. Changes to the page, its dependencies, footage or camera still invalidate the affected work. Shared resources such as fonts stay in every page's key. Fonts, the animation library, the stage and engine settings are in every designed scene's key. A helper added to `build.mjs` or `kit.mjs`, a data file under `full/assets` or a raised `media_rev` changes no key by itself: what counts is the page they produce. A scene whose window moves is named by its own page, for the first six in a video. Unrecognized pages, further moving windows and dynamic asset choices retain the full artwork check, and the renderer names them. `CLAUDE_EDIT_WIDE_KEYS=1` restores the wide keys. An older pilot can supply matching frames only with verified cache records. The complete input list still governs approval. Keep all creative reviews and check the finished episode.
 
-Use the ordinary numbered storyboard. When a distant return is worth seeing together, the [optional linked view](../../templates/charcoal/build_kit/README.md#storyboardpy) reuses those rows. The lead checks the handoffs between chapter writers, the promise against its payoff and the sound across cuts in the existing pilot and review. Send only concrete fixes back, in parallel. No second overall still review for unchanged scenes.
+Use the ordinary numbered storyboard. When a distant return is worth seeing together, the [optional linked view](../../templates/charcoal/build_kit/README.md#storyboardpy) reuses those rows. The lead checks the handoffs between chapter writers, the promise against its payoff and the sound across cuts.
 
 ## Fast feedback during revisions
 
@@ -115,21 +115,31 @@ python -B templates/charcoal/build_kit/to_player.py work/my-video work/my-video/
 python -B tools/project.py status my-video --json
 ```
 
+**The last check.** `python -B tools/final_set.py work/my-video v1 --wait`, started beside the render, takes labelled stills, both sides of every cut, dense strips of the opening, the section joins and the reveals, and two finished prompts out of the film, into `review/final-v1/`. `machine.txt` says `NOT YET` until the picture check has ended; the command in it reads it again. It refuses a film whose scene list belongs to another build, and says so when the project was built again after the film (names under the pictures may then be off by one). How the two checkers work is in [the lead's page](../../.claude/skills/claude-edit/long.md#5-assemble). After a repair `python -B templates/charcoal/build_kit/changed.py work/my-video v1 v2` finds and shows only what changed.
+
 Read the current picture hash, scope and event cursor before handing off. Use the normal player listener. As soon as the full review is in the player, launch the next command in the background at normal priority. It draws the missing 4K slices, then makes the complete final join with its mastered voice, decodes every frame, measures it and keeps it aside. Add `--background` only if he is recording. Load the review first: the candidate belongs to that exact review.
 
 ```powershell
 python -B templates/charcoal/build_kit/render_slices.py work/my-video --res 4k --candidate
 ```
 
-Chapters can be drawn before the video is assembled. Start this in the background once the last chapter is written and the reviews and corrections are under way. Not earlier: while it draws, eight writers wait about 8 s instead of 5 s for a set of stills. It is a head start, not a gate, so never wait for it.
+Chapters can be drawn before the video is assembled. Start this in the background when the writers start and leave it running. It is a head start, not a gate, so never wait for it.
 
 ```powershell
 python -B templates/charcoal/build_kit/render_slices.py work/my-video --warm --watch
 ```
 
-Checked 2026-12-23 on an 18-minute video, on Windows with an NVIDIA card: its frames differ from a normal render as much as two normal renders differ from each other (12 scenes with the largest differences, worst frame 34.8 dB both ways, same picture to the eye). With the chapters drawn, the full review render took 49 s instead of 768 s. Drawing all eight chapters takes about 17 minutes, so an ordinary edit gets part of that. It has not been timed inside a whole edit yet.
+It draws a chapter only after somebody said that it is done: its last review fixes are in and its preflight passed. Say it at once for each chapter, not when all are finished. A chapter drawn before its fixes is drawn twice (in one measured edit 63% of the frames changed after the first hand-back, none after the last fix).
 
-It needs an NVIDIA card. It draws each chapter copy that passed its preflight and has not changed since at 1080p, into the same cache. `--res both` adds 4K afterwards. The assembled build finds those scenes by key. Before the cut is approved it draws only designed scenes without his footage. Afterwards it also cuts footage. It stops at once for a waiting render, a cut render, a transcription, a face track or an OBS recording, and leaves after 90 idle minutes. Name copies to limit it (`--warm A C`). It never joins and is never shown.
+```powershell
+python -B tools/chapter_done.py work/my-video A
+```
+
+Any later change to a file of that chapter takes the word back by itself. Run the preflight and say it again. It is not an approval and nothing is shown because of it. Without a letter the command lists which chapters are done.
+
+Checked 2026-12-23 on an 18-minute video, on Windows with an NVIDIA card: its frames differ from a normal render as much as two normal renders differ from each other (12 scenes with the largest differences, worst frame 34.8 dB both ways, same picture to the eye). With the chapters drawn, the full review render took 49 s instead of 768 s. Drawing all eight chapters takes about 17 minutes, so an ordinary edit gets part of that.
+
+It needs an NVIDIA card. It draws each finished chapter copy at 1080p, into the same cache, in the order they were done. `--res both` adds 4K afterwards. The assembled build finds those scenes by key. Before the cut is approved it draws only designed scenes without his footage. Afterwards it also cuts footage. Beside writers' stills and page checks it goes on at a third of its speed or more, and the log says what it gives way to (`CLAUDE_EDIT_WARM_SHARE=1` gives it less, `0` lets it stand still; `python -B tools/browser_budget.py` shows who has how many browsers; `CLAUDE_EDIT_BROWSER_BUDGET=0` turns the sharing off, `CLAUDE_EDIT_WARM_DONE=0` draws every chapter that passed its preflight). It stops at once for a waiting render, a cut render, a transcription, a face track or an OBS recording, and leaves after 90 idle minutes. Name copies to limit it (`--warm A C`). It never joins and is never shown.
 
 The candidate sits in `work/<id>/slices/candidates/`. It is not a delivery, `status` does not list it, and it grants nothing. A newer candidate replaces it. Do not send it.
 

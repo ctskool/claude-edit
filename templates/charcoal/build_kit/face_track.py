@@ -19,13 +19,17 @@ n < 0 trims -n frames off the end of the keep before it. n must be even (whole 3
                                        the new camera cut. Its keyframes then sit wherever a copied stretch begins, still
                                        never more than 30 frames apart; splice reads where they are.
 
-As a module: build_base(cam_cut, crop, out), build_again(...), splice(base, cam_cut, crop, ops, out). Never writes in place: x.new, then replace.
+As a module: build_base(cam_cut, crop, out), build_again(...), splice(base, cam_cut, crop, ops, out). Never writes in place: a file
+of its own, then replace.
   python face_track.py base <cam_cut.mp4> <crop W:H:X:Y> <out.mp4>
   python face_track.py splice <base.mp4> <cam_cut.mp4> <crop> <ops.json> <out.mp4>
 """
 import json, math, os, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[3] / 'tools'))            # last: tools/footage.py is not the kit's footage.py
+from long_clips import into_place
 
 W, H, FPS, GOP = 960, 1200, 30, 30
 # A keyframe on frames 0, 30, 60, ... and nowhere else (strict GOP, no scene-cut keyframes), no B-frames. The same line
@@ -104,14 +108,14 @@ def build_parts(cam_cut, crop, out, jobs, log=print):
         want = sum(r[1] for r in rows)
         lst = tmpd / 'list.txt'
         lst.write_text('ffconcat version 1.0\n' + ''.join(f"file '{f.resolve().as_posix()}'\nduration {n / FPS:.6f}\n" for f, n, _, _ in rows))
-        tmp = out.with_name(out.stem + '.new.mp4')
+        tmp = tmpd / 'joined.mp4'
         r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', str(lst), '-c', 'copy', '-an',
                             '-video_track_timescale', '15360', str(tmp)], capture_output=True, text=True)
         got = frames(tmp)
         if r.returncode or got != want:
             log(f'face track: joined {got} frames, expected {want}; building it in one go instead')
             return None
-        os.replace(tmp, out)
+        into_place(tmp, out)
         log(f'face track {out.name}: {want} frames, GPU decode, {jobs} stretches at once, {time.time() - t0:.0f} s')
         return want
     finally:
@@ -182,7 +186,7 @@ def build_again(old, old_pieces, cam_cut, pieces, crop, out, log=print, jobs=JOB
                 lines += [f"file '{old.resolve().as_posix()}'", f'inpoint {a / FPS + .004:.6f}',
                           *([f'outpoint {b / FPS - .004:.6f}'] if b != had else []), f'duration {(b - a) / FPS:.6f}']
         lst = tmpd / 'list.txt'; lst.write_text('\n'.join(lines) + '\n', encoding='utf8')
-        tmp = out.with_name(out.stem + '.new.mp4')
+        tmp = tmpd / 'joined.mp4'
         r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', str(lst), '-c', 'copy', '-an', '-bsf:v',
                             f'setts=pts=N*{15360 // FPS}:dts=N*{15360 // FPS}:duration={15360 // FPS}', '-video_track_timescale', '15360', str(tmp)],
                            capture_output=True, text=True)
@@ -195,7 +199,7 @@ def build_again(old, old_pieces, cam_cut, pieces, crop, out, log=print, jobs=JOB
             tmp.unlink(missing_ok=True)
             log(f'face track: the joined track is not right ({got} frames, expected {total}); building the whole track instead')
             return None
-        os.replace(tmp, out)
+        into_place(tmp, out)
         log(f'face track {out.name}: {total} frames, {again} encoded again in {len(todo)} stretches, the rest copied from '
             f'{old.name}, {time.time() - t0:.1f} s')
         return total
@@ -207,7 +211,7 @@ def build_again(old, old_pieces, cam_cut, pieces, crop, out, log=print, jobs=JOB
 def build_base(cam_cut, crop, out, log=print):
     """The whole track from the camera cut. NVDEC decode first; software decode if that stalls or fails (it has hung on
     camera files before). Scaling is software lanczos either way, so both give the same picture."""
-    out = Path(out); tmp = out.with_name(out.stem + '.new.mp4')
+    out = Path(out); tmp = out.with_name(f'{out.stem}.{os.getpid()}.new.mp4')      # this process's own: another may build the same track
     if JOBS > 1 and build_parts(cam_cut, crop, out, JOBS, log):
         return out
     head = ['ffmpeg', '-v', 'error', '-y', '-nostats', '-progress', 'pipe:1']
@@ -219,8 +223,10 @@ def build_base(cam_cut, crop, out, log=print):
     if rc:
         log(f'face track: GPU decode failed ({e.strip()[-200:]}); software decode instead')
         rc, e = watched(cpu, stall=120, first=180); route = 'software decode'
-        if rc: sys.exit('face track failed: ' + e)
-    os.replace(tmp, out)
+        if rc:
+            tmp.unlink(missing_ok=True)
+            sys.exit('face track failed: ' + e)
+    into_place(tmp, out)
     log(f'face track {out.name}: {frames(out)} frames, {route}, {time.time() - t0:.0f} s')
     return out
 
@@ -303,14 +309,14 @@ def splice(base, cam_cut, crop, ops, out, log=print):
                 sys.exit(f'face splice: a patch failed ({frames(pf)} of {n_out} frames)\n' + r.stderr[-600:])
             lines += [f"file '{pf.resolve().as_posix()}'", f'duration {n_out / FPS:.6f}']; want += n_out
         lst = tmpd / 'list.txt'; lst.write_text('\n'.join(lines) + '\n')
-        tmp = out.with_name(out.stem + '.new.mp4')
+        tmp = tmpd / 'joined.mp4'
         exact = [] if even else ['-bsf:v', f'setts=pts=N*{15360 // FPS}:dts=N*{15360 // FPS}:duration={15360 // FPS}']
         r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', str(lst), '-c', 'copy', '-an', *exact,
                             '-video_track_timescale', '15360', str(tmp)], capture_output=True, text=True)
         got = frames(tmp)
         if r.returncode or got != want:
             sys.exit(f'face splice: joined {got} frames, expected {want}\n' + r.stderr[-600:])
-        os.replace(tmp, out)
+        into_place(tmp, out)
     finally:
         for f in tmpd.iterdir(): f.unlink()
         tmpd.rmdir()
