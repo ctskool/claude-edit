@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; media-src 'self' blob:; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Edit Replay · Claude Edit</title>
+<link rel="stylesheet" href="../editor.css">
+</head>
+<body data-mode="loading">
+<div id="splash" aria-hidden="true"><span>CLAUDE EDIT &nbsp; / &nbsp; EDIT REPLAY</span></div>
+<video id="intro" preload="auto" playsinline disablepictureinpicture disableremoteplayback aria-hidden="true"></video>
+<video id="master" preload="auto" playsinline disablepictureinpicture disableremoteplayback aria-hidden="true"></video>
+<canvas id="editor" aria-label="Claude Edit replay. Press F for full screen and Space to start." aria-describedby="keys"></canvas>
+<div class="a11y">
+  <h1>Claude Edit replay</h1>
+  <p id="keys">The agent activity is simulated. Press F for full screen. Space plays or pauses. R returns to the empty stage. Enter plays the full approved cut. Press Esc to return to review. Press question mark to see all keys.</p>
+  <nav aria-label="Replay controls">
+   <button data-action="full" aria-keyshortcuts="f">Full screen</button>
+   <button data-action="play" aria-keyshortcuts="Space">Start replay</button>
+   <button data-action="reset" aria-keyshortcuts="r">Reset to empty stage</button>
+   <button data-action="mute" aria-keyshortcuts="m">Mute sound</button>
+   <button data-action="skip" aria-keyshortcuts="Enter">Play final cut</button>
+   <button data-action="prev" aria-keyshortcuts="[">Previous scene</button>
+   <button data-action="next" aria-keyshortcuts="]">Next scene</button>
+   <button data-action="loop" aria-keyshortcuts="l">Loop replay</button>
+   <button data-action="guides" aria-keyshortcuts="g">Selection guides</button>
+   <button data-action="solo" aria-keyshortcuts="v">Preview only</button>
+   <button data-action="info" aria-keyshortcuts="i">Project details</button>
+   <button data-action="keys">Keyboard shortcuts</button>
+   <button data-action="return" aria-keyshortcuts="Escape">Back to review</button>
+  </nav>
+  <div id="readout" role="status" aria-live="polite">Loading</div>
+</div>
+<output id="notice" role="alert"></output>
+<script src="../renderer.js"></script>
+<script src="../player.js"></script>
+</body>
+</html>

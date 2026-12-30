@@ -1,0 +1,72 @@
+[
+  {
+    "title": "Set up your editor",
+    "icon": "doc",
+    "example": "My project is Claude Edit",
+    "paras": [
+      "Set up a video editing project in [folder] on [operating system]. Keep my original files intact.",
+      "Check for HyperFrames, faster-whisper, FFmpeg and Playwright. Install any missing tools and create raw, references and B-roll folders.",
+      "Use [test clip] to check word timings, trim a copy and render a short title. Capture a frame with Playwright.",
+      "Show me the folder tree, the test frame and anything that failed."
+    ],
+    "start": 937,
+    "end": 1047,
+    "beat": 6
+  },
+  {
+    "title": "Build a rough cut player",
+    "icon": "time",
+    "example": "Keep the first hook",
+    "paras": [
+      "Transcribe [recording] in raw with word timings. Keep [hook] and the last complete take of each line.",
+      "Remove false starts and dead air. Keep deliberate pauses and flag any uncertain cuts.",
+      "Build a local player with synced video, a waveform and draggable clip edges. Let me split, undo and restore words.",
+      "Save the cut list separately. Check every join and wait for my approval."
+    ],
+    "start": 1154,
+    "end": 1255,
+    "beat": 8
+  },
+  {
+    "title": "Storyboard the cut",
+    "icon": "doc",
+    "example": "Show the tools one at a time",
+    "paras": [
+      "While I review the rough cut, storyboard [video] using [reference] for pacing and style.",
+      "Split the transcript into beats. For each one, show the spoken line, a still of the proposed visual and what will move.",
+      "Anchor each beat to its opening words so my trims carry over. Flag missing footage.",
+      "Update the board after my trims. Wait for approval before animating."
+    ],
+    "start": 1885,
+    "end": 1992,
+    "beat": 14
+  },
+  {
+    "title": "Build the editor",
+    "icon": "pick",
+    "example": "Make only the folder mint",
+    "paras": [
+      "Use the approved cut and storyboard to build [video] in HyperFrames at [size and frame rate].",
+      "Render each beat as a separate clip. Give each a stable ID and cache it.",
+      "Open a player with a preview, timeline and timestamped notes. Let me jump to any beat.",
+      "On revision, render only affected clips. Join them with FFmpeg and check sync across every cut."
+    ],
+    "start": 2511,
+    "end": 2621,
+    "beat": 18
+  },
+  {
+    "title": "Save it as a skill",
+    "icon": "hook",
+    "example": "/claude-edit raw/take.mp4",
+    "paras": [
+      "Turn this workflow into a Claude Code project skill called [skill name]. Write a SKILL.md with its trigger, inputs and steps.",
+      "Reuse the working scripts. Keep the rough cut, storyboard and final review checkpoints.",
+      "Offer to save the fonts, colors, motion and captions as [style name]. Keep each video’s footage and notes separate.",
+      "Test the skill on [new clip] and show me the first rough cut."
+    ],
+    "start": 2700,
+    "end": 2828,
+    "beat": 20
+  }
+]

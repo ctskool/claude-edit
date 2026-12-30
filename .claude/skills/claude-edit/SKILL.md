@@ -25,7 +25,7 @@ Keep three responsibilities separate.
 
 ## 1. Intake
 
-Read [intake](intake.md) for a new run. Establish format, actual take, voice, the user's words and any reference. Resolve the project once with `tools/project.py init`. The vertical kit is called `ivory`, the ordinary style folder is `editorial`, and the default look is Charcoal. Sky and Blueprint have dedicated engines. The 16:9 Charcoal template has its own path.
+Read [intake](intake.md) for a new run. Establish format, actual take, voice, the user's words and any reference. Resolve the project once with `tools/project.py init`. The vertical kit is called `ivory`, the ordinary style folder is `editorial`, and the default look is Charcoal. Sky, Blueprint and Prism have dedicated engines. For [Prism](../../../templates/ivory/build_kit/looks/prism/LOOK.md) use `--look prism --bottom split` and a separate camera recording. For [Parallax](../../../templates/ivory/build_kit/looks/parallax/LOOK.md) use `--look parallax --bottom split` and the Blender 5 rendering guide. For Edit Replay (LARP mode) see [project operations](application.md#edit-replay). The 16:9 Charcoal template has its own path.
 
 ## 2. Spine
 

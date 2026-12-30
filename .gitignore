@@ -30,5 +30,6 @@ references/*/
 *.mov
 *.webm
 *.m4a
+!tools/beat_review_v2/replay/build.m4a
 !media/**
 !docs/clips/**

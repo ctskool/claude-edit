@@ -1,0 +1,17 @@
+{
+  "name":"timer",
+  "fps":30,
+  "style":{"blue":"1248ed","ink":"04163c","accent":"ff5927","shutter":0.44},
+  "steps":["Setup","Rough cut","Storyboard","Editor","Save skill"],
+  "tools":[
+    {"name":"HyperFrames","icon":"motion","colour":"blue"},
+    {"name":"faster-whisper","icon":"voice","colour":"orange"},
+    {"name":"FFmpeg","icon":"cut","colour":"blue"},
+    {"name":"Playwright","icon":"check","colour":"aqua"}
+  ],
+  "shots":[
+    {"type":"timer","in":0,"out":68,"seconds":60},
+    {"type":"steps","in":68,"out":165,"hit":116,"selected":1},
+    {"type":"download","in":165,"out":215,"settle":true}
+  ]
+}

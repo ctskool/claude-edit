@@ -1,0 +1,156 @@
+{
+  "images": {
+    "pricing": "granola-business.png",
+    "repo": "gh-about.png",
+    "mcp": "rd_mcp.png",
+    "privacy": "rd-private.png",
+    "call": "meet-hold.png"
+  },
+  "clips": {
+    "demo": [
+      "meet.mp4",
+      20,
+      1216
+    ]
+  },
+  "scenes": [
+    {
+      "kind": "extract",
+      "media": "pricing",
+      "mark": [
+        153,
+        586,
+        935,
+        229
+      ],
+      "select": "Granola"
+    },
+    {
+      "on": "because",
+      "kind": "pin",
+      "accent": "#892fec",
+      "media": "repo",
+      "title": "FrigadeHQ / yogurt",
+      "sub": "GitHub",
+      "result": "Open source",
+      "select": "open"
+    },
+    {
+      "on": "that you can connect",
+      "kind": "extract",
+      "media": "mcp",
+      "mark": [
+        0,
+        4,
+        657,
+        121
+      ],
+      "select": "Claude",
+      "transition": "push"
+    },
+    {
+      "on": "It's called",
+      "kind": "compare",
+      "title": "Days on GitHub",
+      "count": 49,
+      "cols": 7,
+      "before": 0,
+      "after": 48,
+      "left": "Nov 10",
+      "right": "Dec 28",
+      "select": "Yogurt",
+      "transition": "push"
+    },
+    {
+      "on": "and it allows",
+      "kind": "laptop",
+      "media": "demo",
+      "select": "meetings",
+      "full": true,
+      "finish": "graphite"
+    },
+    {
+      "on": "without having",
+      "kind": "extract",
+      "media": "demo",
+      "mark": [
+        810,
+        533,
+        389,
+        78
+      ],
+      "trim": 2.4,
+      "full": true,
+      "transition": "push",
+      "select": "bot"
+    },
+    {
+      "on": "It then takes",
+      "kind": "terminal",
+      "title": "Meeting notes",
+      "body": "Yogurt demo.md\n## Call notes\n## Transcript",
+      "focus": 0,
+      "select": "markdown"
+    },
+    {
+      "on": "So you get",
+      "kind": "note",
+      "title": "Sample meeting",
+      "body": "**You**\n…there’s no bot\njoining the call.",
+      "focus": 1,
+      "transition": "push",
+      "select": "transcript"
+    },
+    {
+      "on": "and all the information",
+      "kind": "save",
+      "title": "Meeting notes",
+      "file": "Yogurt demo.md",
+      "result": "Saved on this computer",
+      "select": "computer",
+      "full": true,
+      "finish": "graphite",
+      "lock": true
+    },
+    {
+      "on": "None of this",
+      "kind": "demo",
+      "media": "privacy",
+      "zoom": 1,
+      "select": "cloud",
+      "transition": "scatter",
+      "seconds": 0.8,
+      "billow": true
+    },
+    {
+      "on": "So no account",
+      "kind": "demo",
+      "media": "repo",
+      "transition": "push",
+      "select": "account"
+    },
+    {
+      "on": "And if you",
+      "kind": "guide",
+      "title": "Yogurt Setup",
+      "sub": "Meeting notes",
+      "side": "SETUP GUIDE",
+      "call": "Guide in the description",
+      "images": [
+        "mcp",
+        "repo",
+        "call"
+      ],
+      "reveals": [
+        "privacy",
+        "demo",
+        "repo"
+      ],
+      "select": "description",
+      "rush": true
+    }
+  ],
+  "captionOffsets": {
+    "101": -3
+  }
+}

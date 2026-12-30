@@ -2,6 +2,12 @@
 
 Use this only when Chase asks. For hooks 2 and 3, start with the approved first cut. If he asked for a visual comparison on the same words, preserve those words and vary only the requested dimensions.
 
+## Prism on the same recording
+
+For a Prism skin or a set on one approved cut, use [Make Prism versions](../../../templates/ivory/build_kit/looks/prism/LOOK.md#make-prism-versions). Choose Original, Frost, Arcade, Dusk or Paper. “All five” uses the default set. Keep the opening action, capture, live camera, words, font, caption timing, evidence and approved audio fixed for this comparison. Start with matching stills, then build the local movies and synchronized viewer with the Prism kit’s `editions.py` and `gallery.py`. Check the actual frames and mix before delivery. Stop here for a skin change.
+
+For a separate test of the opening on the same words, keep the selected finish. Vary the action on the first spoken beat and reconnect to the same approved body. Keep a matching control for each finish. A request to test different recorded hooks follows the next section.
+
 ## Direct the new opening
 
 Read [creative direction](creative/direction.md) against the new take before studying the first graphic's implementation. Design the opener around this hook's own words and what the viewer can discover. Keep the shared body's editorial decisions, proof and cadence. Give each extra hook a distinct whole-video palette and a different caption font. These are Chase's editorial preferences. No posting results enter the decision.

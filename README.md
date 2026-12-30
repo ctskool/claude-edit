@@ -5,14 +5,14 @@
 <p align="center">
   <b>A Claude Code skill that edits your talking-head videos beat by beat.</b><br>
   You watch your own edit, pause on a frame and leave a note. Claude changes only what you noted.<br>
-  Shorts in six looks, and 16:9 long-form.
+  Shorts in eight featured looks, and 16:9 long-form.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/skill-%2Fclaude--edit-24272d?style=flat-square" alt="Skill: /claude-edit">
   <img src="https://img.shields.io/badge/runs%20in-Claude%20Code-d77757?style=flat-square" alt="Runs in Claude Code">
   <img src="https://img.shields.io/badge/built%20with-HyperFrames-24272d?style=flat-square" alt="Built with HyperFrames">
-  <img src="https://img.shields.io/badge/looks-6-ff6a3d?style=flat-square" alt="Six looks">
+  <img src="https://img.shields.io/badge/looks-8-ff6a3d?style=flat-square" alt="Eight featured looks">
   <img src="https://img.shields.io/badge/final-1080p30%20%7C%204K-24272d?style=flat-square" alt="1080p30 finals, 4K when you ask">
   <img src="https://img.shields.io/badge/GPU-optional-24272d?style=flat-square" alt="An NVIDIA GPU is optional">
   <img src="https://img.shields.io/badge/tested%20on-Windows%20%7C%20Mac%20(partly)-ff6a3d?style=flat-square" alt="Tested on Windows; Mac partly tested">
@@ -50,12 +50,18 @@ Start with [the installer](INSTALL.md) or update an existing installation by rer
 - **Compare alternatives.** [Build an offline A/B player](tools/compare/README.md) from matched clips, then switch shots on the same frame.
 - **Reconnect safely.** [Find a running review](docs/v3/review-servers.md) when you have more than one project open.
 
+## Prism, Parallax and Edit Replay
+
+- **[Prism](templates/ivory/build_kit/looks/prism/LOOK.md)** puts animated product demos above a live presenter. Try “Edit this in Prism. Keep me below the demo, then go full screen for the result.” Use a separate camera recording. Compare Original, Frost, Arcade, Dusk and Paper on the same cut with the [five-finish workflow](templates/ivory/build_kit/looks/prism/LOOK.md#make-prism-versions).
+- **[Parallax](templates/ivory/build_kit/looks/parallax/README.md)** adds 3D shots timed to your voice. Try “Use Parallax. Set a watch to 60 seconds when I say one minute.” The optional 3D renderer needs Blender 5, FFmpeg and ffprobe. The kit includes example cue sheets.
+- **[Edit Replay](tools/beat_review_v2/README.md#edit-replay)** (LARP mode) recreates your timeline in about six seconds after a verified delivery, then plays the approved video. The timing and clips come from your project. The cursors and code are simulated. In the review player press **Shift+R**, **F** for fullscreen and **Space** to play. **Esc** returns to review. Use `?noshow` to skip automatic playback.
+
 ## At a glance
 
 | | |
 |---|---|
 | **You give it** | A raw talking-head take (or several). Your screen on top, your face cam below, or just your face |
-| **You get** | A finished MP4: a vertical short in one of several looks (ivory, charcoal, neo-brutalist, collage, blueprint, sky), or a 16:9 long-form video. Cut tight, every beat edited, captioned and mastered |
+| **You get** | A finished MP4: a vertical short in one of several looks (ivory, charcoal, neo-brutalist, collage, blueprint, sky, prism, parallax), or a 16:9 long-form video. Cut tight, every beat edited, captioned and mastered |
 | **Your part** | Listen to the cut in the cut review page and fix any join by ear, leave notes in the player wherever you want a change, then approve |
 | **It stops for you** | After the cut, after every render, before sound, before the final. It never moves the picture while you're reviewing |
 | **It never** | Invents a number, generates your body or face, or changes something you didn't note |
@@ -72,8 +78,10 @@ The banner above is one real take: the same five seconds, edited five ways. The 
 | **Collage** | Torn paper, newsprint, halftone cut-outs | Kit look, with its own images and motion |
 | **Blueprint** | The whole short as one engineering drawing a camera travels across | Written by hand per video |
 | **Sky** | A 16-bit Claude acts the short out on a pixel sky; a finished one recolours into 20 skies (noir, storm, snow, sunset, Miami...) for posting variants | Written by hand per video; recolours with `looks/sky/skies.py` |
+| [Prism](templates/ivory/build_kit/looks/prism/LOOK.md) | Rotating screens, synchronized captions and a live presenter, with five finishes | Dedicated engine |
+| [Parallax](templates/ivory/build_kit/looks/parallax/LOOK.md) | 3D product tutorials with timed camera moves | Kit look with Blender 5 shots |
 
-Kit looks share one build, so a finished edit can be remade in another kit look without redoing the edit, and a note re-renders only the beats it touched. Blueprint and sky are authored per video and re-render whole after a note (two to four minutes on the author's machine). All six go through the same cut review, the same player and the same Approve click.
+Kit looks share a common project structure. Sky, Blueprint and Prism have their own engines. All eight use the same cut review, player and approval workflow.
 
 ## Raw take in, edited video out
 

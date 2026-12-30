@@ -2,7 +2,7 @@
 
 Use [short finish](short-finish.md) for normal 1080p30 and requested 4K30 delivery, including a new sound mix after delivery. Review the changed mix in the player. A matching V3 receipt lets `autofinal.py` detect the change, preserve the prior receipt and deliver the new version after his sound decision.
 
-Use the commands below for an editorial kit when automatic delivery cannot run or he specifically requests 60 fps. Sky and Blueprint use their own engines. Verify the current picture, sound decision, findings and job state first. Run one render at a time from the checkout root. Replace angle brackets with actual values, choose an unused `<base>` and quote paths containing spaces. Preserve all prior deliveries.
+Use the commands below for an editorial kit when automatic delivery cannot run or he specifically requests 60 fps. Sky, Blueprint and Prism use their own engines. Verify the current picture, sound decision, findings and job state first. Run one render at a time from the checkout root. Replace angle brackets with actual values, choose an unused `<base>` and quote paths containing spaces. Preserve all prior deliveries.
 
 ## 1080p30 and 4K30
 

@@ -92,6 +92,8 @@ def status(k):
     (["--look", "ivory"], "ivory", "editorial", "ivory"),
     (["--look", "sky"], "ivory", "sky", "sky"),
     (["--look", "blueprint"], "ivory", "blueprint", "blueprint"),
+    (["--look", "parallax"], "ivory", "editorial", "parallax"),
+    (["--look", "prism"], "ivory", "prism", "prism"),
     (["--format", "long"], "charcoal", "editorial", "charcoal"),
 ])
 def test_resolved_settings_survive_resume_without_backfill(tmp_path, args, template, style, look):

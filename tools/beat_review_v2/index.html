@@ -307,8 +307,17 @@ button.primary { background: var(--ink); border-color: var(--ink); color: var(--
 @media(max-width:720px){.revision-tools{gap:3px}.revision-tools select{max-width:100%;flex-basis:160px}.revision-tools button{padding:2px 6px}.rev-track button:after{display:none}}
 .rev-jumps button { overflow-wrap: anywhere; max-width: 100% }
 .rev-track button:hover:after, .rev-track button:focus-visible:after { max-width: min(40vw,380px); overflow: hidden; text-overflow: ellipsis }
+#edit-replay { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; white-space: nowrap }
+#edit-replay[hidden], #edit-theater:not([open]) { display: none }
+#edit-replay::before { content: ""; width: 0; height: 0; border: 5px solid transparent; border-right: 0; border-left: 8px solid currentColor }
+#edit-replay[aria-busy="true"]::before { width: 7px; height: 7px; border: 1.5px solid; border-radius: 50%; border-right-color: transparent; animation: turning 1s linear infinite }
+@keyframes turning { to { transform: rotate(360deg) } }
+#edit-theater[open] { position: fixed; display: block; inset: 0; margin: 0; padding: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; background: #0e0f12; overflow: hidden }
+#edit-theater::backdrop { background: #0e0f12 }
+#edit-theater iframe { display: block; width: 100%; height: 100%; border: 0 }
 </style>
 <script src="spectacle.js"></script>
+<script src="edit-replay/bridge.js" defer></script>
 <script>/* ?skin=<name> loads skins/<name>.css on top of the v2 skin. With no ?skin the plain v2 skin shows: 29/30's look, Chase's pick (2026-11-02). */
 { const s = new URLSearchParams(location.search).get("skin"); if (s && s !== "none" && /^[a-z0-9-]+$/.test(s)) document.write(`<link rel="stylesheet" href="skins/${s}.css">`); }</script>
 </head>
@@ -319,6 +328,7 @@ button.primary { background: var(--ink); border-color: var(--ink); color: var(--
     <div class="pic" id="pic"></div>
     <div class="end">
       <span id="saved" role="status" aria-live="polite"></span>
+      <button id="edit-replay" type="button" aria-keyshortcuts="Shift+R" aria-haspopup="dialog" hidden>Edit Replay</button>
       <select id="theme" aria-label="Appearance"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
       <div class="approve"><span id="why"></span><span id="decision" role="status" aria-live="polite" hidden></span><button id="approve" class="primary" disabled>Approve</button></div>
     </div>
@@ -405,6 +415,7 @@ button.primary { background: var(--ink); border-color: var(--ink); color: var(--
   </div>
 </div>
 
+<dialog id="edit-theater" aria-label="Edit Replay"></dialog>
 <dialog id="compare" aria-label="Before and after">
   <div class="dlg-head"><b id="cmp-title"></b><span class="mono mute" id="cmp-at"></span><button class="small" id="cmp-close">Close</button></div>
   <div class="pair">
@@ -641,6 +652,7 @@ function setSaved(text, bad = false) { $("#saved").textContent = text; $("#saved
 
 // ---- Keys. A text field keeps every key it is given; only the composer's own Enter and Esc do anything there.
 addEventListener("keydown", (e) => {
+  if ($("#edit-theater").open) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest?.("input, textarea, select")) return;
   if ($("#compare").open) return compareKey(e);
@@ -1517,12 +1529,18 @@ function apply(next, first) {
   if (!waiting) syncHighlights();
 }
 let pollSerial = 0;
+function syncReplay() {
+  // Optional. Nothing in the playback or approval flow waits on the replay.
+  window.EditReplay?.sync(S, loaded, () => !!(composing || switching || sending || flushing || outbox.length || scrub || running()));
+}
+addEventListener("DOMContentLoaded", () => { if (S) syncReplay(); }, { once: true });
 async function poll() {
   clearTimeout(pollTimer);
   const serial = ++pollSerial;
   try {
     const r = await fetch("api/state"), body = await r.json();
     if (r.status === 410) {
+      window.EditReplay?.expire();
       video.pause();
       $("#approve").disabled = true;
       document.body.inert = true;
@@ -1534,6 +1552,7 @@ async function poll() {
     const first = !S;
     apply(body, first);
     if (first) start();
+    syncReplay();
     if ($("#saved").classList.contains("bad") && !outbox.length) setSaved("");
   } catch (e) {
     if (serial !== pollSerial) return;
@@ -1623,10 +1642,10 @@ async function prepareSpectacle() {
     beats: beats.map((b) => ({ id: b.id, start: b.start, end: b.end, script: b.script })), renderDur: total / fps, targets });
 }
 async function spectacle(force) {
-  if (!window.Spectacle || !S?.picture || document.getElementById("spectacle")) return;
+  if (!window.Spectacle || !S?.picture || document.getElementById("spectacle") || $("#edit-theater").open) return;
   const key = `spectacle-seen:${S.project}`, q = new URLSearchParams(location.search);
   let seen = false; try { seen = !!localStorage.getItem(key); } catch {}
-  if (!force && (seen || q.has("noshow"))) return;
+  if (!force && (seen || q.has("noshow") || q.has("replay") || S.approval?.final?.stage === "done")) return;
   // Only while someone can see it: it waits for the page to be on screen, starts over if the page is hidden part way,
   // and counts as seen only once it has played to the end.
   const onScreen = () => new Promise((r) => { const f = () => { if (document.visibilityState === "visible") { document.removeEventListener("visibilitychange", f); r(); } };
@@ -1638,6 +1657,7 @@ async function spectacle(force) {
       await Spectacle.whenThumbs(6000, 14);                     // starts once the take is roughly covered; the rest fill in
       if (document.visibilityState !== "visible") continue;
       if (!video.paused) video.pause();
+      if ($("#edit-theater").open) return;
       if (await Spectacle.play(m)) break;
     }
     try { localStorage.setItem(key, "1"); } catch {}

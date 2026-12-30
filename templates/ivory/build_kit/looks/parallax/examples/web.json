@@ -1,0 +1,53 @@
+{
+  "name": "match-cut",
+  "fps": 30,
+  "style": {
+    "blue": "1248ed",
+    "ink": "04163c",
+    "accent": "ff5927",
+    "shutter": 0.34
+  },
+  "compare": {
+    "index": 1,
+    "title": "Impeccable",
+    "command": "/impeccable",
+    "verbs": [
+      "critique",
+      "polish"
+    ],
+    "before": {
+      "path": "before.webp",
+      "match": [
+        1158.8,
+        311.95,
+        76.1
+      ],
+      "detail": [
+        425,
+        290,
+        745
+      ]
+    },
+    "after": {
+      "path": "after.webp",
+      "match": [
+        1241.6,
+        157.95,
+        102.3
+      ],
+      "detail": [
+        731,
+        412,
+        1298
+      ]
+    }
+  },
+  "shots": [
+    {
+      "type": "compare",
+      "in": 0,
+      "out": 184,
+      "match": 119
+    }
+  ]
+}

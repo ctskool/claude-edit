@@ -1,0 +1,18 @@
+{
+  "name":"lesson",
+  "fps":30,
+  "style":{"blue":"1248ed","ink":"04163c","accent":"ff5927","shutter":0.44},
+  "brand":"Claude",
+  "product":"Video editor",
+  "skill":"/claude-edit",
+  "mark":"claude",
+  "peaks":"voice-peaks.json",
+  "steps":["Setup","Rough cut","Storyboard","Editor","Save skill"],
+  "shots":[
+    {"type":"rough","in":0,"out":107,"index":2,"title":"Rough cut"},
+    {"type":"repeat","in":107,"out":143,"term":"rough cut"},
+    {"type":"wheel","in":143,"out":309,"phrases":["rough cut.","This"]},
+    {"type":"bundle","in":309,"out":388,"index":5,"title":"Save skill"},
+    {"type":"recap","in":388,"out":632,"cta":"Description below"}
+  ]
+}

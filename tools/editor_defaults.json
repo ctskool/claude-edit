@@ -17,6 +17,7 @@
   },
   "engines": {
     "sky": "sky",
-    "blueprint": "blueprint"
+    "blueprint": "blueprint",
+    "prism": "prism"
   }
 }

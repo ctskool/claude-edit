@@ -1,0 +1,21 @@
+{
+  "name": "parallax",
+  "from": "Chase AI · original 3D explainer template",
+  "remap": {
+    "#d97757": "#ff5927",
+    "#c15f3c": "#d84920",
+    "#f6e3da": "#dceeff",
+    "#d9d6cc": "#abcaff",
+    "#e4e2da": "#bbd4ff",
+    "#1a1917": "#04163c",
+    "#141312": "#051a65",
+    "#423f3b": "#214688",
+    "#ebe8e0": "#edf3ff",
+    "#aaa69d": "#badfff",
+    "#77736a": "#739bdb",
+    "#ff6a3d": "#ff5927",
+    "#ff7a50": "#ff9164",
+    "#0d0d0c": "#04163c",
+    "rgba(255, 106, 61": "rgba(255, 89, 39"
+  }
+}

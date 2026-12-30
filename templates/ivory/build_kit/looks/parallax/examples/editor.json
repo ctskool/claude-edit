@@ -1,0 +1,26 @@
+{
+  "name": "editor",
+  "fps": 30,
+  "style": {"blue":"1248ed","ink":"04163c","accent":"ff5927","shutter":0.44},
+  "steps": ["Setup","Rough cut","Storyboard","Editor","Save skill"],
+  "tools": [
+    {"name":"HyperFrames","icon":"motion","colour":"blue","cue":271,"purpose":"Motion graphics"},
+    {"name":"faster-whisper","icon":"voice","colour":"orange","cue":288,"purpose":"Transcription"},
+    {"name":"FFmpeg","icon":"cut","colour":"blue","cue":317,"purpose":"Cut and join"},
+    {"name":"Playwright","icon":"check","colour":"aqua","cue":343,"purpose":"Check frames"}
+  ],
+  "folders":["Raw footage","References","B-roll"],
+  "brand":"Claude",
+  "product":"Video editor",
+  "mark":"claude",
+  "peaks":"voice-peaks.json",
+  "shots":[
+    {"type":"edit","in":0,"out":72},
+    {"type":"steps","in":72,"out":145,"hit":108,"selected":1,"overview":4},
+    {"type":"download","in":145,"out":195},
+    {"type":"folders","in":195,"out":251},
+    {"type":"tools","in":251,"out":366},
+    {"type":"splice","in":366,"out":438},
+    {"type":"animate","in":438,"out":490}
+  ]
+}

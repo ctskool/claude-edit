@@ -11,19 +11,26 @@ if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.beat_review.server import make_handler as live_make_handler, serve as serve_player
 
+SKINS = Path(__file__).with_name('skins')
 CUT = Path(__file__).resolve().parents[1] / 'cut_review'
 sys.path.insert(0, str(CUT))
 import spectacle_data  # noqa: E402
 
-SKINS = Path(__file__).with_name('skins')
-
 
 def make_handler(project, api=None):
-    class Handler(live_make_handler(project, api=api)):
+    base = live_make_handler(project, api=api)
+    if api is None:
+        import review as api  # the instance imported by the live handler
+    from tools.beat_review_v2.replay.service import Replay
+    replay = Replay(project, api)
+
+    class Handler(base):
         def do_GET(self):
             route = unquote(urlsplit(self.path).path)
             if route in ('/', '/index.html'):
                 return self.send_file(Path(__file__).with_name('index.html'), 'text/html; charset=utf-8')
+            if route.startswith('/edit-replay/'):
+                return replay.get(self, route[len('/edit-replay/'):], urlsplit(self.path).query)
             # The opening show (tools/cut_review/spectacle-player.js) and the take it is made of.
             if route == '/spectacle.js':
                 return self.send_file(CUT / 'spectacle-player.js', 'text/javascript; charset=utf-8')

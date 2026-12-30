@@ -92,8 +92,8 @@ def check_layout_attack(cue, mono, start):
 def map_events(project):
     """Use actual selector bindings. A heading's label may describe a much later action."""
     plan = sm.plan_of(project)
-    if project.name in {"sky", "blueprint"} or "duration" not in plan:
-        raise ValueError("map needs a built kit. For Sky or Blueprint inspect the animation and use t.")
+    if project.name in {"sky", "blueprint", "prism"} or "duration" not in plan:
+        raise ValueError("map needs a built kit. For Sky, Blueprint or Prism inspect the animation and use t.")
     events = ss.load_events(project, plan)
     source = sd.read_json(project / "events.json", {})
     bindings = [e for e in source.get("events", []) if e.get("kind") in {"anchor", "sub_anchor", "action"}]
@@ -556,7 +556,7 @@ def review_words(project, sheet=None, *, untimed=None, layouts=None):
     words = sd.read_json(transcript)
     if not words:
         raise ValueError("no timed words. Listen through the whole edit")
-    if project.name in {"sky", "blueprint"}:
+    if project.name in {"sky", "blueprint", "prism"}:
         if sheet is not None:
             raise ValueError("look audio uses its own current cue stem")
         manifest = project / "engine.json"
@@ -619,7 +619,7 @@ def review_words(project, sheet=None, *, untimed=None, layouts=None):
         ).stdout
         effects = np.frombuffer(raw, dtype="<f4").reshape(-1, 2)
     speech = read_pcm(voice)
-    if project.name in {"sky", "blueprint"} and abs(len(speech) - len(effects)) > SR // 10:
+    if project.name in {"sky", "blueprint", "prism"} and abs(len(speech) - len(effects)) > SR // 10:
         raise ValueError("cue stem and voice run on different clocks")
     rows = word_levels(words, speech_bins(speech), effects, untimed=untimed)
     if any(sm.file_hash(p) != h for p, h in before.items()):
@@ -840,7 +840,7 @@ def audition(project, spec, destination, picture=None, *, blind=False, fixed_gai
         "motion_end_s",
     }:
         raise ValueError("expected event_id or t, job, why, choices and optional options or motion_end_s")
-    kit = project.name not in {"sky", "blueprint"}
+    kit = project.name not in {"sky", "blueprint", "prism"}
     voice_path = Path(sm.voice_of(project)).resolve()
     if not voice_path.is_relative_to(project):
         raise ValueError("voice must be local to the composition")
@@ -882,7 +882,7 @@ def audition(project, spec, destination, picture=None, *, blind=False, fixed_gai
         plan = sm.plan_of(project)
     else:
         if "event_id" in spec:
-            raise ValueError("expected a built kit or the Sky/Blueprint folder and a verified t")
+            raise ValueError("expected a built kit or the Sky/Blueprint/Prism folder and a verified t")
         event = {"event_id": "study", "what": spec["why"], "t": sd.number(spec["t"], "t"), "review": []}
         plan = sd.read_json(project.parents[1] / "beats.json")
     if not isinstance(plan, dict) or "cta_start" not in plan:

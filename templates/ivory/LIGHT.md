@@ -14,6 +14,10 @@ Use after forming an idea from the footage and [creative brief](../../.claude/sk
 8. **Images.** In Codex use the built-in image tool. In Claude Code delegate image creation to Codex as described in [intake](../../.claude/skills/claude-edit/intake.md). Never synthesize evidence or a person.
 9. **No donor looks, unless the look is one Chase asked for from a reference:** no near-black grid, glow, neon, grain, glassmorphism, gradients, kinetic word slams, emoji, sentence-case captions, browser-window screenshot cards as the main device, CTA buttons or arrows.
 
+## Prism layout exception
+
+For an edit using [Prism](build_kit/looks/prism/LOOK.md), follow its layout, screen treatment and captions throughout review. At 1080 × 1920 the upper 1120 pixels include the graphics and caption area. The bottom 800 pixels show the real camera from y=1120. A full-height demo can cover it on the same clock. A capture may sit on a rotating surface, fill a screen or become part of a demonstration. The default Reel captions can show selection handles. Use the chosen Prism caption plan and check the action, timing and legibility. Apply the standard half-split geometry and chip directions below to the standard kit.
+
 ## Layouts
 
 | Layout | Use when the line... | Length | Frame |
@@ -65,7 +69,7 @@ Each finding names the item, the frame or time, what was expected and what is th
 
 ## Looks
 
-Set `plan.json` look explicitly from the intake. Read the selected look's `LOOK.md` in `templates/ivory/build_kit/looks/` after deciding on the idea. Use the theme variables for UI color values. Preserve intentional brand colors. Sky and Blueprint use their own engines. A quiet section or a dramatic opening can belong to the same visual language.
+Set `plan.json` look explicitly from the intake. Read the selected look's `LOOK.md` in `templates/ivory/build_kit/looks/` after deciding on the idea. Use the theme variables for UI color values. Preserve intentional brand colors. Sky, Blueprint and Prism use their own engines. A quiet section or a dramatic opening can belong to the same visual language.
 
 ## Build
 

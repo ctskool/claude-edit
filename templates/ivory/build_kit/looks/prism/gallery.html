@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Prism • Editions</title>
+<style>
+@font-face{font-family:Figtree;src:url("type/figtree-400.woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Figtree;src:url("type/figtree-700.woff2");font-weight:700;font-display:swap}
+@font-face{font-family:JB;src:url("type/jetbrains-mono-latin-500-normal.woff2");font-weight:500;font-display:swap}
+:root{--bg:#0b0c0f;--pane:#15181d;--ink:#f5f6f8;--muted:#adb4c0;--edge:#32363e;--accent:#7bb6ff;--focus:#c5dcff;--mono:500 12px/1.3 JB,Consolas,monospace;--gap:clamp(8px,1.2vw,22px)}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.4 Figtree,system-ui,sans-serif;margin:0;font-variant-numeric:tabular-nums}
+main{width:min(1580px,95vw);margin:0 auto;padding:clamp(12px,2.25vh,34px) 0 20px}
+header,nav,.toolbar,footer,.labels,.titlebox,.focusbox,.controls{display:flex;align-items:center;gap:12px}
+header,footer{justify-content:space-between}
+p,h1,figure{margin:0}
+header{padding-bottom:12px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
+h1{font-size:clamp(24px,2.6vw,36px);font-weight:700;line-height:1;letter-spacing:-.046em}
+.sub{font:var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:7px;margin:0 0 7px}
+.sub::before{content:"";height:10px;width:13px;display:inline-block;background:repeating-linear-gradient(90deg,var(--accent) 0 4px, transparent 4px 7px);transform:skew(-16deg)}
+.titlebox{align-items:baseline}
+a,button,select{font:inherit;font-weight:700;color:inherit;touch-action:manipulation;text-decoration:none}
+button,select{background:none;border:none;cursor:pointer}
+button,a,select{border-radius:6px}
+button,select,.controls a{min-height:38px;padding:0 12px}
+button,.controls a,.labels a,footer a{display:inline-flex;justify-content:center;align-items:center;gap:7px}
+button:hover,select:hover,.controls a:hover{background:#272a31}
+a:hover{text-decoration:underline;text-underline-offset:3px}
+button:active{transform:scale(.987)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+nav{font-size:14px;gap:3px;border:1px solid var(--edge);padding:3px;border-radius:9px;color:var(--muted)}
+button[aria-pressed=true]{color:white;background:#2c323b}
+#focusbox{flex-wrap:wrap;gap:5px;font-size:14px;justify-content:center}
+#focusbox button{min-height:36px;white-space:nowrap;padding:0 10px}
+.chip{width:10px;height:10px;display:inline-block;border-radius:50%;background:var(--tint)}
+#focusbox button[aria-pressed=true]{box-shadow:inset 0 -2px var(--tint)}
+.toolbar{justify-content:space-between;flex-wrap:wrap;min-height:56px;padding:8px 0;gap:9px}
+#hint{font-size:14px;color:var(--muted)}
+#screen{display:flex;gap:var(--gap);justify-content:center;margin:0 auto;width:100%}
+figure{position:relative;width:min(calc((100% - (var(--n) - 1)*var(--gap))/var(--n)), max(195px,calc((100dvh - 303px)*.5625)));min-width:0}
+#screen button{display:block;width:100%;padding:0;margin:0;aspect-ratio:9/16;overflow:hidden;box-shadow:inset 0 0 0 1px var(--edge);border-radius:7px;background:#15171c;cursor:pointer}
+#screen canvas{display:block;width:100%;height:auto;aspect-ratio:9/16}
+.labels{justify-content:space-between;margin:9px 0 3px;gap:3px}
+.labels b{display:flex;align-items:center;gap:7px;font-size:17px;letter-spacing:-.012em}
+.labels a{font:var(--mono);color:var(--muted);padding:4px 0 4px 8px;gap:3px}
+.labels a svg{width:14px;height:14px}
+figcaption{color:var(--muted);font-size:14px;line-height:1.3}
+.controls{margin-top:18px;padding:8px 0;border-top:1px solid var(--edge);gap:7px}
+.controls button,.controls a,.controls select{font-size:14px;line-height:1;padding:0 8px}
+.controls svg{width:20px;height:20px}
+#play{width:40px;height:40px;border-radius:50%;background:var(--ink);color:var(--bg);flex-shrink:0}
+#play:hover{background:var(--focus)}
+#play svg{fill:currentColor;stroke-width:0}
+.clock{font:var(--mono);white-space:nowrap;display:inline-flex;gap:5px}
+#end,footer{color:var(--muted)}
+input{margin:0;cursor:pointer;width:100%;min-width:15px;accent-color:var(--accent);display:block;height:30px}
+#scrub{flex:1;padding:5px 0;min-width:12px;position:relative}
+#rate{padding-right:3px}
+option{background:var(--pane);color:var(--ink)}
+#cues{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 14px}
+#cues button{font-size:13px;min-height:34px;font-weight:400;color:var(--muted);padding:0 8px;border:1px solid var(--edge);flex-grow:1}
+#cues span{font:var(--mono);font-size:11px;color:var(--muted)}
+#cues button[aria-current=true]{border-color:#55779d;background:#182535;color:var(--focus)}
+footer{font-size:13px;gap:10px;flex-wrap:wrap;padding:6px 0}
+footer a{color:var(--focus)}
+footer svg{height:16px;width:16px}
+video{display:block;position:fixed;left:0;top:0;pointer-events:none;width:1px;height:1px;opacity:0}
+#warning{color:#ffd9c2;font-weight:700}
+[hidden]{display:none!important}
+@media(max-width:1040px){.labels a{font-size:0}.labels a svg{width:17px;height:17px}.labels b{font-size:16px}.toolbar{justify-content:center}#hint{font-size:13px}}
+@media(max-width:760px){
+ main{padding:12px 0;width:94vw}
+ header{gap:9px;padding-bottom:9px}
+ nav button{padding:0 7px;font-size:13px;min-height:32px}
+ nav svg{display:none}.sub{font-size:10px}
+ .toolbar{min-height:48px;padding:5px 0;gap:1px}
+ #focusbox{gap:1px}
+ #focusbox button{font-size:13px;padding:0 7px;gap:5px}
+ #focusbox .chip{width:7px;height:7px}
+ #hint,.step,footer .help{display:none}
+ .controls{gap:6px;margin-top:10px}
+ .controls button,.controls a{padding:0 5px}
+ .controls #play{width:38px;height:38px}
+ .clock{font-size:11px;gap:4px}
+ .controls #rate{font-size:12px;max-width:74px}
+ figcaption{font-size:13px}
+ #screen[data-mode=all]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+ #screen[data-mode=all] figure{width:100%}
+ #screen[data-mode=all] figcaption{display:none}
+ #screen[data-mode=all] .labels{margin:3px 0 2px}
+ #screen[data-mode=all] .labels b{font-size:13px}
+ #screen[data-mode=all] .chip{display:none}
+ #cues{flex-wrap:nowrap;overflow-x:auto;padding:4px 2px 10px;scrollbar-width:thin}
+ #cues button{white-space:nowrap}
+}
+@media(max-width:460px){
+ #focusbox button{padding:0 6px;gap:4px}
+ #end,#middle,.extra{display:none}
+ h1{font-size:21px}
+ .sub{font-size:9px}
+ .controls #rate{font-size:12px}
+ figure{width:min(calc((100% - (var(--n) - 1)*var(--gap))/var(--n)),max(182px,calc((100dvh - 286px)*.5625)))}
+}
+@media(max-width:355px){#focusbox .chip{display:none}#focusbox button{padding:0 5px}.labels a{padding-left:0}}
+#use{padding:0 12px;font-weight:700;border:1px solid #48586e;background:#172537;color:#d2e6ff}
+#use:hover{background:#243b53}
+dialog{padding:24px;border-radius:16px;border:1px solid #3d4652;background:#111419;color:var(--ink);width:min(520px,92vw);max-height:92svh;margin:auto;box-shadow:0 18px 68px #000a;overflow:auto}
+dialog::backdrop{background:rgb(2 4 7 / .73);backdrop-filter:blur(7px)}
+dialog h2{font-weight:700;font-size:30px;line-height:1.14;letter-spacing:-.041em;margin:6px 0}
+#picks{font-size:15px;color:var(--focus);margin:6px 0 18px}
+#request{width:100%;padding:14px;display:block;border:1px solid #37404d;border-radius:8px;background:#0a0d11;color:var(--ink);font:inherit;font-size:16px;line-height:1.45;margin:12px 0 16px;height:min(284px,42svh);resize:vertical}
+.options,.answer{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+dialog button{min-height:40px;padding:0 14px;font-size:14px}
+.options{background:#090b0f;padding:3px;border-radius:9px}
+.options button{flex:1;white-space:nowrap}
+.options button[aria-pressed=true]{background:#292f38;color:#fff}
+#copy{background:#e7f1ff;color:#101a28;font-weight:700}
+#message{flex:1;font-size:13px;color:var(--focus)}
+@media(max-width:520px){#detail{font-size:11px}dialog{padding:16px}dialog button{padding:0 9px}#request{height:39svh}#use{font-size:13px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><div class="sub">Prism editions</div><h1></h1></div>
+  <nav id="mode" aria-label="Viewing mode"></nav>
+</header>
+<div class="toolbar">
+ <div class="focusbox" id="focusbox" role="group" aria-label="Select look"></div>
+ <p id="hint"></p>
+</div>
+<video playsinline preload="auto"></video>
+<section id="screen" aria-label="Synchronized previews"></section>
+<div class="controls">
+ <button id="play" type="button" aria-label="Play"></button>
+ <button class="step" id="prev" aria-label="Back one preview frame"></button>
+ <button class="step" id="next" aria-label="Forward one preview frame"></button>
+ <span class="clock"><time id="now">0:00</time><span id="middle"> / </span><time id="end"></time></span>
+ <div id="scrub"><input type="range" id="seek" min="0" step="0.001" value="0" aria-label="Playback position"></div>
+ <button id="speaker" aria-label="Mute"></button>
+ <select aria-label="Playback speed" id="rate"><option value=".5">0.5×</option><option value=".75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select>
+ <button id="loop" aria-label="Loop" aria-pressed="false"></button>
+</div>
+<p id="warning" role="alert" hidden></p>
+<div id="cues" role="group" aria-label="Jump to shot"></div>
+<footer>
+ <a id="together" href="#">Open side by side</a>
+ <span class="help">Space to play &nbsp; · &nbsp; ← → to step &nbsp; · &nbsp; Number keys to switch looks</span>
+ <button type="button" id="use" aria-haspopup="dialog">Use Prism</button>
+ <span id="detail"></span>
+</footer>
+</main>
+<dialog id="useDialog" aria-labelledby="useHeading">
+ <div class="sub">Claude Edit</div>
+ <h2 id="useHeading">Use Prism</h2>
+ <p id="picks"></p>
+ <div class="options" role="group" aria-label="Edit request">
+   <button id="fresh" aria-pressed="true" type="button">Next video</button>
+   <button id="hook" aria-pressed="false" type="button">Test openings</button>
+ </div>
+ <textarea id="request" spellcheck="false" readonly aria-label="Claude Edit request"></textarea>
+ <div class="answer"><span id="message" aria-live="polite"></span><button id="back" type="button">Close</button><button id="copy" type="button">Copy prompt</button></div>
+</dialog>
+<script>
+'use strict';
+const D=__PRISM_DATA__,Q=s=>document.querySelector(s),T=D.tracks,N=T.length,v=Q('video');
+const icons={play:'M6 3v18l15-9z',pause:'M5 4h5v16H5zM14 4h5v16h-5z',prev:'M5 4v16M20 5L9 12l11 7z',next:'M19 4v16M4 5l11 7-11 7z',loop:'M3 10V7a2 2 0 012-2h15l-3-3M17 8l3-3M21 14v3a2 2 0 01-2 2H4l3 3M7 16l-3 3',speaker:'M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 010 6M19 6a8 8 0 010 12',silent:'M3 9h4l5-4v14l-5-4H3zM16 10l5 5M21 10l-5 5',all:'M2 5h4v14H2zM10 5h4v14h-4zM18 5h4v14h-4z',pair:'M3 5h7v14H3zM14 5h7v14h-7z',solo:'M7 4h10v16H7z',arrow:'M6 18L18 6M6 6h12v12'};
+function icon(name){return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[name]+'"/></svg>'}
+function el(tag,parent,str='',className=''){
+ const x=document.createElement(tag);x.className=className;x.textContent=str;parent.append(x);return x
+}
+const modebar=Q('#mode'),screen=Q('#screen'),modeButtons={},focusbox=Q('#focusbox'),play=Q('#play'),slider=Q('#seek');
+let mode=matchMedia('(max-width:760px)').matches?'pair':'all',index=1,chosen=[0,1],activeCue=-1;
+const shots=[],views=[],buttons=[],jumps=[];
+document.title=D.title+' • Prism editions';
+Q('h1').textContent=D.title;
+Q('#detail').textContent='Masters  1080 × 1920  ·  '+D.fps+' fps';
+Q('#together').href=D.preview;Q('#together').insertAdjacentHTML('beforeend',icon('arrow'));
+function bindButton(id,name,title,fn){
+ const b=Q('#'+id);b.innerHTML=icon(name);b.title=title;b.setAttribute('aria-label',title);b.onclick=fn;
+}
+function warning(s){Q('#warning').textContent=s;Q('#warning').hidden=!s}
+function fmt(s){s=Math.floor(s+.0001);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+function syncUi(){
+ const t=v.currentTime||0;
+ Q('#now').textContent=fmt(t);slider.value=t;
+ let j=0;
+ D.cues.forEach(([s],i)=>{if(t+.001>=s)j=i});
+ if(j!==activeCue){jumps.forEach((b,k)=>b.setAttribute('aria-current',String(j===k)));activeCue=j}
+}
+function paint(){
+ if(v.readyState<2)return;
+ const w=v.videoWidth/N,h=v.videoHeight;
+ for(let i=0;i<N;i++)if(!shots[i].hidden)views[i].drawImage(v,i*w,0,w,h,0,0,D.width,D.width*16/9);
+ syncUi()
+}
+function show(){
+ let picks=mode==='all'?T.map((_,i)=>i):mode==='solo'?[index]:chosen;
+ screen.dataset.mode=mode;screen.style.setProperty('--n',picks.length);
+ for(let i=0;i<N;i++){
+   shots[i].hidden=!picks.includes(i);
+   shots[i].style.order=picks.indexOf(i);
+   buttons[i].setAttribute('aria-pressed',String(mode!=='all'&&picks.includes(i)))
+ }
+ Object.entries(modeButtons).forEach(([k,b])=>b.setAttribute('aria-pressed',String(mode===k)));
+ Q('#hint').textContent=mode==='all'?'Pick a look to enlarge it.':'pair'===mode?'Select another look to replace the one on the right.':'Switch looks at the same frame.';
+ paint()
+}
+function focusOn(i){
+ if(mode==='pair'){
+   if(chosen.includes(i))chosen.reverse();
+   else chosen[1]=i;
+   index=chosen[1]
+ }else{index=i;mode='solo'}
+ show();
+}
+function modeTo(which){
+ if(mode!=='pair'&&which==='pair')chosen=index===0?[0,1]:[0,index];
+ if(mode==='all'&&which==='solo')index=0;
+ mode=which;show()
+}
+for(const [k,title]of Object.entries({all:'All',pair:'Pair',solo:'Solo'})){
+ const b=el('button',modebar,title);b.insertAdjacentHTML('afterbegin',icon(k));modeButtons[k]=b;b.onclick=()=>modeTo(k)
+}
+T.forEach((row,i)=>{
+ const b=el('button',focusbox,row.label);b.style.setProperty('--tint',row.tint);
+ b.prepend(Object.assign(document.createElement('span'),{className:'chip'}));b.title=row.caption;
+ buttons.push(b);b.onclick=()=>focusOn(i);
+ const f=el('figure',screen);shots.push(f);f.style.setProperty('--tint',row.tint);
+ const shot=el('button',f);shot.setAttribute('aria-label','Watch '+row.label);
+ const canvas=el('canvas',shot);canvas.width=D.width;canvas.height=D.width*16/9;views.push(canvas.getContext('2d',{alpha:false}));
+ shot.onclick=()=>{if(mode==='solo'){toggle()}else{index=i;modeTo('solo')}};
+ const rowtop=el('div',f,'','labels'),title=el('b',rowtop,row.label);
+ title.prepend(Object.assign(document.createElement('span'),{className:'chip'}));
+ const open=el('a',rowtop,'1080p');open.href=row.file;open.title='Open '+row.label+' master';
+ open.setAttribute('aria-label',open.title);open.insertAdjacentHTML('beforeend',icon('arrow'));open.onclick=()=>v.pause();
+ el('figcaption',f,row.caption)
+});
+function go(seconds){v.currentTime=Math.min(Math.max(seconds,0),D.seconds-.001);syncUi()}
+function step(i){
+ v.pause();const tick=Math.round(v.currentTime*30);
+ go((Math.max(0,Math.min(tick+i,Math.round(D.seconds*30)-1))+.01)/30)
+}
+D.cues.forEach(([s,label])=>{
+ const b=el('button',Q('#cues'),label);
+ const stamp=document.createElement('span');stamp.textContent=fmt(s);b.prepend(stamp);b.onclick=()=>go(s);jumps.push(b)
+});
+slider.max=D.seconds;slider.oninput=()=>go(+slider.value);Q('#end').textContent=fmt(D.seconds);
+
+function playerUi(){
+ const paused=v.paused||v.ended;
+ bindButton('play',paused?'play':'pause',paused?'Play':'Pause',toggle);
+ bindButton('speaker',v.muted?'silent':'speaker',v.muted?'Unmute':'Mute',()=>{v.muted=!v.muted;playerUi()});
+ Q('#loop').setAttribute('aria-pressed',String(v.loop));syncUi()
+}
+async function toggle(){
+ if(!v.paused){v.pause();return}
+ if(v.ended||v.currentTime>=D.seconds-.01)go(0)
+ try{await v.play();warning('')}catch(e){if(e.name!=='AbortError')warning('Playback is unavailable. Open a master below its picture.')}
+}
+Q('#together').onclick=()=>v.pause();
+bindButton('loop','loop','Repeat the edit',()=>{v.loop=!v.loop;playerUi()});
+bindButton('prev','prev','Back one preview frame',()=>step(-1));
+bindButton('next','next','Forward one preview frame',()=>step(1));
+Q('#rate').onchange=e=>v.playbackRate=+e.target.value;
+const promptPanel=Q('#useDialog');
+function makeRequest(hooks){
+  const ids=mode==='all'?T.map((_,i)=>i):mode==='pair'?chosen:[index];
+  const names=ids.map(i=>T[i].label);
+  const multiple=names.length>1;
+  const labels=new Intl.ListFormat('en',{style:'long',type:'conjunction'}).format(names);
+  Q('#picks').textContent=names.join('  ·  ');
+  Q('#fresh').setAttribute('aria-pressed',String(!hooks));
+  Q('#hook').setAttribute('aria-pressed',String(hooks));
+  const camera='Keep my real camera below the animation. Go full screen when the demo needs the space, then return to me. No animated host.';
+  let txt;
+  if(hooks){
+    txt='After I approve the Prism cut of “'+D.title+'”, test two new opening actions in '+labels+'. Keep the existing opening as the control '+(multiple?'in each finish.':'for this finish.')+' Keep the same spoken hook and reconnect at the same point. Preserve the rest of the cut, proof, captions, camera, CTA and approved mix. Give me a local comparison of each version with its control.';
+  }else{
+    txt='Use Prism'+(multiple?'':' in '+labels)+' for my next Claude Edit Short. '+camera+' Use actual footage and evidence from the new recording. Time the Reel captions and each action to my spoken words.';
+    if(multiple)txt+=' After I approve the cut, compare '+labels+' on that same edit. Hold the first action, voice, camera, captions, cuts, evidence, CTA and approved mix fixed. Give me the synchronized viewer and individual videos. Keep them local.';
+  }
+  Q('#request').value=txt;Q('#request').scrollTop=0;Q('#message').textContent='';
+}
+Q('#use').onclick=()=>{v.pause();makeRequest(false);promptPanel.showModal();Q('#fresh').focus()};
+Q('#fresh').onclick=()=>makeRequest(false);
+Q('#hook').onclick=()=>makeRequest(true);
+Q('#back').onclick=()=>promptPanel.close();
+Q('#copy').onclick=async()=>{
+  const box=Q('#request');
+  let ok=false;
+  try{await navigator.clipboard.writeText(box.value);ok=true}
+  catch(e){box.focus();box.select();try{ok=document.execCommand('copy')}catch{}}
+  Q('#message').textContent=ok?'Copied':'Select Copy';
+};
+document.addEventListener('keydown',e=>{
+ if(promptPanel.open)return;
+ if(e.ctrlKey||e.altKey||e.metaKey||e.target.matches('input,select'))return;
+ if(e.code==='Space'&&!e.target.matches('button')){e.preventDefault();toggle()}
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();step(e.key==='ArrowLeft'?-1:1)}
+ if(e.key==='Escape'){modeTo('all')}
+ if(/^[1-5]$/.test(e.key)&&Number(e.key)<=N){focusOn(Number(e.key)-1)}
+});
+for(const event of ['loadeddata','pause','play','ended','volumechange','seeked','canplay'])v.addEventListener(event,()=>{playerUi();paint()});
+v.addEventListener('error',()=>warning('Open a master below its picture. Keep the comparison movie beside this page.'));
+v.addEventListener('timeupdate',syncUi);
+v.addEventListener('loadedmetadata',()=>{
+ if(v.videoWidth!==D.width*N||v.videoHeight!==D.width*16/9||Math.abs(v.duration-D.seconds)>.06)warning('This movie differs from the expected comparison.')
+});
+function frame(){paint();v.requestVideoFrameCallback(frame)}
+if('requestVideoFrameCallback' in v)v.requestVideoFrameCallback(frame);
+else requestAnimationFrame(function draw(){if(!v.paused)paint();requestAnimationFrame(draw)});
+v.src=D.preview;show();playerUi();
+</script>
+</body>
+</html>

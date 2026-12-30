@@ -1,0 +1,35 @@
+/* Parallax — supplemental styling for live evidence and editor typography.
+   The 3D plates carry their own lighting, perspective, camera and timing. */
+:root {
+  --iv:#0d3eb5; --card:#edf3ff; --bd:#bbd4ff; --ink:#04163c;
+  --sec:#344e84; --mut:#49639c; --clay:#ff5927; --clayd:#d84920;
+  --clayt:#dceeff; --dark:#04163c; --hair:#abcaff;
+  --sans:"Inter",sans-serif; --serif:"Inter",sans-serif;
+  --mono:"JetBrains Mono",monospace;
+  --px-stage:radial-gradient(ellipse farthest-corner at 36% 17%,#79bcff 0%,#397cfa 28%,#0d43bf 58%,#051a65 85%,#020c2e);
+  --px-sapphire:#1248ed; --px-paper:#edf3ff; --px-on:#ffffff;
+}
+#root { background:var(--iv); }
+.scene { background:var(--px-stage); color:var(--px-on); }
+.scene .pc, .scene .itile, .scene .plate, .scene .cmd,
+.scene .chipg, .scene .node, .scene .pillw { color:var(--ink); }
+.scene .pc, .scene .itile, .scene .chipg {
+  background:var(--px-paper); border:2px solid var(--bd); border-radius:34px;
+  box-shadow:inset 0 2px 2px #fff, 0 5px 1px #a5c9fb, 0 14px 24px rgba(4,22,60,.18);
+}
+.scene .plate { border-radius:22px; }
+.scene .px-stage { position:absolute; inset:0; overflow:hidden; perspective:1940px; }
+.scene .px-target { position:absolute; transform-style:preserve-3d; backface-visibility:hidden; }
+.scene .px-plate { position:absolute; inset:0; width:1080px; height:960px; overflow:hidden; }
+.scene .px-plate video, .scene .px-plate .plate, .scene .px-plate .pin {
+  position:absolute; display:block; border:0; box-shadow:none; border-radius:0;
+}
+.scene .px-exhibit { position:absolute; overflow:visible; transform-style:preserve-3d; }
+.scene .px-exhibit .plate { box-shadow:0 0 0 3px #b1d8ff, 0 6px 0 #86adf4, 0 22px 45px rgba(4,22,60,.25); }
+.scene .px-caption { font:600 36px/1.14 var(--sans); letter-spacing:-.025em; color:#fff; }
+.chip .in, .chipx {
+  color:#fff; background:var(--ink); font-family:var(--mono); font-size:52px; font-weight:600;
+  letter-spacing:.04em; border-radius:14px; padding:0 27px; height:96px; line-height:96px;
+  white-space:nowrap; text-transform:uppercase; box-shadow:none; border:none;
+}
+.chip .in b { color:#89e6ff; font-weight:600; padding:0; background:transparent; }

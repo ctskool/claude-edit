@@ -49,3 +49,12 @@ A saved note is separate from permission to implement it. Keep the visible pictu
 Inspect `beat/last_attempt.json` before relying on `beat/current.json`. Check `beat/approvals/active.json` and the matching immutable decision, then the current `final-<sha16>.json` and log. Preserve output and history on any mismatch, missing receipt or changed inputs. Resolve the source problem before retrying. A file from another checkout or a frozen snapshot is never a target. A click on one picture cannot authorize another.
 
 Check the current media and receipts with `status <id> --verify`. Verify the sound and picture separately. Report any unresolved check and provide local links. No upload, post, message, purchase or production switch follows from editing permission.
+
+## Edit Replay
+
+When a new final passes the player's delivery checks, the review tab shows a six-second build, rewinds, and plays the actual approved master. Beat timing and previews come from the edit. The cursors, code, meters and layer activity are staged for the camera. This is a local presentation. It has no authority over approval, sound, delivery, acceptance or posting.
+
+- Leave the existing review tab open. The replay waits for it to be visible, idle and free of drafts, comparisons and other playback. A picture-only decision, pending sound, pilot or unfinished render stays in review. The earlier first-open show and Shift+P still work.
+- To film another take, use **Edit Replay** in the header or **Shift+R**. For a direct link append `?replay` to the verified live player URL, or `&replay` after an existing query such as `?skin=wide`. Keep the complete session path. The timeline opens empty. **F** fills the screen, **Space** starts or pauses, **R** resets, and **Esc** or **Review** goes back. Use F11 if the browser blocks fullscreen. Press Space if the browser needs a gesture for sound.
+- Reopening a delivered edit normally leaves it in review. For an older baked look missing only its intermediate cue WAV, manual replay is available if the final still matches the approved picture byte for byte and all other inputs match. This never clears a stale delivery check. Keep all normal verification and handoff steps.
+- A replay failure affects only this view. Use **Retry replay** if needed. Never click approval again, rerender the final, or keep the user waiting for his files to fix the replay. Use `?noshow` for a quiet review, or launch with `CLAUDE_EDIT_REPLAY=0` to disable Edit Replay.

@@ -79,7 +79,7 @@ def test_defaults_point_to_implementations_and_look_tables():
                 if (card / "look.json").exists():
                     assert isinstance(json.loads(text(card / "look.json")).get("remap", {}), dict)
         else:
-            assert (card / {"blueprint": "bp.py", "sky": "sky.py"}[cfg["style"]]).is_file()
+            assert (card / {"blueprint": "bp.py", "sky": "sky.py", "prism": "prism.py"}[cfg["style"]]).is_file()
 
 
 def test_installation_uses_its_feature_interpreters_and_no_private_example_dependency(tmp_path):

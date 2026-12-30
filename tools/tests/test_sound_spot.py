@@ -207,7 +207,7 @@ def test_whole_sheet_replay_agrees_with_a_single_take_and_rejects_stale(kit, tmp
         sp.review_words(kit, path)
 
 
-@pytest.mark.parametrize("name", ["sky", "blueprint"])
+@pytest.mark.parametrize("name", ["sky", "blueprint", "prism"])
 def test_replay_uses_bound_look_audio_only(kit, name):
     p = kit.with_name(name)
     kit.rename(p)
@@ -349,7 +349,7 @@ def test_protected_spans_and_camera(kit, tmp_path):
     assert not out.exists()
 
 
-@pytest.mark.parametrize("name", ["sky", "blueprint"])
+@pytest.mark.parametrize("name", ["sky", "blueprint", "prism"])
 def test_looks_use_parent_timeline_without_importing_spec(kit, tmp_path, name):
     p = kit.with_name(name)
     kit.rename(p)
@@ -766,7 +766,7 @@ def test_fixed_tail_reuses_production_settings_and_exact_leading_audio(kit, tmp_
     assert (tmp_path / "replay/listen.wav").read_bytes() == (tmp_path / "fixed/listen.wav").read_bytes()
 
 
-@pytest.mark.parametrize("look", ["editorial", "sky", "blueprint"])
+@pytest.mark.parametrize("look", ["editorial", "sky", "blueprint", "prism"])
 def test_fixed_timing_uses_identical_audio_across_a_voice_level_change(kit, tmp_path, look):
     path = kit / "assets/voice.wav"
     with wave.open(str(path), "wb") as f:
@@ -973,7 +973,7 @@ def test_draft_refuses_revisions_and_invalid_controls(data):
         sp.draft(data)
 
 
-@pytest.mark.parametrize("look", ["editorial", "sky", "blueprint"])
+@pytest.mark.parametrize("look", ["editorial", "sky", "blueprint", "prism"])
 @pytest.mark.parametrize(("name", "job", "end"), [("typing", "detail", 3.5), ("es-count-key-12", "main", 2.467)])
 def test_new_run_choice_replays_exactly_and_can_still_be_overridden(kit, tmp_path, look, name, job, end):
     spec = choices(job=job, options=dict(until=end), choices=[

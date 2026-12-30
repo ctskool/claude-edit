@@ -1,0 +1,28 @@
+{
+  "name":"story",
+  "fps":30,
+  "style":{"blue":"1248ed","ink":"04163c","accent":"ff5927","shutter":0.44},
+  "brand":"Claude",
+  "mark":"claude",
+  "project":"Claude Edit",
+  "folders":["raw","references","B-roll"],
+  "peaks":"voice-peaks.json",
+  "beats":["Tools","Folders","Cut"],
+  "note":"Make only the folder mint",
+  "media":{
+    "raw":"raw.jpg",
+    "reference":"tools.png",
+    "extra":"motion.png",
+    "tools":"tools.png",
+    "folders":"folders.png",
+    "cut":"cut.png",
+    "variant":"mint.png",
+    "third":"violet.png"
+  },
+  "shots":[
+    {"type":"tree","in":0,"out":447},
+    {"type":"board","in":447,"out":760,"index":3,"title":"Storyboard"},
+    {"type":"revise","in":760,"out":1279,"index":4,"title":"Editor"},
+    {"type":"palette","in":1279,"out":1451}
+  ]
+}

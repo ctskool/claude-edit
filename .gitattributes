@@ -5,6 +5,8 @@
 *.mp4 binary
 *.woff2 binary
 *.mp3 binary
+*.m4a binary
+*.ttf binary
 *.wav binary
 *.webp binary
 *.pth binary
