@@ -13,6 +13,186 @@ WORDS=[dict(text=t,start=i*.268,end=i*.268+.237) for i,t in enumerate(
 DURATION=5.
 
 class Template(unittest.TestCase):
+    def _motion_js(self,filename,name,extras,checks):
+        if not shutil.which("node"):self.skipTest("Node unavailable")
+        stage=(prism.HERE/"stage.js").read_text(encoding="utf-8")
+        solid=(prism.HERE/"solid.js").read_text(encoding="utf-8")
+        constants="\n".join(line for line in (stage+"\n"+solid).splitlines()
+                            if line.startswith(("const PI=","const norm=","const cubic=","const rand=",
+                                                "const rigW=","const radd=","const rscale=","const rsub=")))
+        rot=solid[solid.index("function rot3("):solid.index("function rig(")]
+        raw=(prism.HERE/filename).read_text(encoding="utf-8")
+        i=raw.index("function "+name+"(")
+        code=raw[i:raw.index("\n}",i)+2]
+        subprocess.run(["node"],input="\n".join(["const assert=require('node:assert/strict');",
+                        constants,rot,extras,code,checks]),check=True,encoding="utf8")
+
+    def _matched_cards_js(self,checks):
+        if not shutil.which("node"):self.skipTest("Node unavailable")
+        read=lambda f:(prism.HERE/f).read_text(encoding="utf-8")
+        stage=read("stage.js")
+        solid=read("solid.js")
+        phys=read("physical.js")
+        scene=read("starter/scenes.js")
+        get=lambda raw,key:raw[raw.index("function "+key+"("):raw.index("\n}",raw.index("function "+key+"("))+2]
+        constants="\n".join(line for line in stage.splitlines()
+                            if line.startswith(("const PI=","const norm=","const cubic=")))
+        space=solid[solid.index("const rigW="):solid.index("function shift3(")]
+        project=next(s for s in solid.splitlines() if s.startswith("function project3("))
+        data="""
+const assert=require('node:assert/strict');
+const full={x:540,y:1169,focus:960,scale:1},split={x:540,y:500,focus:960,scale:.965};
+const D={full:[[0,180]],end:12};
+const shots=[{kind:'fan',frame:0,items:['a','b','c','d','e'].map(key=>[key,key]),landFrame:90,trim:2},
+             {kind:'publish',frame:180,media:'c',label:'c',trim:8,landFrame:264}];
+const motion={full:true,viewport:full},WH='white';
+let faces=[];
+function save(verts){
+    const v=motion.viewport;
+    return verts.map(p=>{const [x,y]=project3(p);return [v.x+x*v.scale,v.y+(960-v.focus+y)*v.scale]});
+}
+function solid(planes){
+    for(const [src,points,light,gate,gloss,visible] of planes){
+        if(src && src.key)faces.push({key:src.key,seconds:src.seconds,shown:visible,points:save(points)});
+    }
+}
+const reelCard=(key,seconds)=>({key,seconds});
+const skip=()=>{},room=skip,grid=skip,setType=skip,floorShade=skip;
+const fixed=()=>null,buffer=()=>null,roundedEdge=()=>[null];
+const group=(x,y,s,r,fn)=>fn();
+function held(incoming,t=0){
+    motion.full=!incoming;
+    motion.viewport=incoming?split:full;
+    faces=[];
+    if(!incoming)fanShot(shots[0],0,6+t,1+t/6);
+    else batchCards(shots[1],shots[0],1,t/6,8+t,0,0,receiptClock(shots[1],1,t/6,5));
+    return faces;
+}
+"""
+        names=['matchFan','landingCue','relayDeck','relayBridge','fanShot','receiptClock','batchCards']
+        subprocess.run(["node"],input="\n".join([constants,space,project,get(phys,"ringDown"),
+            data,*[get(scene,name) for name in names],checks]),check=True,encoding="utf-8")
+
+    def test_publishing_cut_preserves_all_five_covers_and_clocks(self):
+        self._matched_cards_js("""
+const before=held(false),after=held(true);
+assert.equal(before.length,5);assert.equal(after.length,5);
+for(let i=0;i<5;i++){
+    const a=before[i],b=after[i];
+    assert.equal(a.key,'abcde'[i]);assert.equal(b.key,a.key);
+    assert.equal(a.seconds,8);assert.equal(a.seconds,b.seconds);
+    assert.equal(a.shown,1);assert.equal(b.shown,1);
+    for(let j=0;j<4;j++){
+        const [x,y]=a.points[j],[x2,y2]=b.points[j];
+        assert.ok(Math.hypot(x-x2,y-y2)<1e-6, [i,j,x,y,x2,y2]);
+        assert.ok(x>15&&x<1065&&y>560&&y<975,[i,j,x,y]);
+    }
+}
+for(let n=0;n<=102;n++){
+    const t=n/60,cards=held(true,t);
+    assert.deepEqual(cards,held(true,t));assert.equal(cards.length,5);
+    let center=0,bottomRight=0;
+    cards.forEach(c=>{
+        assert.ok(Math.abs(c.seconds-(8+t))<1e-6);
+        const x=c.points.reduce((sum,p)=>p[0]+sum,0)/4;
+        assert.ok(x>center&&x<1080,[n,x,center]);
+        assert.ok(c.points.every(([a,b])=>a>14&&a<1066&&b>220&&b<970),[n,c.key]);
+        assert.ok(c.points[2][0]>bottomRight,[n,c.key]);
+        bottomRight=c.points[3][0];
+        center=x;
+    });
+}
+""")
+
+    def test_deck_handoff_leaves_other_sequences_alone(self):
+        self._matched_cards_js("""
+assert.equal(relayDeck(0),true);
+assert.equal(relayDeck(1),false);
+const f=shots[0],p=shots[1];
+for(const [obj,patch] of [
+ [f,{items:f.items.slice(0,4)}],[f,{lead:0}],[f,{landFrame:null}],[p,{landFrame:null}],
+ [p,{label:'other'}],[p,{media:'b'}],[p,{trim:9}],[p,{kind:'spread'}],
+ [D,{full:[]}],[D,{full:[[0,242]]}],[D,{end:8.5}],[f,{frame:131,trim:8-49/30}]
+]){
+    const old={...obj};
+    Object.assign(obj,patch);assert.equal(relayDeck(0),false);
+    Object.keys(obj).forEach(k=>delete obj[k]);Object.assign(obj,old);
+    assert.equal(relayDeck(0),true);
+}
+""")
+
+    def test_fan_preserves_the_center_and_each_edge_length(self):
+        self._motion_js("objects.js","fanInsert","", """
+const verts=[[-207,-312,0],[207,-312,0],[-207,312,0],[207,312,0]];
+const sample=(i,q,fan,back=true)=>fanInsert(verts,i,q,back,fan);
+for(const fan of [true,.62,.97,1]){
+    assert.equal(sample(2,.919,fan),verts);
+    assert.equal(sample(0,.929,fan,false),verts);
+    for(const k of [0,1]){
+        const view=sample(k,.906,fan);
+        assert.deepEqual(view,sample(k,.906,fan));
+        assert.notDeepEqual(view,verts);
+        for(let i=0;i<4;i++)for(let j=i+1;j<4;j++)
+            assert.ok(Math.abs(Math.hypot(...rsub(view[i],view[j]))-
+                               Math.hypot(...rsub(verts[i],verts[j])))<1e-6);
+    }
+}
+assert.equal(sample(0,.43,true),verts);
+assert.equal(sample(0,.95,false),verts);
+assert.equal(sample(1,.97,0),verts);
+assert.deepEqual(sample(0,.787,.75),sample(0,.993,.75));
+assert.notDeepEqual(sample(1,.83,true),sample(1,.955,true));
+for (const bad of ["true",NaN,-.01,1.01,{},null])assert.throws(()=>sample(0,.96,bad),/carryFan/);
+""")
+
+    def test_page_light_is_limited_to_the_surface(self):
+        if not shutil.which("node"):self.skipTest("Node unavailable")
+        context="""
+const assert=require("node:assert/strict");
+const canvas={},state=fn=>{const s={...c};try{fn()}finally{Object.assign(c,s)}};
+let n=0;
+const c={canvas,filter:"blur(3px)",shadowColor:"gold",globalAlpha:.5,globalCompositeOperation:"source-over",
+         resetTransform(){},fillRect(x,y,w,h){
+           assert.deepEqual([x,y,w,h],[0,0,72,64]);
+           assert.equal(this.filter,"none");assert.equal(this.shadowColor,"transparent");
+           assert.equal(this.globalCompositeOperation,"source-atop");
+           assert.equal(this.globalAlpha,16/255);n++
+         }};
+"""
+        checks="""
+assert.throws(()=>lightPage(),/buffer/);
+c.canvas={width:72,height:64};
+assert.throws(()=>lightPage('unknown'),/paper or fine/);
+lightPage();assert.equal(n,1);assert.equal(c.filter,"blur(3px)");
+assert.equal(c.globalAlpha,.5);assert.equal(c.globalCompositeOperation,"source-over");
+assert.equal(c.shadowColor,"gold");
+const fixed=(name,w,h,fn)=>fn(),cut=(x,y,w,h,r,fn)=>fn();
+c.drawImage=()=>{};
+texture('raw',null,0,0,72,64,72,64);assert.equal(n,1);
+texture('lit',null,0,0,72,64,72,64,0,null,'paper');assert.equal(n,2);
+"""
+        subprocess.run(["node"],input=context+(Path(__file__).parent/'surfaces.js').read_text(encoding="utf8")+checks,
+                       encoding="utf8",check=True)
+
+    def test_fine_page_preserves_dark_steps_and_alpha(self):
+        if not shutil.which("node"):self.skipTest("Node unavailable")
+        code=(Path(__file__).parent/'surfaces.js').read_text(encoding="utf8")
+        checks="""
+const assert=require("node:assert/strict");
+const canvas={},pixels=new Uint8ClampedArray([255,230,207,255,16,32,58,128,43,218,254,0]);
+let n=0;
+const c={canvas:{width:3,height:1},getImageData:()=>({data:pixels}),
+  putImageData(frame,x,y){assert.equal(frame.data,pixels);assert.deepEqual([x,y],[0,0]);n++}};
+lightPage("fine");
+assert.equal(n,1);assert.equal(pixels[0],239);assert.ok(pixels[1]-pixels[2]>23);
+assert.deepEqual(Array.from(pixels.slice(3)),[255,16,32,58,128,43,218,254,0]);
+for(let i=0;i<256;i++){
+  if(i<=58)assert.equal(pageInkCurve[i],i);
+  if(i>0)assert.ok(pageInkCurve[i]>=pageInkCurve[i-1]);
+}
+"""
+        subprocess.run(["node"],input=code+checks,encoding="utf8",check=True)
+
     def test_reel_plan(self):
         lines=["Here are *five* simple","ways to test","the on\nscreen *captions.*","Read *each* one","as it appears."]
         phrases=[dict(start=7,offset=-1)]
@@ -1046,6 +1226,59 @@ for(let i=0;i<2;i++){
         with self.assertRaisesRegex(ValueError,"recording"):
             plan(record,"Read")
 
+    def test_post_accent(self):
+        """Use the two recorded network names and the same focal lengths as the video."""
+        if not shutil.which("node"):self.skipTest("Node unavailable")
+        root=prism.HERE
+        stage=(root/"stage.js").read_text(encoding="utf-8-sig")
+        scene=(root/"starter/scenes.js").read_text(encoding="utf-8-sig")
+        physical=(root/"physical.js").read_text(encoding="utf-8-sig")
+        solid=(root/"solid.js").read_text(encoding="utf-8-sig")
+        units=[stage[stage.index("const PI="):stage.index("const at=i=>")],
+               solid[:solid.index("// Dense colored")]]
+        for key in ("postPair","postAccent","postClock","ringDown"):
+            s=physical if key=="ringDown" else scene
+            start=s.index("function "+key+"(")
+            units.append(s[start:s.index("\nfunction ",start+1)])
+        tests="""
+const assert=require("node:assert/strict");
+const row={frame:1549,landFrame:1679,items:[["X","A"],["LinkedIn","B"]]};
+const shots=[row,{frame:1762}];
+const D={end:68,words:[
+  {text:"X",start:54},{text:"written",start:56},{text:"both",start:57.2},
+  {text:"X",start:57.5},{text:"and",start:58.06},{text:"LinkedIn.",start:58.22},
+  {text:"Blog",start:59}]};
+const at=(t,i=0,r=row)=>postAccent(r,0,i,t);
+assert.deepEqual(at(54.1),[0,0]);
+assert.deepEqual(at(57.29,1),[0,0]);
+assert.ok(at(57.66)[0]>.999&&at(57.66,1)[0]===0);
+assert.ok(at(58.33,1)[0]>.999&&at(58.33)[0]===0);
+const set=(x,y)=>({...row,items:[[x,"1"],[y,"2"]]});
+for(const [x,y] of [["XP","In"],["X","X."],["","BLOG"]]){
+  for(const i of [0,1])assert.deepEqual(at(58.33,i,set(x,y)),[0,0]);
+}
+D.words=[{text:"My",start:57.5},{text:"Blog!",start:57.7}];
+assert.ok(at(57.74,0,set("My BLOG","X"))[0]>.999);
+assert.deepEqual(at(57.74,0,set("My Feed","X")),[0,0]);
+assert.deepEqual(at(57.74,0,set("My Blog With Notes","X")),[0,0]);
+D.words=[];
+assert.deepEqual(at(57.74),[0,0]);
+shots.pop();D.end=58;
+D.words=[{text:"X",start:58.1}];
+assert.deepEqual(at(58.31),[0,0]);
+for(let j=537;j<=1000;j+=1)for(const a of [0,.5,1])for(const b of [0,.5,1]){
+  const nums=[a,b],bands=[];
+  for(const i of [0,1]){
+    const {P,w,h,d}=postPair(i,j/1000,nums[i],nums[1-i]);
+    const points=plane3(w,h,(x,y)=>P(-x,y,-d/2)).map(project3);
+    for(const [x,y] of points)assert.ok(Math.abs(x)<527&&y+1232>550&&y+1232<1895);
+    bands.push(points);
+  }
+  for(let j=0;j<2;j++)assert.ok(bands[1][j][1]-bands[0][2+j][1]>40);
+}
+"""
+        subprocess.run(["node"],input="\n".join(units)+tests,encoding="utf8",check=True)
+
     def test_written_cue(self):
         base=dict(kind="write",title="Social copy",media="a",
                   items=[["Site","Our first excerpt."],["Notes","Share another detail."]],fullFrom='screen')
@@ -1132,6 +1365,20 @@ for(let i=0;i<2;i++){
                 with self.assertRaises(ValueError):
                     at(*times)
 
+    def test_fan_stays_optional_and_requires_a_focused_guide(self):
+        row=dict(kind="guide",title="Demo",sub="On your PC",images=["a"]*3,
+                 rush=True,pockets=True,focusCenter=True,carryFan=True,reveals=["a","b","c"])
+        def plan(shot):
+            return new.story_plan(dict(images={"a":"a.png","b":"b.png","c":"c.png"},
+                     scenes=[shot]),WORDS,DURATION)
+        self.assertIs(plan(row)["scenes"][0]["carryFan"],True)
+        self.assertIs(plan(dict(row,carryFan=False,focusCenter=False))["scenes"][0]["carryFan"],False)
+        self.assertNotIn("carryFan",plan({k:v for k,v in row.items() if k!="carryFan"})["scenes"][0])
+        for bad in (dict(row,carryFan=.5),dict(row,carryFan="true"),dict(row,focusCenter=False),
+                    dict(row,rush=False),dict(row,reveals=["a"]),dict(kind="terminal",title="Hi",body="OK",carryFan=True)):
+            with self.subTest(shot=bad),self.assertRaises(ValueError):
+                plan(bad)
+
     def test_center_insert(self):
         row=dict(kind="guide",title="Demo",sub="On your PC",images=["a"]*3,
                  rush=True,pockets=True,focusCenter=True,reveals=["a","b","c"])
@@ -1155,6 +1402,47 @@ for(let i=0;i<2;i++){
         for frame in (32,132,True):
             with self.subTest(frame=frame),self.assertRaises(ValueError):
                 prism.validate_recipe(dict(clean,scenes=[dict(row,frame=0,landFrame=frame)]),WORDS,DURATION)
+
+    def test_guide_preview_after_seek(self):
+        if not shutil.which("node"):
+            self.skipTest("Node unavailable")
+        root=Path(__file__).resolve().parent
+        script="""const assert=require('node:assert/strict')
+const js=require('fs').readFileSync('starter/scenes.js','utf8')
+const body=js.slice(js.indexOf('function guidePreview('),js.indexOf('function shutter('))
+const motion={}
+const noop=()=>{}
+const labels=[]
+const ctx={c:new Proxy({}, {get:()=>noop}),motion,PI:Math.PI,
+  lerp:(x,y,t)=>x+(y-x)*t,smooth:t=>t*t*(3-2*t),
+  norm:(x,z,y)=>Math.max(0,Math.min(1,(x-z)/(y-z))),
+  group:(x,y,s,k,fn)=>fn(),ringDown:()=>0,shadow:noop,fade:noop,
+  SANS:'Figtree',WH:'#fff',cubic:t=>t,dot:noop,segment:noop,
+  text:(...args)=>{labels.push(args);return 714}}
+const draw=Function(...Object.keys(ctx),body+';return guidePreview')(...Object.values(ctx))
+let seen
+const paint=()=>{seen=motion.guidePreview}
+draw(.9,0,3,'Setup guide',paint,2)
+assert.equal(labels.length,0)
+assert.equal(seen,0)
+draw(1.92,0,3,'Setup guide',paint,2)
+assert.equal(seen,1)
+assert.equal('guidePreview' in motion,false)
+assert.deepEqual(labels.map(v=>v[0]),['Setup guide','Check the description'])
+assert.ok(labels[0][3]<labels[1][3])
+assert.ok(labels[0][9]>0&&labels[0][9]<=775)
+labels.length=0
+draw(2.12,0,3,'',paint)
+assert.equal(labels.length,0)
+assert.equal(seen,undefined)
+draw(1.4,0,3,'Setup guide',paint)
+assert.equal(labels[1][0],'Check the description')
+assert.equal('guidePreview' in motion,false)
+motion.guidePreview=.4
+assert.throws(()=>draw(2.27,0,3,'Items',()=>{throw Error('intentional')}),/intentional/)
+assert.equal(motion.guidePreview,.4)
+"""
+        subprocess.run(["node","-e",script],cwd=root,check=True)
 
     def test_guide_arrow(self):
         if not shutil.which("node"):
@@ -1411,5 +1699,129 @@ for(let frame of [0,13,657,10111])for(let rate of [30,60,120]){
 }
 """
         subprocess.run(['node'],input=probe,cwd=root,encoding='utf8',check=True)
+
+class PromptRecipe(unittest.TestCase):
+    sample=dict(kind="prompt",title="Editor",excerpt="Color the selected words.",file="Brief.md")
+    def plan(self,**changes):
+        row={**self.sample,**changes}
+        return new.story_plan(dict(images=dict(a="icon.svg",b="photo.jpg"),scenes=[row]),WORDS,DURATION)
+    def test_three_prompt_actions(self):
+        for action in ("drag","fold","paste"):
+            for key in ("Ctrl","Cmd"):
+                row=self.plan(action=action,modifier=key,icon="a",accent="#A0204c",status="Running",
+                    body="Color the selected words.\nLeave other text alone.")["scenes"][0]
+                self.assertEqual((action,key),(row["action"],row["modifier"]))
+                self.assertEqual(self.sample["excerpt"],row["excerpt"])
+        self.assertNotIn("landFrame",self.plan()["scenes"][0])
+    def test_prompt_word_cue_and_layout(self):
+        first=dict(self.sample,landOn="ways",full=True)
+        plan=new.story_plan(dict(scenes=[first,dict(kind="terminal",on="the on",title="Editor",body="Next")]),WORDS,DURATION)
+        self.assertEqual(plan["scenes"][0]["landFrame"],new.first_frame(WORDS[4]))
+        self.assertEqual(plan["full"],[[0,new.first_frame(WORDS[7])]])
+        self.assertNotIn("landOn",plan["scenes"][0])
+    def test_prompt_shape(self):
+        for k in ["excerpt","title","status","file","sub"]:
+            for v in ["",None,True,"a\nb","x"*71]:
+                with self.subTest(field=k,invalid=v),self.assertRaises(ValueError):
+                    self.plan(**{k:v})
+        for fields in [dict(icon="b"),dict(icon=[]),dict(icon="unknown"),dict(modifier="Alt"),
+                       dict(accent="#222"),dict(transition="push"),dict(body="Missing the opening"),
+                       dict(action="fade"),dict(action={}),dict(body=[])]:
+            with self.subTest(fields=fields),self.assertRaises(ValueError):self.plan(**fields)
+    def test_prompt_material_and_title_cue(self):
+        """Draw commands must stay finite for short and long prompts in each layout."""
+        scene=(prism.HERE/"starter/scenes.js").read_text(encoding="utf8")
+        stage=(prism.HERE/"stage.js").read_text(encoding="utf8")
+        action=scene[scene.index("const firstPromptAction ="):scene.index("function showPlate(")]
+        basics=stage[stage.index("const PI="):stage.index("const at=i=>")]
+        fit=stage[stage.index("function fitLines("):]
+        fit=fit[:fit.index("\n}")+2]
+        scaffold="""
+const assert=require('node:assert/strict');
+const cache=new Map(),motion={full:true},MONO='mono',WH='white',eye=2750;
+const measure=(t,size)=>t.length*size*.61;
+const finite=(...args)=>args.forEach(v=>{if(typeof v==='number')assert(Number.isFinite(v));});
+const box=finite,segment=finite,paintIcon=finite,mono=finite,cursor=finite,dot=finite;
+const promptLine=finite,spinMark=finite,consoleFoot=finite,put=finite,fade=finite;
+const centered=finite,floorShade=finite,solid=finite,roundedEdge=finite;
+const calls=[],c={drawImage:finite};
+const alpha=(v,f)=>{finite(v);if(v>0)f()};
+const group=(x,y,z,r,f,a=1)=>{finite(x,y,z,r,a);f()};
+const mac=(w,h,title)=>{finite(w,h);calls.push([w,h,title]);};
+const buffer=(w,h,f)=>{assert(w>0&&h>0);f();return {width:w,height:h}};
+const fixed=(key,w,h,f)=>buffer(w,h,f);
+const ringDown=()=>0;
+const rig=(x,y,z,s,rx,ry,rz)=>{finite(x,y,z,s,rx,ry,rz);return (a,b,d=0)=>[x+a*s,y+b*s,z+d*s]};
+const plane3=(w,h,project)=>{finite(w,h);for(const sign of [-1,1])finite(...project(sign*w/2,sign*h/2))};
+"""
+        tests="""
+for(const full of [true,false])for(const action of ["fold","drag","paste"]){
+  motion.full=full;
+  for(const lines of [0,2,23,59]){
+    cache.clear();
+    const row={frame:0,title:"Receiving app",action,excerpt:"Make a chart."};
+    row.body=row.excerpt+"\\nData sample".repeat(lines);
+    for(let f=0;f<=94;f++){
+      calls.length=0;
+      promptShot(row,0,f/60,0);
+      const visible=calls.find(x=>x[0]===944);
+      if(f<70&&visible)assert.equal(visible[2],"");
+      if(f>=70)assert.equal(visible[2],row.title);
+    }
+    if(action==="fold"){
+      const v=cache.get("prompt-0-layout");
+      assert.equal(v.sheetHeight%v.segments,0);
+      assert(v.sheetHeight<=1296&&v.sheetHeight>=342);
+      if(!lines)assert(v.sheetHeight<=348);
+      if(lines>=23)assert(v.sheetHeight>=900);
+    }
+  }
+}
+"""
+        subprocess.run(["node"],input="\n".join((basics,fit,action,scaffold,tests)),encoding="utf8",check=True)
+
+    def test_prompt_budget(self):
+        plan=self.plan()
+        q=plan["scenes"][0]
+        for cue in (21,141):
+            prism.validate_recipe(dict(plan,scenes=[dict(q,landFrame=cue)]),WORDS,DURATION)
+        for cue in (20,142,"21",True,21.3):
+            with self.subTest(cue=cue),self.assertRaises(ValueError):
+                prism.validate_recipe(dict(plan,scenes=[dict(q,landFrame=cue)]),WORDS,DURATION)
+        short=dict(plan,scenes=[q,dict(frame=43,kind="terminal",title="Name",body="Next")])
+        with self.assertRaises(ValueError):prism.validate_recipe(short,WORDS,DURATION)
+        with self.assertRaises(ValueError):self.plan(landOn="are")
+    def test_prompt_selection_and_rejoin_clocks(self):
+        scene=(prism.HERE/"starter/scenes.js").read_text(encoding="utf-8")
+        action=scene[scene.index("function promptShot("):scene.index("function showPlate(")]
+        probe="""
+const assert=require("node:assert/strict");
+const cache=new Map(),firstPromptAction=null,MONO="Mono",norm=(t,a,b)=>Math.min(1,Math.max(0,(t-a)/(b-a)));
+const fitLines=s=>[s],measure=x=>x.length*19;
+"""
+        # Replace only the painters. The real selection clock and dispatch still run.
+        action=action[:action.index("  function promptSheet(")] + """
+  return {action,clock,numWords,widths};
+}
+"""
+        probe+=action+"""
+for(const frame of [0,96,287]){
+  for(const land of [21,26,35,49,141]){
+    for(const a of ["drag","paste","fold"]){
+      const row={action:a,frame,excerpt:"A sample",body:"A sample\\nwith two lines",landFrame:frame+land};
+      const at=j=>promptShot(row,frame?2:0,(frame+land+j)/30,frame/30);
+      assert.equal(at(-land).action,a);
+      assert.equal(at(-land).numWords,5);
+      assert.deepEqual(at(-land).widths,[161]);
+      assert.equal(at(-land).clock,0);
+      assert(Math.abs(at(0).clock-35/30)<1e-9);
+      assert(at(7).clock<1.433);
+      assert(at(8).clock>=1.433);
+      for(let i=-land+1;i<=9;i++)assert(at(i).clock>at(i-1).clock);
+    }
+  }
+}
+"""
+        subprocess.run(["node"],input=probe,encoding="utf8",check=True)
 
 if __name__=='__main__':unittest.main(verbosity=2)

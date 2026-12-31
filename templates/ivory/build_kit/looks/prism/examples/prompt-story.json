@@ -1,0 +1,24 @@
+{
+  "captionMode": "reel",
+  "handles": true,
+  "scenes": [
+    {
+      "kind": "prompt",
+      "action": "drag",
+      "title": "Claude Code",
+      "file": "brief.md",
+      "excerpt": "Turn these meeting notes into a short client update.",
+      "body": "Turn these meeting notes into a short client update.\nUse the agreed dates. Mark any open questions.",
+      "landOn": "Claude",
+      "full": true
+    },
+    {
+      "on": "the notes",
+      "kind": "note",
+      "title": "Client update",
+      "body": "Launch is Friday.\nWho will send the invite?",
+      "focus": 1,
+      "full": false
+    }
+  ]
+}

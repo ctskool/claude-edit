@@ -203,6 +203,11 @@ def validate_recipe(plan, words, end):
                 if type(at) is not int or not ready<=at<stop:
                     raise ValueError(f"Time results in order after the transition within the terminal at {where} (frames {ready} to {stop-1})")
                 ready=at+1
+        if "carryFan" in shot:
+            if kind!="guide" or type(shot["carryFan"]) is not bool:
+                raise ValueError(f"Use a boolean carryFan on a guide at {where}")
+            if shot["carryFan"] and shot.get("focusCenter") is not True:
+                raise ValueError(f"Keep the middle card in focus for carryFan at {where}")
         if "focusCenter" in shot:
             if kind!="guide" or type(shot["focusCenter"]) is not bool:
                 raise ValueError(f"Use a boolean focusCenter on a guide at {where}")
@@ -233,6 +238,34 @@ def validate_recipe(plan, words, end):
             raise ValueError(f"Set lock to true or false on a save at {where}")
         def supplied(field):
             return isinstance(shot.get(field),str) and bool(shot[field].strip())
+        if kind=="prompt":
+            def single(field,limit):
+                value=shot.get(field)
+                if not supplied(field) or len(value)>limit or not value.isprintable():
+                    raise ValueError(f"Use a single line of up to {limit} characters for {field} at {where}")
+            single("title",22)
+            single("excerpt",70)
+            for name,size in (("sub",31),("file",36),("status",32)):
+                if name in shot:single(name,size)
+            if shot.get("action","drag") not in ("drag","fold","paste"):
+                raise ValueError(f"Choose drag, fold or paste for the prompt at {where}")
+            if shot.get("modifier","Ctrl") not in ("Ctrl","Cmd"):
+                raise ValueError(f"Use Ctrl or Cmd for the paste shortcut at {where}")
+            if "accent" in shot and not (supplied("accent") and re.fullmatch("#[0-9a-fA-F]{6}",shot["accent"])):
+                raise ValueError(f"Use a six-digit hex accent at {where}")
+            if "icon" in shot and (not supplied("icon") or shot["icon"] not in images or
+                    Path(plan["images"][shot["icon"]]).suffix.lower() not in {".png",".svg",".webp"}):
+                raise ValueError(f"Supply a transparent still for the app mark at {where}")
+            if "body" in shot:
+                if not supplied("body") or not shot["body"].strip().startswith(shot["excerpt"].strip()):
+                    raise ValueError(f"Use the opening text of the actual prompt as the excerpt at {where}")
+            if shot.get("transition","cut")!="cut":
+                raise ValueError(f"Cut to the prompt so selection starts on a complete page at {where}")
+            edge=plan["scenes"][i+1] if i+1<len(plan["scenes"]) else {"frame":round(end*30)}
+            finish=edge.get("frame") if isinstance(edge,dict) else None
+            cue=shot.get("landFrame",f+35)
+            if type(finish) is not int or type(cue) is not int or cue-f<21 or finish-cue<9:
+                raise ValueError(f"Leave 21 frames before the prompt landing and nine frames after it at {where}")
         if "treatment" in shot and (kind!="badge" or shot["treatment"] not in ("raised","tile")):
             raise ValueError(f"Choose tile or raised on a badge at {where}")
         if kind=="badge":
@@ -435,6 +468,8 @@ def validate_recipe(plan, words, end):
             elif kind=="badge":
                 if target-ready<10 or finish-target<18:
                     raise ValueError(f"Leave 10 frames after the transition before the badge cue and 18 after at {where}")
+            elif kind=="prompt":
+                pass  # The default and supplied cues have the same frame budget above.
             elif kind=="extract":
                 if finish-f<48 or not .31<=beat<=(.66 if shot.get("rejoin") else .82):
                     raise ValueError(f"Time the detail at 31–66% with rejoin or 31–82% without, in at least 1.6 seconds at {where}")
@@ -476,7 +511,7 @@ def validate_recipe(plan, words, end):
                 if finish-f<90 or not .47<=beat<=.734:
                     raise ValueError(f"Land the written posts 47–73% into a shot lasting at least 3 seconds at {where}")
             else:
-                raise ValueError(f"Use landFrame on a timed guide, badge, extract, fan, publish count, bar chart, written post, two-row comparison, three scores, recording or timed trial result at {where}")
+                raise ValueError(f"Use landFrame on a timed prompt, guide, badge, extract, fan, publish count, bar chart, written post, two-row comparison, three scores, recording or timed trial result at {where}")
         if "checkAfter" in shot:
             hours=shot["checkAfter"]
             if (kind!="rank" or not shot.get("badges") or len(shot["badges"])<4

@@ -2,9 +2,9 @@
 
 Prism is a vertical Short with rotating screens, dimensional cards and captions timed to speech. Use the recorded presenter beneath the animation. The camera continues running during full-screen demonstrations.
 
-Ask for “Prism with my camera below the animation. Go full screen for the demo.” For five finishes of one approved edit, see [Make Prism versions](#make-prism-versions). Charcoal remains the default.
+Ask for “Prism with my camera below the animation. Go full screen for the demo.” For five finishes of one approved edit, see [Make Prism versions](#make-prism-versions). For alternate openings on the same recording, see [Compare opening actions](#compare-opening-actions). Charcoal remains the default.
 
-The starter and two example story files ship with the kit. Bring your own recording, screenshots and clips. The example filenames are placeholders.
+The kit includes the starter and three example stories. Try [a prompt transfer](examples/prompt-story.json) for a two-shot example. Bring your own recording, screenshots and clips. The example filenames are placeholders.
 
 ## Start a new edit
 
@@ -79,7 +79,7 @@ Use a #101010 stage, Figtree Regular and Bold in captions, Figtree Text at 500 o
 
 ## Time captions on the recorded words
 
-A new Prism cut starts in `reel`. For steadier full phrases without handles, add `--captions phone` to the new project command. An explicit `captionMode` in the story wins. Returning projects retain their own settings.
+A new Prism cut starts in `reel`. To keep the word-by-word reveal and the blue selection box but drop the two dots, set `"captionMode": "reel", "handles": false` at the top level of the story. For a second version, keep the approved source intact and use these settings in a separate copy. For steady full phrases with bold emphasis and no selection, run `python -B "$kit/new.py" $id --captions phone` after prep. An explicit `captionMode` in the story wins. Existing projects retain their settings.
 
 `python -B "$kit/new.py" $id --words` lists zero-based word positions, start frames, seconds and text. The approved wording stays in `words.json`. Change line breaks and emphasis independently.
 
@@ -143,6 +143,7 @@ This fragment shows the shape of the data. Replace the local filenames, timings 
 | `extract` | `media`, required `mark`, optional `crop`, `trim`, `zoom`, `landOn`, `rejoin` | Lift the original pixels while the page recedes. Return the strip to the same place on a running clip with `"rejoin": true` |
 | `laptop` | Same as demo, optional `finish` of `graphite` or `alloy` | Hinged screen, keyboard and ground shadow. Keep one finish throughout a story |
 | `badge` | A square transparent `icon` from `images`, `title`, optional `sub`, six-digit `accent`, `treatment` and `landOn` | Keep the symbol on the tile with `"treatment": "tile"` or let it lift out and return with `"raised"`. Time the high point and the complete name to the same word. |
+| `prompt` | `title`, `excerpt`, optional `body`, `file`, `sub`, `status`, `icon`, `action`, `modifier`, `accent` and `landOn` | Drag highlighted text into a terminal, fold a document into the input or press paste. See [prompt actions](#drag-fold-or-paste-a-prompt). |
 | `terminal` | `title`, `body` and either a zero-based `focus` line or an array of `results` | Type a command or advance one response at a time on spoken cues. |
 | `note` | Same as terminal | Light paper with a running highlighter |
 | `count` | `title`, integer `count`, `cols`, optional `unit`, `one` | A tile for every unit. Use at least two rows and two columns |
@@ -152,7 +153,7 @@ This fragment shows the shape of the data. Replace the local filenames, timings 
 | `pin` | `title`, `result`, one of `media` or `body`, optional `sub` and `accent` | The source curls into a gold star. Set a six-digit color such as `"accent": "#892fec"` to carry the source color through the moving particles until they meet the star. The result appears underneath. Use a maximum of five lines |
 | `reveal` | A local `media` capture, `title` and `body`, optional `sub`, `focus`, `result` and `crop` | The cursor pulls the real capture aside. The finding appears underneath. Allow up to six short lines |
 | `save` | `title`, `file`, optional `result`, `finish` and `lock` | A file enters a folder on a laptop. Set `lock` only when the evidence supports that visual |
-| `guide` | `title`, `sub`, `side`, `call`, three image keys in `images`, optional hex `accent` and three still or clip keys in `reveals` and three matching `labels` | Folding sleeve with live inserts on the reverse. `rush` swings a flat jacket into position in about 0.4 seconds. Set `symbols` for colored icon backs. With `rush`, use `pockets: true` for a dark recess under each sample, a narrow blue reflection on the jacket and upright printed inserts. With `rush` and three `reveals`, time the turn with `landOn`. Keep all three visible for a workflow. The first reveal goes left, the third in the center, and the second on the right. For a single takeaway, set `focusCenter` to bring the third reveal forward while the others dim. This makes `landOn` time the arrival of that one card. Allow 33 frames from the end of the transition and 19 more for reading. Without a cue, a focused card lands 77.7% through the shot. Live footage runs at its original speed. A closing `point` adds an arrow to the caption and hides duplicate call text. With `rush` and `point`, add `"description": "Content OS workflow"` for a preview of what viewers should look for below the post. Keep the label to one line of up to 28 characters. Use `descriptionOn` to time it separately. |
+| `guide` | `title`, `sub`, `side`, `call`, three image keys in `images`, optional hex `accent` and three still or clip keys in `reveals` and three matching `labels` | Folding sleeve with live inserts on the reverse. `rush` swings a flat jacket into position in about 0.4 seconds. Set `symbols` for colored icon backs. With `rush`, use `pockets: true` for a dark recess under each sample, a narrow blue reflection on the jacket and upright printed inserts. With `rush` and three `reveals`, time the turn with `landOn`. Keep all three visible for a workflow. The first reveal goes left, the third in the center, and the second on the right. For a single takeaway, set `focusCenter` to bring the third reveal forward while the others dim. This makes `landOn` time the arrival of that one card. With `focusCenter: true`, add `carryFan: true` to let the two side examples tilt and settle in sequence. Leave it off for a link the viewer needs to read. Allow 33 frames from the end of the transition and 19 more for reading. Without a cue, a focused card lands 77.7% through the shot. Live footage runs at its original speed. A closing `point` adds an arrow to the caption and hides duplicate call text. With `rush` and `point`, add `"description": "Content OS workflow"` for a preview of what viewers should look for below the post. Keep the label to one line of up to 28 characters. Use `descriptionOn` to time it separately. |
 | `total` | `title`, two to four `items` of [icon key, whole count], optional `sub`, `promise`, `covers`, `trim` | Spinning keys land under an adding counter. Use `promise` for a short opening line that clears before the total appears. Label combined audiences clearly. To start with real edits, give `covers` two to five local media keys, at least one per count. Set `trim` in seconds for moving covers. |
 | `scan` | `title`, `items` of local still keys, `chosen`, `label`, `amount`, `result`. Optional `icon`, `sub`, `cols`, `comparison`, `matches` | Show the source sheet, then lift one real example from the exact cell. Use two to five columns and up to five rows. For a measured outlier, set `comparison` to a baseline label, sample label and ratio in an array, e.g. `["Channel median", "This video", 19.2]`. To count a theme in the grid, add `matches` with `topic` and a list of distinct zero-based `indices`, including the chosen cell. Both bars use the same scale. The blue baseline rises first. The red sample stands out from the page as it tips toward the viewer. Its ratio replaces the `result` line. Distinguish a median from a mean when choosing the label. |
 | `bars` | `title`, two to eight `items` of [label, value], optional `chosen`, `values`, `sub`, `limit`, `landOn` | A white chart tips forward. Each bar lifts off the paper before the camera levels. Input order stays fixed. The top bar grows last. |
@@ -162,8 +163,19 @@ This fragment shows the shape of the data. Replace the local filenames, timings 
 | `fan` | `title`, two to five `items` of [media key, label], `result`. Optional `lead`, `trim`. | One clip opens into real synchronized alternatives. Use full height and the moment that best shows the difference. |
 | `publish` | `title`, `media`, `icon`, `body`, `trigger`, `result`, `file` and optional `label`, `trim` and `landOn` | Select the exact trigger in a sample caption and show its rule. No outbound action. |
 | `spread` | `title`, `media`, three `icons` and three `names`. Optional `label`, `trim`, `network` and `outcome`. | A single short fans into three destination badges. Set `network` to `true` to send a pulse to each badge over a moving graph. After a timed trial result with a matched video and a verified share, this also pulls back from the winning phone into the three routes in the split. Use `outcome` only for a verified event, such as a documented past share. |
-| `write` | `title`, `media`, two [name, excerpt] pairs in `items`. Optional `icon`. | Fold one source into two short excerpts and reveal one at a time. Use full height. On shots of at least 3 seconds you can set `landOn` to a phrase 47–73% through the scene. The second post faces forward on that word. |
+| `write` | `title`, `media`, two [name, excerpt] pairs in `items`. Optional `icon`. | Fold one source into two short excerpts and reveal one at a time. Use full height. On shots of at least 3 seconds you can set `landOn` to a phrase 47–73% through the scene. The second post faces forward on that word. When the speaker later names a destination, its card comes forward and catches the light. |
 | `speech` | Inclusive positions `first` and `last` | Draft timing only |
+
+### Drag, fold or paste a prompt
+
+Use a `prompt` scene if the recording shows someone moving real text into an app. “Start with the prompt folding into Claude” selects `fold`. “Show me dragging that text” selects `drag`. “Do the keyboard one” selects `paste`. If a speaker simply names a tool, use its own shot. The rest of Prism works independently of this scene.
+
+Open [the example story](examples/prompt-story.json). The first cue names Claude and the second mentions “the notes”. Replace both with spoken phrases in this recording. In the first shot, `title` is the receiving app and `excerpt` is the exact opening line to highlight. Keep that selection to three readable lines, up to 70 characters. The complete approved prompt can go in `body`. Its first characters must match `excerpt`. If you leave out `body`, only the excerpt goes in. The count always comes from the words that go into the app.
+
+- Use the first scene with `"full": true` to give the transfer the whole frame. Set the next scene to `"full": false` to bring the presenter back. A prompt inside an existing split works too. The camera clock continues in both layouts.
+- Use `landOn` for the word that reveals the receiver. For example, on “This prompt right here, plus Claude,” highlight the prompt through “here”, make contact on “plus” and let Claude appear as the presenter says the name. The generator times the transfer to the caption cue. Start with a cut, leave at least 21 frames from the start to the cue and nine more through the end of the shot. Without a cue, the reveal is 35 frames from the start. All these times use the 30 fps edit clock.
+- `file`, `sub` and `status` are optional. Use real labels visible in the recording. For a verified app mark set `icon` to a transparent still in `images`. The fallback is a small terminal key. Use `"modifier": "Cmd"` to show Command and V on a Mac. The default is Ctrl and V.
+- The app name, text, sizes, word count and timing come from this edit. Review all the text on screen. Keep private prompts and paths out of the story and exported pages. For an unusually long command, choose a shorter exact passage or author a longer scene and check it on a phone.
 
 ### Compare like quantities
 
@@ -207,7 +219,7 @@ Here is the second shot of an optional Content OS variation. It follows a shot a
 }
 ```
 
-Use a title of up to 13 characters, a window label of up to 28 and one to four single-line responses of up to 33 characters each. An optional `icon` uses a local still from `images`. For a quick pull through the type into the logo, combine `transition: "scatter"` and `billow: true`. This version directs the bright streaks sideways and gathers the last particles onto the badge.
+Use a title of up to 13 characters, a window label of up to 28 and one to four single-line responses of up to 33 characters each. An optional `icon` uses a local still from `images`. For a quick pull through the type into the logo, combine `transition: "scatter"` and `billow: true`. The upper lettering breaks into the stream along its right edge while the lower response stays readable. The bright streaks travel sideways and gather on the badge. Preview the end of the old response before the new one appears. Keep a status like “Checking” visible through its word.
 
 ### Time the reveal to a word
 
@@ -219,11 +231,17 @@ Use `landOn` inside a story scene to time a reveal to the narration without star
 - In a `rank` with exactly two rows, use `"landOn": "track"` to select the chosen row on that word after both numbers are legible. The cue belongs 68–90% into a shot of at least 1.6 seconds. Leave at least nine frames after it at 30 fps.
 - Omitting `landOn` keeps the standard timing. Keep the picture clock in the sources running through these reveals. In the proof, check the single cover, the exact number of alternatives on the spoken count and the moment the winner is confirmed.
 
-A guide can include two separate beats. For example, in the Content OS story, `"landOn": "workflow"` settles three live examples on “workflow.” Then `"descriptionOn": "description"` lands the link on “description.” Set `point` to true to add a down arrow. When the last word is “below” and at least 0.36 seconds remain, the arrow enters on that word. For shorter endings the arrow starts with the link. Use a phrase unique within this scene or the word index. The importer stores the link cue as `descriptionFrame` at 30 fps. It needs at least 17 frames of lead and 19 frames after landing. Keep the guide already visible during the lead.
+A guide can include two separate beats. For example, in the Content OS story, `"landOn": "workflow"` settles three live examples on “workflow.” Then `"descriptionOn": "description"` brings in the name of the guide over **Check the description**. The link is readable just before the word, and the underline starts with the word. Keep the name specific. A phrase like “Content OS workflow” fits the smaller line. Set `point` to true to add a down arrow. When the last word is “below” and at least 0.36 seconds remain, the arrow enters on that word. For shorter endings the arrow starts with the link. Use a phrase unique within this scene or the word index. The importer stores the link cue as `descriptionFrame` at 30 fps. It needs at least 17 frames of lead and 19 frames after landing. Keep the guide already visible during the lead.
 
 ### Carry one edit across the split
 
-The [Content OS example](examples/content-os-story.json) keeps the selected clip playing when the camera drops out and returns. Use a split `timeline`, a full-height `fan` and a split `publish` in consecutive scenes. Set the timeline’s `output` and the publishing scene’s `media` to the fan’s lead key. Set the publisher’s `label` to the same name shown under that edit. In the example this is Collage, index 2. The other versions line up beside it at equal size. All five turn into named rows next to the post caption. Save the winner reveal for the results. This stages a preview only. It never contacts a platform or marks a live post as sent.
+To show five edits becoming Trial Reels **inside the video**, use this sequence from the [Content OS story](examples/content-os-story.json). It draws the queue on screen. For five separate exports, see [Make Prism versions](#make-prism-versions).
+
+1. End the editing `timeline` with at least 14 frames of the split layout. Set its `output` to the lead clip. Omit `landOn` on this editing timeline.
+2. Follow with a full-height `fan` of five clips. Put the same lead in the middle, at `"lead": 2`. In the example it is Collage. Give the fan at least three seconds and set its `landOn` to the spoken count, such as “five.”
+3. Return to the split with `publish`. Match `media`, `label` and the running clip time to the lead. Set a separate `landOn` on this shot for the destination. Give it at least 3.2 seconds.
+
+The five covers continue playing through the cut, line up above the presenter and turn into named rows as the post caption appears. The camera runs underneath the full-height shot. Save the winner reveal for the results. This scene never contacts a platform or submits a draft.
 
 Set the same `monitor` key on the recording and editing scenes to keep the example on screen at the cut. In the split layout the project preview replaces the recording monitor, so there is one live presenter. Pair `fullUntil` on the recording scene with the first word of the phrase where the lower camera returns. The sample waveform illustrates the edit and the selected piece jumps forward in the preview.
 
@@ -233,7 +251,9 @@ For a closer look at the timed words, set `"captionY": 0.79` if the captions in 
 
 In the split publishing shot after a full-height fan, try `"landOn": "Trial Reels"` to count the cards on “pushes” and finish on the named destination. Choose a phrase 44.1% to 51.1% into a shot of at least 3.2 seconds. The label, time and lead clip must match across the cut. This option only draws the queue.
 
-The timeline starts its edited clip 2.971 seconds into the scene. Subtract 2.971 from the duration of that scene to get the fan’s `trim`. Add the duration of the fan to get the publishing scene’s `trim`. Use the final cue frames divided by 30. Keep all variants long enough for their time on screen. All versions play through 54.1% of `publish`, then hold the same last video frame as the covers turn into thumbnails. The worked example needs 11.64 seconds of footage from each clip and includes 13 seconds on each alternative and 15 on the lead. The template checks both joins independently, allowing about one frame of rounding. An unrelated clip or timing gets a normal entrance instead.
+The timeline starts its edited clip 2.971 seconds into the scene. Subtract 2.971 from the duration of that scene to get the fan’s `trim`. Add the duration of the fan to get the publishing scene’s `trim`. Use the final cue frames divided by 30. Keep all variants long enough for their time on screen. All versions play through 54.1% of `publish`, then hold the same last video frame as the covers turn into thumbnails. The worked example needs 11.64 seconds of footage from each clip and includes 13 seconds on each alternative and 15 on the lead. The template checks both joins independently and allows a timing difference of less than 0.043 seconds. An unmatched incoming timeline gives the fan its own entrance. A timed `publish` requires a matching lead, label and trim. If the handoff is unrelated, omit the counter cue and give the next scene its own entrance.
+
+For the two posts in a `write` shot, use the names the presenter actually says as the first entry in each pair. For instance, in Content OS, both posts are readable on “written content”. The first comes forward on “X” and the second on “LinkedIn”. The match uses whole words, ignoring case and punctuation. It starts listening after the two posts land. An unspoken name, a repeated label or a name outside the scene adds no extra motion. For custom copy, check the phone preview on both names and the word between them.
 
 For a comparison, supply four or five `badges` in a `rank` scene. Each appears in the order of its original label, then lands in the correct row before the sort. To keep the order fixed during an inspection, give the hour interval in `checkAfter`, from 1 to 99 whole hours. Choose the highest row. The clock shows when to check. Put the actual measurement age in `sub` if different. Use footage with a meaningful frame between 1.116 and 1.756 seconds. To expand the winning thumbnail into a live post, follow immediately with a `spread` using the same media key and label. Keep the layout the same on both sides of that transition. Set `trim` on the spread to 1.756 and use a cut. For a larger result, use `fullFrom` in the ranking and `fullUntil` in the spread. The example returns to split on the phrase about distributing the post. This link only activates for the chosen first-place row. A transfer from a `write` source to two posts splits the same frame in two, then turns each half separately.
 
@@ -334,6 +354,28 @@ solid(faces)
 
 The pose maps a unit square to the scene and needs uniform scale. The back of the extrusion shows the reverse of the symbol. This action works best when the audience can still recognize its face. Yogurt gives a complete example with a moving tile and contact shadow.
 
+### Reveals, counters and closing instructions
+
+Keep the outgoing shape visible until the next view starts. If a moving edge clears part of the stage, paint the next view behind it first. Delay the heading to its spoken name. Check the bottom row against the caption band.
+
+Keep a count tied to the same unit until its last piece arrives. Ease down the background as the viewer starts reading the number. For a file transfer, hold the empty receiving window through the word describing it. Move the cursor to the button, click, then dispatch the file. Change the status on arrival.
+
+At the close, use the work from this edit. On a tight action button, let the prompt name give way to a single large direction on the spoken cue. Make the label change at full contrast in one frame and carry the movement in the button. Check for overlaps, clipped type and blank frames at both 30 and 60 fps.
+
+### Light pages and small controls
+
+When a large white page comes forward, keep its fine controls visible. On the Original finish a broad white panel in the reference sits near RGB 239. The brighter white of a reflection, a caret or a selection can still read above it. Preserve the difference between an empty field and its border.
+
+Inside a separate `fixed` or `buffer` drawing, end the page artwork with `lightPage()`. Draw the cursor and marker after that step. For a pale captured insert with small blue labels, try `lightPage('fine')` inside a `fixed` texture. This gives the small controls stronger contrast and keeps the dark steps. It reads pixels once, so keep it off the per-frame path. Check the result beside the source on a phone. Leave brand colors, photographic evidence and color comparisons untouched.
+
+```js
+// Use a unique cache name for each crop and finish.
+const page = texture('review-page', pic('review'), 0, 0, 948, 569,
+                     948, 569, 12, null, 'fine');
+```
+
+The final argument to `texture` is optional. Omit it to preserve a capture. Use `'paper'` for the ordinary treatment. Apply lighting once to the separate sheet, before projection. Keep the stage, captions, camera and other windows outside that buffer.
+
 ### Movement, depth and timing
 
 Use `tileWave(cols, rows, count, step, clock, x, y)` when one unit arrives per tile. Its `items` array supplies each cell’s center, width, angle and seat number. Its `parked` count is the number of completed landings. `cellQueue` is an alternate curved flight path. For a before-and-after comparison, share one time sample for all labels and use the unrounded value for bars. Let secondary surfaces react a few frames after the main one. Keep the target moving after it catches the handoff, then settle small type long enough to read.
@@ -347,7 +389,7 @@ Use `tileWave(cols, rows, count, step, clock, x, y)` when one unit arrives per t
 - `paperTransfer(key, sheet, from, to, progress, {nx, ny, seed, lift, drift, axis, hinge, curl})` returns `faces` and `docked`. With `hinge` each touching edge uses the same two vertices and all sections dock as a unit. `curl` controls the amount of bend in the connected sheet. Start at 0.85 for a stiff document. The two functions map a local point to the sending and receiving surfaces in 3D. Draw the returned faces with `solid`. Use one source texture so that the lettering lines up at both ends.
 - `scatterTo` samples two local callbacks. The starter uses `folds: true` for a rolling cloud, with `glyphs`, `curl`, `churn` and `fine` enabled together. Its outer flakes change direction across the stage while the inner layer holds fine detail. For a small inset such as the center card in PC Cleanup, use `billow: true` and `surge: 0.327`. The main terminal uses 176,735 particles. The grain field compresses into the outside of each curl. For a distinct destination badge use `register: [centerX, centerY, width, height]` in design pixels to seat the type first, then return the last fragments to the badge. Set `folds: false, churn: true, fine: true` for a softer wipe. Use `feather` near 0.1 to break up the edge. With `mixFlow: true` and `converge: [x,y]` in design pixels, both neutral and saturated strands travel toward a specific target. With `glyphs: true`, small blocks of the source lettering and color travel briefly with the wave. Keep the finished word or mark sharp as the last fragments settle.
 - `streamTo(key, t, start, end, paint, {origin, goal, n, flip, starRadius, launchInk})` carries the bright parts of a drawn panel up and into a small icon. Optional `launchInk` takes four six-digit hex colors, darkest to lightest. They change to the destination color in flight. Supply `[left, top, width, height]` in the original 1080 × 1920 canvas, a `[x, y]` landing point and a distinctive key. `paint()` draws the original panel at the exact moment of release on a transparent canvas. Draw the destination scene underneath and its incoming icon yourself. Try `n: 54000` over 20 frames. Reverse the path with `flip: -1`. Set `starRadius` to the five-point star’s radius in design pixels. The final arriving particles fill each tip. Use `cornerWind: true` and the star together for a folded sheet of particles. The three layers have independent stroke widths and focus. For example, use `origin: [72,856,945,580], goal: [934,769], starRadius: 48, pigmentEdge: .031, n: 85563, cornerWind: true` and set `seeds: [[.939,.321,-.037],[.657,.52,.044],[.204,.317,.169]]`. Match the first four `ink` colors to the edges of the source, `launchInk` to its body and the last four `ink` colors to the goal. Keep the resulting mark on screen after the sweep.
-- `bundle` accepts `clearSides: true`, `layered: true` and `quick: true` to bring the cover in early and lift two side pieces together. `compact: true, rush: true` uses the PC Cleanup fold. The spine and lids close before the back wing. `live(index, t, q)` returns a 414 × 624 insert. Indices are left, right, center. Use the real work again in miniature.
+- `bundle` accepts `clearSides: true`, `layered: true` and `quick: true` to bring the cover in early and lift two side pieces together. `compact: true, rush: true` uses the PC Cleanup fold. The spine and lids close before the back wing. `live(index, t, q)` returns a 414 × 624 insert. Indices are left, right, center. Use the real work again in miniature. With a centered prompt, try `carryFan: true` for a final pass of the side cards as the prompt lands. In a custom scene a number from 0 to 1 drives the same move on a separate clock at reduced amplitude. The middle card stays on its own path. Check both edges while the cards swing out. Leave the move out if it competes with a link or a spoken instruction.
 - Add `"exposure": [7, 135]` on a starter scene for seven samples over 135 degrees. The default is selective. For custom scenes, use the hook below around fast 3D moves. Pick an odd sample count from 1 through 23, and a shutter angle from 0 through 360 degrees. Use `motion.time` for counters, labels and other discrete values. The renderer samples only the artwork. Speech, captions, live camera and layout stay on the actual frame.
 
 ```js
@@ -368,6 +410,8 @@ $P = "work/$id/v2/prism"
 $kit = 'templates/ivory/build_kit/looks/prism'
 python -B "$kit/test_prism.py"
 python -B "$kit/test_editions.py"
+python -B "$kit/test_openings.py"
+python -B "$kit/test_trial_drafts.py"
 python -B "$P/short.py" inspect 0 1.2 3.8 --name framing --width 540
 python -B "$P/short.py" proof --name pass1
 $check = "work/$id/qa/pass1"
@@ -386,7 +430,7 @@ $check = "work/$id/qa/pass1-reel60"
 python -B "$kit/check_render.py" "$P/short.py" "$check/pass1-reel60.mp4" --fps 60 --motion "$check/motion.json" --output "$check/report.json"
 ```
 
-Use `--captions phone` to drop the blue selection handles and show stable, brighter phrases. To keep the selection with full phrases, choose `--captions phrase`. All three modes keep the presenter at the bottom of the split. The ordinary Claude Edit review still follows the 30 fps cut. If a new phrase starts on a change between split and full screen, its first exposure is exactly on that cut in both versions. Individual words elsewhere can begin on an intermediate frame.
+For a stable full phrase without the box or dots, use `--captions phone` with `new.py` or `editions.py`. For the same moving box without its two dots, keep `reel` and set `"handles": false` in the story or a separate copy of `edit.json` before building. To keep the selection with full phrases, choose `--captions phrase`. All three modes keep the presenter at the bottom of the split. The ordinary Claude Edit review still follows the 30 fps cut. If a new phrase starts on a change between split and full screen, its first exposure is exactly on that cut in both versions. Individual words elsewhere can begin on an intermediate frame.
 
 A custom shot can define `captionBaseline(t)` for full screen. Return a vertical baseline in the range 106 to 1750 to hold one line there, or `null` for the usual layout. For example, use 1066 to keep the caption in the split position while the two halves of a page move apart. Leave clear space behind both sides of that line for the entire move. Always run `proof` and the frame check. The starter handles standard split and full screen on its own.
 
@@ -403,8 +447,8 @@ When the user asks for “Prism”, build Original. “Prism in Frost” selects
 | Original | `original` | Charcoal, white type, brushed silver, red markers and blue selection handles |
 | Frost | `frost` | Icy glass, cobalt edges, cool cast shadows and navy type |
 | Arcade | `arcade` | Violet stage, cyan glow, fine moving grid and colored edge lights |
-| Dusk | `dusk` | Warm rays, copper edges, amber highlights and cream type |
-| Paper | `paper` | Cream stock, ink, fine grain, printed details and vermilion accents |
+| Dusk | `dusk` | Concentric copper reflections, embossed edges, amber highlights and cream type |
+| Paper | `paper` | Ruled cream stock, ink borders and a hand-drawn vermilion underline for selected words |
 
 Use the same recorded opening, captions, evidence, CTA, cut points, camera crop and approved sound across a look comparison. A finish changes drawing materials, lettering and light. It leaves source photos, videos and app captures intact. Keep authored visuals in the shared drawing helpers where possible. Custom pixels and hardcoded colors can stay unchanged. Check their legibility against each stage.
 
@@ -418,21 +462,132 @@ python -B "$kit/editions.py" list
 python -B "$kit/editions.py" stills $P --name $set --width 360
 ```
 
-Review `work/<id>/qa/prism-editions/<set>/<finish>/`. On a light stage check the labels, fine edges, selections and proof. On a dark stage check that the light and particles leave the caption area clear. Keep the approved caption mode and one frame rate across the set. The default follows the built caption plan at 1080p30. Specify the matching mode if a player override was approved. Use `--fps 60` for a private motion study or a requested 60 fps output. Start with the agreed 30 fps final for normal V3 versions.
+Review `work/<id>/qa/prism-editions/<set>/<finish>/`. On a light stage check the labels, fine edges, selections and proof. On a dark stage check that the light and particles leave the caption area clear. Keep the approved caption mode and one frame rate across the set. All five modes work in editions, including `reserve` and the earlier `kinetic` for projects without phrase offsets. The default follows the built caption plan at 1080p30. Specify the matching mode if a player override was approved. Use `--fps 60` for a private motion study or a requested 60 fps output. Start with the agreed 30 fps final for normal V3 versions.
 
 ```powershell
 # Point this at the approved audio and picture master for this exact cut.
 $master = 'path/to/approved-master.mp4'
 python -B "$kit/editions.py" make $P --name $set --master $master --workers 3
-python -B "$kit/gallery.py" $P --name $set --title 'Prism' --stem 'Prism' --out "out/$id-$set"
+python -B "$kit/gallery.py" $P --name $set --title 'Prism' --stem 'Prism' --out "out/$id-$set" --check-art
 ```
 
-- For an approved edit, keep `--master` on every make command for that set. It copies the complete encoded AAC audio. For a private voice-only proof, leave that option out and use a different set name. Confirm the actual mix, including approved effects. For a checked original from this exact project, add `--reuse` with `--master` and keep its `graphics.json`, `motion.json` and `report.json` together. If the requested clock or render differs, make a fresh control.
+- With Original and another finish selected, `--check-art` compares every frame of the encoded masters at 270 × 480. It saves `artwork-movies.json` under the named QA set. Open each `view` link from the gallery folder, then check the entire range while listening. The frame numbers start at zero and the end is inclusive. New comparisons play and step at the master rate, either 30 or 60 fps. Use a new output folder for an older comparison that sampled 60 fps masters at 30. The existing movies can stay in their named QA set. The boxes use the same 1080 × 1920 coordinates as the stills pass. A flag may mark a softened edge or a reflection. Fix any unreadable heading or symbol and render that revision under a new name. If the requested subset omits Original, leave off `--check-art` and review the selected versions directly.
+- For an approved edit, keep `--master` on every make command for that set. It copies the complete encoded AAC audio. Before rendering, it checks the selected audio against the project's prepared voice. If the AAC differs, it compares speech timing at up to seven points across the recording. This catches the wrong take or a shifted mix. Confirm the selected mix by filename and listen to the actual track, since another mix of the same speech can align. For a private voice-only proof, leave that option out and use a different set name. Confirm the actual mix, including approved effects. For a checked original from this exact project, add `--reuse` with `--master` and keep its `graphics.json`, `motion.json` and `report.json` together. If the requested clock or render differs, make a fresh control.
 - The command renders locally with software Chromium and takes the shared lock itself. Each finished movie gets a camera, caption, voice and duration check. A repeat with unchanged inputs verifies and reuses completed files. For changed work, choose a fresh set and gallery folder. Keep the previous ones intact.
-- For one version append `--set frost` to `stills` or `make`. Open its `movie.mp4` directly. For two to five, pass the same comma-separated list without spaces to both `make` and `gallery.py`. For example, `--set original,frost,paper`. The default is all five. To compare captions separately, use a new set with `--captions phone` or `--captions phrase`.
+- For one version append `--set frost` to `stills` or `make`. Open its `movie.mp4` directly. For two to five, pass the same comma-separated list without spaces to both `make` and `gallery.py`. For example, `--set original,frost,paper`. The default is all five. To compare captions separately, use a new set in `editions.py` with `--captions phone` or `--captions phrase`.
 - To add shortcuts in the viewer, pass `--cues <file.json>` to `gallery.py`. Use increasing times within this cut such as `[[0,"Opening"],[1.5,"First action"]]`. Check the original spoken words before placing those marks.
-- Open `out/<id>-<set>/index.html`. All views share one playback clock. Check individual, pair and full-set views on a phone. Choose Solo, Pair or All, then **Use Prism**. **Next video** prepares a request with the visible finishes. **Test openings** keeps those finishes and requests two different opening actions against a matching control. **Copy prompt** copies text locally. The horizontal Together movie is a 30 fps comparison. Use the individual 1080 × 1920 files for review of fine motion. Inspect the reports, including any frames flagged in `dim_text_reviews`. Watch the cuts with audio and verify the real presenter, CTA and every factual claim. Follow the usual Claude Edit approval and delivery steps. The gallery is a local comparison. Identify the exact set and filenames alongside the link. Ask the user which versions to keep before treating any as approved. Record their selection against those specific files. The original player decision applies to the original. Neither viewing nor choosing a version authorizes publishing.
-- A different opening is a separate revision. Keep the chosen finish, voice and approved body, and change the action up front. Compare the new hook with its matched control. Keep trial plans local until the user requests preparation. Publishing requires explicit approval.
+- Open `out/<id>-<set>/index.html`. All views share one playback clock. Check individual, pair and full-set views on a phone. Choose Solo, Pair or All, then **Use Prism**. **Next video** prepares a request with the visible finishes. **Test openings** names the original project and set, keeps those finishes and requests two different opening actions against a matching control. **Copy prompt** copies text locally. New Together comparisons use the same frame rate as the masters. Use the individual 1080 × 1920 files for review of fine motion. Inspect the reports, including any frames flagged in `dim_text_reviews`. Watch the cuts with audio and verify the real presenter, CTA and every factual claim. Follow the usual Claude Edit approval and delivery steps. The gallery is a local comparison. Identify the exact set and filenames alongside the link. Ask the user which versions to keep. Record the selection against those specific files. The original player decision applies to the original. Neither viewing nor choosing a version authorizes publishing.
+- A different opening is a separate revision. Keep the chosen finish, voice and approved body, and change the action up front. Compare the new hook with its matched control. Keep trial plans local. Publishing requires separate approval.
+
+### Compare opening actions
+
+Use this step after the original cut is approved and the user has picked a finish to test. The opening action can change while the words, first frame of the shared body, presenter, caption positions and mix stay locked. If two finishes advance, make a separate comparison for each one. Keep the original action in each comparison. Keep all choices local.
+
+#### Shortcut for a built-in prompt
+
+If the first shot uses the [prompt recipe](#drag-fold-or-paste-a-prompt), keep the control build in place. `editions.py --opening` generates new versions directly from it. The renderer uses the choice only on the first scene and checks all existing finishes in the set. Use a fresh name per action. Keep the comparison and the original in separate folders.
+
+For example, suppose the approved `look01` set uses Drag and the chosen finishes are Dusk and Paper. Start by checking the two new actions on the actual cue. Use the same frame rate, caption mode and mix as the approved set. Here the master is 30 fps and the first shot ends at frame 44.
+
+```powershell
+$kit = 'templates/ivory/build_kit/looks/prism'
+$P = "work/$id/v2/prism"
+$finishes = 'dusk,paper'
+foreach ($action in 'fold','paste') {
+    python -B "$kit/editions.py" stills $P --name "take-$action" --opening $action --set $finishes --times 0 0.43 0.83 1.16 1.47
+    if ($LASTEXITCODE) { throw "Check the $action preview" }
+}
+```
+
+Read the `reading-*.json` file next to the sampled stills. Any `check_active` and `check_secondary` entries give frame numbers to inspect for contrast on that finish. The stills clock is 60 frames per second. The files list detected problems. Check the actual words by eye too.
+
+Include Original in the stills pass when checking custom artwork across finishes. `check_art` flags strokes visible in Original that nearly disappear on another finish. `art_regions` gives the frame and rectangles as `[left, top, right, bottom]` in 1080 by 1920 coordinates. At 360 pixels wide, divide all four values by three. Inspect those regions on the phone proof. A disappearing reflection may be fine. A lost word or logo needs a fix. Check nearby frames as the artwork moves across different surfaces. This comparison skips the presenter and caption band. It can miss fine lettering, low contrast shared with Original and issues between the sampled times.
+
+For a one-color mark printed directly over the background, use the finish’s foreground color. For lettering on a moving laptop or physical card, keep the ink and its surface together. A small backing behind the letters can protect them as they move from light paper onto a dark screen.
+
+```js
+const ground = typeof PRISM_FINISH === 'undefined' ? null : PRISM_FINISH.p
+const markInk = ground?.light ? ground.ink : '#f5f4fa'
+// Draw the mark with markInk. On a dark device surface, a CSS color
+// such as rgb(250,250,250) keeps a white label on that device.
+```
+
+Check that the whole prompt is readable, the cursor stays attached through the drop, the fold lands before the pasted line appears and the app responds after contact. After reviewing the frames, run the renders and compare the complete movies.
+
+```powershell
+foreach ($action in 'fold','paste') {
+    python -B "$kit/editions.py" make $P --name "take-$action" --opening $action --set $finishes --master $master --workers 3
+    if ($LASTEXITCODE) { throw "Check the $action movie" }
+}
+foreach ($finish in $finishes.Split(',')) {
+    python -B "$kit/openings.py" $P --control look01 --label Drag --alt take-fold Fold "Fold the document" --alt take-paste Paste "Press the paste shortcut" --finish $finish --join-frame 44 --title "Opening actions" --out "out/$id-$finish-actions01"
+    if ($LASTEXITCODE) { throw "Check the $finish comparison" }
+}
+python -B "$kit/openings.py" --compare "out/$id-dusk-actions01" "out/$id-paper-actions01" --out "out/$id-actions01"
+```
+
+Adjust the sample times and join frame to the approved edit. The built-in actions converge eight edit frames after `landFrame`. Use the actual first shared frame after the camera settles. For a 60 fps comparison, double a frame number measured at 30 fps and pass `--fps 60` to each render. If Fold or Paste is already the control, use its name and test the other two.
+
+#### Custom openings
+
+1. Use the approved Prism set as the control. Identify the authored file in the project's `SOURCES` that draws the first action. Record the first frame of the unchanged section at the master frame rate, counting from zero. For example, 44 frames at 30 fps is about 1.47 seconds. Include any shadow, motion blur or camera settling in the opening.
+2. Make a separate copy of that entire scene file for each alternative. Here the file is `scenes.js` and the approved action is Fold. Save the alternatives as `work/<id>/keep/drag01.js` and `work/<id>/keep/keys01.js`. Edit each copy in place. Change just the first action, such as dragging the selection or pressing the shortcut. Keep the original source, timing plan, assets, camera, captions, CTA and approved mix intact. Keep each copy with its set.
+3. Use `--opening-source` with the original filename and the separate copy. It substitutes the complete file only in the new set's pages. The approved source must match its built page. A mismatch, ambiguous match, unchanged copy or existing set with a different action stops the comparison. Review the stills before rendering. Use the approved frame rate and caption mode for every version.
+
+```powershell
+$alt = 'drag01'
+$sourceCopy = "work/$id/keep/$alt.js"
+python -B "$kit/editions.py" stills $P --name $alt --opening-source scenes.js $sourceCopy --set frost,paper --times 0 0.4 1.2 1.48
+if ($LASTEXITCODE) { throw "Check the $alt preview" }
+```
+
+After checking the return to the shared body, make the full videos. Repeat both steps for `keys01` with its own file and set name.
+
+```powershell
+python -B "$kit/editions.py" make $P --name $alt --opening-source scenes.js $sourceCopy --set frost,paper --master $master --workers 3
+```
+
+4. With the control `look01` and both revised sets `drag01` and `keys01` finished, compare the selected finish. Each `--alt` gives the set, a short filename label and a description to display under the video. Replace the example values before use. The comparison accepts one to four alternatives. Use an unused folder for a different set.
+
+```powershell
+$finish = 'frost'
+python -B "$kit/openings.py" $P --control look01 --label Fold --alt drag01 Drag "Drag the selected text" --alt keys01 Paste "Press Ctrl and V" --finish $finish --join-frame 44 --title "Opening actions" --out "out/$id-$finish-actions01"
+```
+
+The tool verifies the movie and its record, matches the AAC payload and checks the caption and camera plan. It reads every movie frame at 360 × 640 and compares the shared part in 40-pixel blocks. It also checks the presenter below the split during the opening and flags openings that look unchanged. These checks allow compression differences. Review the actual words against the action. Play the transition with sound, both at normal speed and one frame at a time. A changed body calls for a return to the control source. Do not move the boundary just to make a check pass. The synchronized player and `opening-check.json` go to the new folder. Use **Use Prism** inside the player to draft a request with just the visible actions.
+
+5. If two or more finishes advance, run the command in step 4 once per finish. Keep the action names, order, controls, alternate sets, join frame, preview size, title, caption clock and audio identical. Combine those checked folders into a new local viewer. For the Frost and Paper example, run step 4 with `$finish = 'frost'` and again with `$finish = 'paper'`, then run this command.
+
+```powershell
+python -B "$kit/openings.py" --compare "out/$id-frost-actions01" "out/$id-paper-actions01" --out "out/$id-actions01"
+```
+
+The viewer supports two to five selected finishes. Pause near the first action and change the finish. Check the same instant in Solo, Pair and All. The buttons under each preview open the individual video for the current finish. **Use Prism** includes the visible actions and current finish. In Pair, choosing a new item replaces the one on the right. Use **Swap left and right** to move a favorite to the left while testing other options. A local review note can link directly to two openings at a cue, for example `index.html#pair=Drag,Paste&finish=Paper&at=0.83`. The names have to match the checked folders. A standard looks comparison accepts `index.html#pair=Paper,Dusk&at=1.25` or `index.html#solo=Paper`. Set `at` in seconds inside the clip. The player pauses at the requested point. Keep the new folder intact so the local video paths work. Preserve the individual comparison folders as records. Wait for the user to choose the exact edits before scheduling anything.
+
+### Draft Trial Reels locally
+
+For a Trial Reel set, compare the finishes first. Write one proposed caption for the recording. Check every claim, stamp and comment keyword against the actual cut. Save the proposed copy beside the project. If a reply sends a prompt, verify the reply and destination before release.
+
+Use the checked full-length looks gallery from `gallery.py`. This command creates a local folder with one entry per finish.
+
+```powershell
+$copy = "work/$id/draft-caption.txt"
+python -B "$kit/trial_drafts.py" "out/$id-look01" --caption $copy --out "out/$id-trial01"
+python -B "$kit/trial_drafts.py" --verify "out/$id-trial01"
+```
+
+Once the user chooses the finishes to take forward, compare their new opening actions. For example, if Paper and Dusk advance, use the corresponding full opening comparison from the preceding section.
+
+```powershell
+python -B "$kit/trial_drafts.py" "out/$id-look01" --caption $copy --openings "out/$id-actions01" --advance Paper,Dusk --out "out/$id-trial02"
+python -B "$kit/trial_drafts.py" --verify "out/$id-trial02"
+```
+
+Both folders include `Draft-caption.txt`, `Checks.json` and a `Trial-draft.json` with the control set. The second folder also includes `Trial-openings-draft.json` with only the new actions. If the first set has already run, use just the follow-ups. Five finishes with Drag followed by Paste and Fold in two finishes gives five controls and four new edits. All nine use the same recording and caption. The draft alternates the opening order across finishes.
+
+The command checks the selected files, timing, audio, resolution, shared frame and control matches. Short excerpts, substituted movies or a stale comparison fail the check. The draft contains local absolute paths. Keep the source galleries and recheck the chosen folder after moving or changing files. Rebuild the local draft in a fresh folder for a new selection.
+
+Show the user the exact files and caption. These commands create local drafts and never contact Instagram. Get explicit approval before publishing through a separate posting workflow. Measure results at equivalent times after release. Keep the original control dates and record reach, watch time, opening retention, shares and relevant comments where available. Test the strongest finishes on another recording before changing the default.
 
 ## Required source
 

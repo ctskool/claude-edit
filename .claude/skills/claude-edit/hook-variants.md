@@ -4,9 +4,13 @@ Use this only when Chase asks. For hooks 2 and 3, start with the approved first 
 
 ## Prism on the same recording
 
+To show five edits moving into Trial Reels on screen, use [the Content OS sequence](../../../templates/ivory/build_kit/looks/prism/LOOK.md#carry-one-edit-across-the-split). That creates a single scene inside the edit. Only prepare separate versions or drafts on request.
+
 For a Prism skin or a set on one approved cut, use [Make Prism versions](../../../templates/ivory/build_kit/looks/prism/LOOK.md#make-prism-versions). Choose Original, Frost, Arcade, Dusk or Paper. “All five” uses the default set. Keep the opening action, capture, live camera, words, font, caption timing, evidence and approved audio fixed for this comparison. Start with matching stills, then build the local movies and synchronized viewer with the Prism kit’s `editions.py` and `gallery.py`. Check the actual frames and mix before delivery. Stop here for a skin change.
 
-For a separate test of the opening on the same words, keep the selected finish. Vary the action on the first spoken beat and reconnect to the same approved body. Keep a matching control for each finish. A request to test different recorded hooks follows the next section.
+For a separate test of the opening on the same words, keep the selected finish. Vary the action on the first spoken beat and reconnect to the same approved body. Keep a matching control for each finish. Follow [Compare opening actions](../../../templates/ivory/build_kit/looks/prism/LOOK.md#compare-opening-actions) to review Drag, Fold, Paste or custom actions with `openings.py`. For multiple finishes, combine the comparisons using `--compare`. A request to test different recorded hooks follows the next section.
+
+For [local Trial Reel drafts](../../../templates/ivory/build_kit/looks/prism/LOOK.md#draft-trial-reels-locally), run `trial_drafts.py` on the reviewed full-length gallery. Keep one shared caption. Test the finishes first and then the new actions in the selected finishes. If the controls have already run, use only the follow-up file. Run `--verify` and show the user the files and caption. Publishing requires separate approval.
 
 ## Direct the new opening
 

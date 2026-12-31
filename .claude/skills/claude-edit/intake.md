@@ -8,7 +8,9 @@ Find the actual raw OBS takes in the folder supplied by the user or their Videos
 
 A named reference or supplied example calls for [reference guidance](reference-look.md). If the request leaves it unclear, ask once whether to match the whole look or specific details. When he asks for several actual hook edits, read [variants](hook-variants.md). Vary the opener, the requested looks and the caption font on the same body. Extra edits follow the first approval.
 
-Prism requires the separate camera recording and half prep. Use Original unless the user requests [other finishes](hook-variants.md#prism-on-the-same-recording). Parallax uses the editorial kit. Check Blender 5 and [plan the 3D shots](../../../templates/ivory/build_kit/looks/parallax/README.md) before rendering. Both looks use a split camera.
+Prism requires the separate camera recording and half prep. Use Original unless the user requests [other finishes](hook-variants.md#prism-on-the-same-recording). In “Prism, Paper, Paste”, Paper is the finish and Paste is the opening action. Keep the opening fixed when comparing finishes.
+
+Parallax uses the editorial kit. Check Blender 5 and [plan the 3D shots](../../../templates/ivory/build_kit/looks/parallax/README.md) before rendering. Both looks use a split camera.
 
 ## Resolve once
 

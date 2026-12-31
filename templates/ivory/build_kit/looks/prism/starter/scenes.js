@@ -932,7 +932,7 @@ function totalShot(row,id,t,u){
   const late=!!row.promise,tease=!!row.covers;
   const start=tease?.231:late?.365:.126,end=tease?.484:late?.702:.627;
   const range=norm(u,start,end),snap=tease?0:ringDown(u-end,9.5,20.7);
-  const result=smooth(norm(u,tease?.331:late?.44:.304,tease?.461:late?.622:.646));
+  const result=smooth(norm(u,tease?.382:late?.44:.304,tease?.436:late?.622:.646));
   const camera=1+.077*(1-smooth(norm(u,.18,.704)))+.014*snap;
   const numeric=norm(motion.time,row.frame/30,shots[id+1]?shots[id+1].frame/30:D.end);
   // Lanes settle separately. The displayed total is always the exact
@@ -945,9 +945,9 @@ function totalShot(row,id,t,u){
   const sum=values.reduce((a,b)=>a+b,0);
   grid(t,.351*result);
   group(540,954,camera,0,()=>{
-    const worth=norm(u,tease?.299:late?.366:.224,tease?.385:late?.462:.429);
+    const worth=norm(u,tease?.377:late?.366:.224,tease?.422:late?.462:.429);
     if(row.promise&&u<.413){
-      const pass=smooth(tease?norm(u,.234,.302):norm(u,.301,.369));
+      const pass=smooth(tease?norm(u,.269,.334):norm(u,.301,.369));
       group(0,-282-107*pass,1+.059*pass,-1.34*pass,()=>{
         setType(row.promise,0,0,102,888,WH,700,'center',-2.31);
       },1-pass);
@@ -957,7 +957,7 @@ function totalShot(row,id,t,u){
       const read=nfmt(sum);
       const fs=Math.min(194,900/Math.max(1,measure(nfmt(n),194,700,SANS,-4.41))*194);
       setType(read,0,49+bob,fs,994,WH,700,'center',-4.41);
-      if(result>0)group(0,135+47*(1-result),1,0,()=>{
+      if(result>0)group(0,tease?152+bob+7*(1-result):135+47*(1-result),1,0,()=>{
         setType(row.title,0,0,67,879,'#ededee',400,'center',-1.33);
       },result);
     },smooth(norm(worth,.02,.599)));
@@ -1211,14 +1211,14 @@ function scanShot(row,id,t,u){
 
 // Fit the local video to a portrait during the reveal, then match its
 // center crop and the title to the two slots on the same moving row.
-function rowSeat(timed,i){return timed?.421+.027*i:.356+.025*i}
+function rowSeat(timed,i){return timed?.410+.020*i:.356+.025*i}
 function tileLanding(timed,i){return rowSeat(timed,i)+(timed?.005:.003)}
 function measureCard(row,i,u,H,W,scale,center,clock){
   const n=row.items.length,step=960/n,side=i-(n-1)/2;
   const hold=row.checkAfter?norm(u,.002+.01*i,.071+.011*i):norm(u,.024+.012*i,.116+.013*i);
   const wake=smooth(hold),bob=Math.sin(PI*hold);
   const landing=tileLanding(!!row.checkAfter,i);
-  const v=norm(u,row.checkAfter?.257+.035*i:.153+.030*i,landing),k=smooth(v),arc=Math.sin(PI*k);
+  const v=norm(u,row.checkAfter?.251+.029*i:.153+.030*i,landing),k=smooth(v),arc=Math.sin(PI*k);
   const front=1-k,size=H-44;
   const startX=540+step*side;
   const x0=540+(24+size*.5-W*.5)*scale;
@@ -1265,10 +1265,10 @@ function rankBridge(playlist,i){
 // A check interval and the time of an actual reading are separate facts.
 // The two shutters meet on one hinge and the lower flap shows the new digit.
 function trialClock(row,id,u){
-  const inTime=norm(u,.011,.098),outTime=norm(u,.249,.349);
+  const inTime=norm(u,.011,.082),outTime=norm(u,.249,.349);
   if(inTime<=0||outTime>=1)return;
   const up=cubic(inTime),fold=smooth(outTime),show=smooth(norm(inTime,0,.7))*(1-fold);
-  const pulse=ringDown(u-.144,11.41,20.58);
+  const pulse=ringDown(u-.095,11.41,20.58);
   const digits=String(row.checkAfter).padStart(2,'0');
   const cx=540+7*pulse,cy=1272+103*(1-up)+73*fold-3*pulse;
   const pose=rig(cx-540,cy-960,0,.994+.016*pulse,-38*(1-up)+64*fold+2*pulse,12*(1-up),-.29-1.7*(1-up)+1.1*fold);
@@ -1289,7 +1289,7 @@ function trialClock(row,id,u){
   if(show>.981)mats.push(roundedEdge(909,211,30,-1,-25,pose,null,1.65));
   for(let i=0;i<2;i++){
     const center=-12+138*i;
-    const mark=norm(u,.021+.012*i,.106+.019*i);
+    const mark=norm(u,.013+.004*i,.063+.004*i);
     const last=Number(digits[i]);
     const span=i?4:2,idx=Math.min(span-1,Math.floor(mark*span)),turn=smooth(mark*span-idx);
     const digit=d=>fixed('flip-hour-'+d,132,166,()=>{
@@ -1443,6 +1443,12 @@ function rankShot(row,id,t,u,cutout=false){
   const entry=logging?Math.min(.407,approval-.311):0;
   const result=logging?norm(u,approval-.125,approval+.007):norm(u,n===2?.311:.757,n===2?.438:.944);
   const W=965,H=wide?168:n<=3?172:128;
+  // A score breakdown belongs with the top-ranked topic. File the
+  // runners-up under its row as the speaker narrows the focus.
+  const caseFile=!!row.parts&&n===3&&stop===0&&badgeAt!==null;
+  const stack=caseFile?smooth(norm(u,.791,.922)):0;
+  const tip=Math.sin(PI*stack);
+  const settle=caseFile?ringDown((u-.922)*(hi-lo),5.1,13.5):0;
   grid(t,.183+.531*cam);
   const moves=[];
   const head=buffer(987,137,()=>{
@@ -1456,11 +1462,11 @@ function rankShot(row,id,t,u,cutout=false){
   for(let i=0;i<n;i++){
     const place=order.indexOf(i),chosen=i===stop;
     const [name,value]=row.items[i];
-    const v=logging&&chosen?norm(u,entry-.182,entry):timed?norm(u,.333+.027*i,rowSeat(true,i)):rack?norm(u,.246+.029*i,rowSeat(false,i)):norm(u,(row.transition==='push'?-.151:-.071)+.129*i/n,(row.transition==='push'?.057:.149)+.147*i/n);
+    const v=logging&&chosen?norm(u,entry-.182,entry):timed?norm(u,.322+.020*i,rowSeat(true,i)):rack?norm(u,.246+.029*i,rowSeat(false,i)):norm(u,(row.transition==='push'?-.151:-.071)+.129*i/n,(row.transition==='push'?.057:.149)+.147*i/n);
     if(!rack&&!v)continue;
     const walk=timed?0:rack?norm(u,.548+.012*place,.731+.008*place):norm(u,.312+.016*place,.651+.013*place);
     const curve=Math.sin(PI*walk),q=smooth(walk),k=cubic(v);
-    const a=timed?.418+.022*i:rack?.343+.022*i:n===2?.064+.023*i:.121+.064*i/n,b=timed?.571+.009*i:rack?.511+.009*i:n===2?.253+.017*i:.44+.04*i/n;
+    const a=timed?.494+.017*i:rack?.343+.022*i:n===2?.064+.023*i:.121+.064*i/n,b=timed?.594+.011*i:rack?.511+.009*i:n===2?.253+.017*i:.44+.04*i/n;
     const reveal=logging&&chosen?norm(u,entry-.038,entry+.146):norm(u,a,b);
     const count=norm(live,a,b),reading=Math.round(value*(n===2?1:smooth(count)));
     const press=chosen?Math.sin(PI*end)*(timed?.193:1):0;
@@ -1491,7 +1497,9 @@ function rankShot(row,id,t,u,cutout=false){
           if(grasp>0)alpha(grasp,()=>box(21,19,size+6,size+6,14,null,'#9dc0ff',4));
         }
       }else{
-        tokenTile(H*.5,H*.5,size,chosen&&selected>.31?RED:'off','');
+        const bright=caseFile?u>.746:selected>.31;
+        const knock=caseFile&&chosen?Math.sin(PI*norm(u,.728,.791)):0;
+        tokenTile(H*.5,H*.5,size*(1+.126*knock),chosen&&bright?RED:'off','');
         const enter=badgeAt==null?1:smooth(norm(u,badgeAt-.006+.004*place,badgeAt+.034+.004*place));
         if(enter<1)alpha(1-enter,()=>segment(H*.5-18,H*.5,H*.5+18,H*.5,'#8b8b8e',5.3));
         if(enter>0)group(H*.5,H*.5+11*(1-enter),.783+.217*enter,0,()=>{
@@ -1499,6 +1507,8 @@ function rankShot(row,id,t,u,cutout=false){
         },enter);
       }
       const tx=H+12,top=wide?H*.576:H*.531;
+      const seat=timed?smooth(norm(u,rowSeat(true,i)-.011,rowSeat(true,i)+.037)):1;
+      c.save();c.globalAlpha*=seat;
       const score=nfmt(reading)+(row.unit||'');
       const label=wide?69:n===2?74:n===3?61:53;
       const margin=wide?363:n<=3?261:242;
@@ -1507,7 +1517,7 @@ function rankShot(row,id,t,u,cutout=false){
       const done=selected*Number(timed)*confirmed;
       setType(name,tx,top,label,W-tx-margin-91*done,WH,700,'left',-1.32);
       if(done>0)check(W-margin-38,top-(wide?24:18),wide?32:24,done,'#90ffad',wide?10:8);
-      setType(score,W-31,top+(wide?4:0),wide?79+12*done:label,margin-44,selected>.631&&!wide?'#cddfff':WH,wide&&chosen&&selected>.4?700:600,'right',-1.111);
+      if(!timed||count>0)setType(score,W-31,top+(wide?4:0),wide?79+12*done:label,margin-44,selected>.631&&!wide?'#cddfff':WH,wide&&chosen&&selected>.4?700:600,'right',-1.111);
       const track=W-tx-31,y=H-36;
       box(tx,y,track,13,6,'#424750');
       if(reveal>0){
@@ -1516,6 +1526,7 @@ function rankShot(row,id,t,u,cutout=false){
         box(tx,y,w,13,6,ink);
         if(reveal<1)dot(tx+w,y+6,9,WH);
       }
+      c.restore();
     },'rank-row-'+id+'-'+i);
     const shake=timed?0:ringDown(u-.65-.013*place,14,34);
     data.push({i,layer:leap+selected,strip,px,rise,scale,rx:19*(1-k)-10*press+3*shake,
@@ -1523,11 +1534,36 @@ function rankShot(row,id,t,u,cutout=false){
       gloss:-1+2.89*(chosen?(approval===null?norm(u,.568,.869):norm(u,pickStart-.077,pickEnd+.084)):reveal),op:smooth(v)*(1-(chosen?0:.173*lift)),
       height:.115+.633*selected+.18*curve});
   }
+  if(caseFile&&u>.773){
+    for(const row of data){
+      const i=row.i;
+      if(i===0){
+        row.rise+=148*stack-36*tip+8*settle;
+        row.rx-=11*tip+2.24*settle;
+        row.ry+=9*tip-3*stack;
+        row.rz+=1.9*tip-1.37*stack-.55*settle;
+        row.scale+=.011*tip;
+        row.gloss=-1.86+4.42*stack;
+        row.height+=.33*tip;
+      }else{
+        const a=smooth(norm(u,.766+.015*i,.913+.011*i)),fold=Math.sin(PI*a);
+        row.layer=-i;
+        row.scale-=a*(.071+.024*i);
+        row.px+=a*(i===1?-7:12)+fold*(i===1?67:-28);
+        row.rise=lerp(row.rise,957-10*i,a)+29*fold;
+        row.rx+=13.32*fold;
+        row.ry-=7.13*fold;
+        row.rz+=a*(i===1?3.2:-6)+2.17*fold;
+        row.op*=1-smooth(norm(a,.085,.421));
+        row.height*=1-a;
+      }
+    }
+  }
   data.sort((a,b)=>a.layer-b.layer||a.i-b.i);
   for(const r of data)heldPlate('rank-row',r.strip,r.px,r.rise,r.scale,r.rx,r.ry,r.rz,r.gloss,r.op,14,22,r.height);
   for(const fn of moves)fn();
-  if(timed&&u>.459&&!cutout){
-    const arrive=cubic(norm(u,.456,.571));
+  if(timed&&u>.489&&!cutout){
+    const arrive=cubic(norm(u,.49,.583));
     const track=smooth(norm(u,.531,.725));
     // Select the metric, then pick up the matched clip by its thumbnail.
     const grip=smooth(norm(u,mark===null?.841:Math.min(.897,rest-.029),.983));
@@ -1552,7 +1588,8 @@ function rankShot(row,id,t,u,cutout=false){
         },op);
       }
     },'points-'+id);
-    heldPlate('points',panel,540,1374+51*(1-reveal),.96,-72*(1-reveal),0,.32,-1+add*2.42,reveal,11,14,.416);
+    const join=caseFile?smooth(norm(u,.838,.951)):0,swing=Math.sin(PI*join);
+    heldPlate('points',panel,540-11*swing,1374+51*(1-reveal)-246*join+6*settle,.96+.014*join,-72*(1-reveal)-10*swing,6*swing,.32-1.03*join,join?-1.7+3.5*join:-1+add*2.42,reveal,11,14,.416);
   }
   if(row.result&&result>0)group(540,1393+35*(1-cubic(result)),1,0,()=>{
     setType(row.result,0,n===2?-58:0,n===2?103:75,914,WH,700,'center',-1.2);
@@ -2126,6 +2163,27 @@ function landingCue(row,id){
   const finish=shots[id+1]?.frame??Math.round(30*D.end);
   return (row.landFrame-row.frame)/(finish-row.frame);
 }
+// Carry the whole deck through the full-to-split cut. The same vertices
+// project to the same screen pixels even as the art camera changes.
+function relayDeck(id){
+  const previous=shots[id],after=shots[id+1];
+  return previous?.items?.length===5&&(previous.lead??2)===2&&
+    Number.isInteger(previous.landFrame)&&Number.isInteger(after?.landFrame)&&
+    (after.frame-previous.frame)>=90&&((shots[id+2]?.frame??30*D.end)-after.frame)>=96&&
+    matchFan(id,1);
+}
+function relayBridge(pose,i,factor,view){
+  if(factor<=0)return pose;
+  const side=i-2,layer=Math.abs(side);
+  const base=rig(side*192,layer*2,-48*layer,.503,2.7*layer,side*7.4,side*2.87);
+  return (a,b,d=0)=>{
+    const [x,y,z]=base(a,b,d);
+    const g=1-z/eye;
+    const screen=[(x+g*(540-view.x))/view.scale,
+      (y+g*(765-view.y+(view.focus-960)*view.scale))/view.scale,z];
+    return factor>=1?screen:rmix(pose(a,b,d),screen,factor);
+  };
+}
 function fanShot(row,id,t,u){
   const n=row.items.length,split=n>3,cols=split?3:n;
   const full=motion.full,z=full?1:.71,center=full?1169:945;
@@ -2136,7 +2194,8 @@ function fanShot(row,id,t,u){
   const v=sync?norm(u,beat-1.33*sweep,beat+.012):norm(u,.194,.387),prepare=smooth(v);
   const incoming=matchFan(id,-1),outgoing=matchFan(id,1);
   const intro=norm(u,0,incoming?(sync?.065:.12):.181),ready=smooth(intro);
-  const transfer=outgoing?norm(u,sync?.941:.874,1):0,exit=smooth(transfer);
+  const carry=outgoing&&relayDeck(id);
+  const transfer=outgoing?norm(u,carry?.919:sync?.941:.874,1):0,exit=smooth(transfer);
   const raise=incoming?smooth(norm(intro,sync?.536:.598,.969)):1;
   const f=sync?norm(u,beat-sweep,beat+.058):norm(u,.234,.593),unfold=smooth(f);
   const title=sync?norm(u,beat-.106,beat-.027):norm(u,.24,.388);
@@ -2184,8 +2243,8 @@ function fanShot(row,id,t,u){
         direction*((42+7*(i%2))*(1-.59*p-.41*smooth(norm(phase,.283,.812)))+6*arc);
       const from=incoming&&main?smooth(intro):1;
       const finish=main?exit:smooth(norm(transfer,.14-.02*at,1-.037*at));
-      const run=from*(1-finish);
-      const when=Math.sin(PI*finish);
+      const run=from*(carry?1:1-finish);
+      const when=(carry?.391:1)*Math.sin(PI*finish);
       const zed=main?31*(1-p):-23-232*(1-p)*(1+at*.118);
       // Glide across the lower row after the last turnover. The lead
       // is tangent to the incoming and outgoing paths at each join.
@@ -2200,9 +2259,10 @@ function fanShot(row,id,t,u){
       const over=Math.sin(PI*norm(phase,.283+.018*at,.979))**2;
       const peel=main?0:direction*(i%2?-31:26)*over+direction*(4+1.47*at)*settle;
       const twist=(yaw+peel-side*5.17*p-9.82*drive+2.73*drift+6.54*pass*direction+3.59*coast+8.4*direction*twistTrail+4.12*sweepDown+overtake*(at%2?11:-11))*run+when*(main?-15:53*direction);
-      const pose=rig(centerX,centerY,tz,
+      const track=rig(centerX,centerY,tz,
         (.554+.058*(1-from))*(1-run)+scale*run,(9*(1-ready)+(main?9:-19)*arc+4*settle+4.83*coast-2.5*drive+8*twistTrail-4.34*sweepDown+overtake*(i%2?-16:13))*run+11*when,
         twist,(-4.111*(1-intro)-(main?8:13+2*(at%2))*arc*direction-2.95*settle-.726*side*p+3.126*direction*twistTrail+1.722*sweepDown)*run+4.86*direction*when);
+      const pose=carry?relayBridge(track,i,finish,{x:540,y:center,scale:z,focus:960}):track;
       const front=Math.cos(rad(twist))>0;
       const src=reelCard(row.items[i][0],clock,id+'-'+i,row.items[i][1],norm(u,.402+.082*at,.621+.061*at),
         incoming&&shots[id-1].captionY!=null?smooth(norm(t-row.frame/30,.204,.308)):1);
@@ -2215,10 +2275,10 @@ function fanShot(row,id,t,u){
         for(let j=0;j<14;j++)for(const x of [34,315])box(x-10,j*46+27,20,31,4,'#0a0b0f');
         shape('M127 254 L127 418 L249 336 Z','#55565f');
       });
-      const show=main?1:smooth(norm(phase,.015,.13))*(1-smooth(norm(finish,.659,.963)));
+      const show=main?1:smooth(norm(phase,.015,.13))*(carry?1:1-smooth(norm(finish,.659,.963)));
       const rect=front?pose:((a,b)=>pose(-a,b,-18));
       const base=y+304*scale;
-      floorShade(x+31*arc,base+27,113*scale,22*scale,.539*show*run);
+      floorShade(x+31*arc,base+27,113*scale,22*scale,.539*show*run*(carry?1-finish:1));
       faces.push([front?src:back,plane3(350,693,rect),1,-1.33+3.54*scroll+.3*pass,.067+.068*pass,show]);
       if(show>.995)faces.push(roundedEdge(345,688,22,-.43,-17.87,pose,null,1.21));
     }
@@ -2248,6 +2308,7 @@ function receiptClock(row,id,u,count){
 }
 function batchCards(row,prev,id,u,play,x,y,clock=null){
   const count=prev.items.length,view=motion.viewport;
+  const carry=relayDeck(id-1);
   const lead=prev.lead??Math.floor((count-1)/2);
   const all=[],dock=smooth(norm(u,0,.174)),launch=norm(u,.024,.266);
   const step=Math.min(299,1021/count),span=Math.min(.719,(step-19)/350);
@@ -2257,10 +2318,11 @@ function batchCards(row,prev,id,u,play,x,y,clock=null){
     const [key,name]=prev.items[i],primary=lead===i;
     const index=i<lead?lead-1-i:i-lead-1;
     const side=i-(count-1)*.5,dir=i<lead?-1:1;
-    const leadTime=.039+.061*index+(dir===1?.031:0);
+    // Let each outer label clear the card in front before the spoken agent lands.
+    const leadTime=.029+.049*index+(dir===1?.021:0);
     const duration=.206+.018*(i%2)+.019*index;
     const phase=primary?norm(u,0,.238):norm(u,leadTime,leadTime+duration);
-    if(!phase&&!primary)continue;
+    if(!carry&&!phase&&!primary)continue;
     const come=smooth(phase),throwing=Math.sin(PI*phase);
     const bounce=ringDown(u-(primary?.231:leadTime+duration-.006),23+i,56-1.17*i);
     const receipt=clock?.tick(i),pulse=receipt?.pulse||0;
@@ -2283,16 +2345,27 @@ function batchCards(row,prev,id,u,play,x,y,clock=null){
     const rx=11*pulse-(primary?8:23+i*2)*throwing+4*bounce+arc*13*dir+4*impact;
     const ry=-5*side*bank+(primary?0:-(54+11*index)*dir*(1-come))+dir*14*throwing+6*bounce-39*arc+5*impact;
     const rz=-(3+i*1.79)*dir*throwing-1.66*bounce+dir*6*arc-.96*impact;
-    const shown=primary?1:smooth(norm(phase,.058,.236));
+    const shown=primary||carry?1:smooth(norm(phase,.058,.236));
     // The same printed cover remains visible during the bank. Crop the
     // playing frame toward a square first, then unfold the label beside it.
     const back=roll>.5;
     const scale=lerp(unit,1,roll);
-    const pose=rig(px-540,py-960,z,scale,rx,ry,rz);
+    const slide=carry?smooth(norm(u,.003+.009*Math.max(0,index),.212+.012*index+(dir>0?.019:0))):1;
+    // Let the inner covers clear the outer faces in screen space. Delay
+    // the back two by a few frames and let their light travel to rest.
+    const coastOn=carry?Math.sin(PI*norm(u,.01+.013*index,.242+.027*index)):0;
+    const yieldBack=coastOn*(primary?0:side);
+    const lift=carry&&u<.35?Math.sin(PI*norm(u,0,.35)):0;
+    const route=carry?1-smooth(norm(u,.19,.365)):0;
+    const travelX=lerp(px-540,step*side,route);
+    const travelY=lerp(py-960,61+coastOn*((i%2?19:-26)+side*13),route);
+    const track=rig(travelX+yieldBack*6,travelY-33*lift,z+lift*31,lerp(scale,span,route),
+      rx*(1-.72*route)-3.7*coastOn,ry*(1-.64*route)*slide+4.1*yieldBack,rz*(1-.52*route)-1.8*yieldBack);
+    const pose=carry?relayBridge(track,i,1-slide,view):track;
     const tall=Math.min(138,555/count);
     const h=lerp(693,Math.max(98,tall),smooth(norm(flip,.014,.942)));
     const edge=plane3(350,h,pose);
-    const glint=receipt?receipt.glint:norm(u,.177+i*.038,.337+i*.039);
+    const glint=carry&&u<.367?norm(u,.032+i*.027,.217+i*.029):receipt?receipt.glint:norm(u,.177+i*.038,.337+i*.039);
     const face=flip<=0?reelCard(key,frontTime,id+'-queue-'+i,name,glint):buffer(350,Math.round(h),()=>{
       const H=Math.round(h),seal=smooth(norm(flip,.401,.941));
       const border=lerp(26,18,roll);
@@ -2994,9 +3067,32 @@ function spreadShot(row,id,t,u){
   }
 }
 
+function postAccent(row,id,i,t){
+  // Only call out a destination if its full name is spoken after both
+  // excerpts have settled. Look it up on the source clock at each sample.
+  const stop=shots[id+1]?.frame??Math.round(30*D.end);
+  const tokenize=s=>s.toLowerCase().match(/[\p{L}\p{N}]+/gu)||[];
+  const name=tokenize(row.items[i][0]);
+  if(!name.length||name.join(' ')===tokenize(row.items[1-i][0]).join(' '))return [0,0];
+  const after=(row.landFrame??row.frame+.67*(stop-row.frame))/30+.193;
+  if(t<after-.118)return [0,0];
+  const words=[];
+  for(const w of D.words){
+    if(w.start<after||w.start>=(stop-2)/30)continue;
+    for(const word of tokenize(w.text))words.push([word,w.start]);
+  }
+  const key=words.find((_,j)=>name.every((word,k)=>words[j+k]?.[0]===word));
+  if(!key)return [0,0];
+  const dt=t-key[1];
+  const peak=smooth(norm(dt,i?-.087:-.043,i?.081:.133))*(1-smooth(norm(dt,i?.228:.605,i?.622:.745)));
+  return [peak,norm(dt,i?-.115:-.071,i?.361:.472)];
+}
 // Two camera-facing halves share the same image until the center seam
 // opens. Each can turn on its own vertical axis with no depth crossing.
-function postPair(i,u){
+function postPair(i,u,peak=0,aside=0){
+  // A second name in quick succession can overlap the first emphasis.
+  // Keep the speaking card in front and taper its retreat until it lands.
+  aside*=1-peak;
   const sign=i?1:-1;
   const start=i?.334:.271,stop=i?.537:.462;
   const unlock=smooth(norm(u,.252,.368));
@@ -3017,7 +3113,8 @@ function postPair(i,u){
   const yaw=sign*(180*spin+8*hit-15.61*spin+27.1*damp)+6.711*sweep;
   const pitch=4.7*arc+1.13*hit+sign*(4.113*damp+4.93*sweep);
   const roll=sign*(-5.49*arc+.942*spin-1.36*hit-2.23*damp+.713*orbit);
-  const P=rig(x,y,z,1,pitch,yaw,roll);
+  const P=rig(x+22*sign*peak+31*sign*aside,y-15*sign*peak+6*sign*aside,z+46*peak-127*aside,
+              1,pitch+2.79*peak,yaw+6.8*sign*peak-5.891*sign*aside,roll-1.05*peak);
   return {P,w,h,d,spin,arc,expand,unlock};
 }
 // Balance these short headlines within their own card. Keep explicit
@@ -3063,7 +3160,9 @@ function writeShot(row,id,t,u){
       mats.push([video,plane3(350,612,from),1,-1.184+2.51*enter,.18]);
       mats.push(roundedEdge(346,608,24,-.4,-4,from,null,1.36));
     }else for(let i=0;i<2;i++){
-      const {P,w,h,d,spin,arc,expand,unlock}=postPair(i,u);
+      const [peak,rake]=postAccent(row,id,i,motion.time);
+      const [aside]=postAccent(row,id,1-i,motion.time);
+      const {P,w,h,d,spin,arc,expand,unlock}=postPair(i,u,peak,aside);
       const front=(x,y)=>P(x,y,d/2),reverse=(x,y)=>P(-x,y,-d/2);
       if(spin<.581){
         const side=buffer(350,306,()=>c.drawImage(video,0,306*i,350,306,0,0,350,306),'post-cut-'+id+'-'+i);
@@ -3079,12 +3178,14 @@ function writeShot(row,id,t,u){
           const ground=pale?fade(0,12,454,522,'#fafafa','#f0efeb'):fade(0,0,0,498,'#18191b','#0d0e0f');
           box(2,2,914,518,28,ground,pale?'#cdd0d4':'#63666b',3.1);
           const logo=!i&&row.icon,network=pale&&site.toLowerCase()==='linkedin';
-          if(logo)paintIcon(row.icon,82,81,76,76,ink);
-          if(network){
-            box(45,34,80,80,8,'#0769ba');
-            setType('in',85,102,78,63,'#ffffff',700,'center');
-          }
-          if(!logo||site.toLowerCase()!=='x')setType(site,logo||network?151:46,103,68,695,ink,700);
+          group(82,76,1+.279*peak,-4.08*peak,()=>{
+            if(logo)paintIcon(row.icon,0,5,76,76,ink);
+            if(network){
+              box(-37,-42,80,80,8,'#0769ba');
+              setType('in',3,26,78,63,'#ffffff',700,'center');
+            }
+          });
+          if(!logo||site.toLowerCase()!=='x')setType(site,logo||network?151+14*peak:46,103,68,695-14*peak,ink,700);
           const count=fitLines(copy,826,68,600,SANS);
           const size=count.length<=3?68:62;
           const lines=postLines(copy,826,size,size===68?600:500);
@@ -3103,6 +3204,14 @@ function writeShot(row,id,t,u){
             for(const [x,a] of [[0,0],[.27,.071],[.399,.019],[.468,.006],[.55,.081],[.908,.008],[1,0]])reflection.addColorStop(x,'rgba(238,241,255,'+a+')');
             box(0,0,918,522,0,reflection);
           });
+          if(aside)box(1,1,916,520,29,'rgba(0,0,0,'+(.34*aside*(1-peak))+')');
+          if(rake>0&&rake<1)cut(2,2,914,518,28,()=>{
+            const at=-560+2079*rake;
+            const sheen=c.createLinearGradient(at-338,172,at+198,322);
+            const tint=pale?'68,117,161':'230,244,255';
+            for(const [s,a] of [[0,0],[.26,.06],[.42,.143],[.506,.03],[.536,.162],[1,0]])sheen.addColorStop(s,'rgba('+tint+','+a+')');
+            box(0,0,918,522,0,sheen);
+          });
         },'social-'+id+'-'+i);
         mats.push([photo,plane3(w,h,reverse),.837+.163*expand,1.491-2.51*light,.153*(1-expand)+.15*Math.sin(PI*light),1,null,[1.27,.671,-.213]]);
       }
@@ -3117,13 +3226,16 @@ function guidePreview(t,start,stop,name,paint,cue=null){
   if(!name){paint();return}
   const q=norm(t,start,stop),timed=Number.isFinite(cue);
   // Save room as the cards settle. The description arrives on its own word.
-  const arrive=timed?norm(t,cue-.381,cue):norm(q,.198,.371),v=smooth(arrive);
+  const arrive=timed?norm(t,cue-.451,cue-.092):norm(q,.198,.371),v=smooth(arrive);
   const shift=timed?smooth(norm(t,Math.max(start,cue-.782),cue-.094)):smooth(norm(q,.142,.339));
   group(540,960-113*shift,1-.226*shift,0,()=>{
     c.translate(-540,-960);
     const previous=motion.guidePreview;
     motion.guidePreview=shift;
-    try{paint()}finally{motion.guidePreview=previous}
+    try{paint()}finally{
+      if(previous===undefined)delete motion.guidePreview;
+      else motion.guidePreview=previous;
+    }
   });
   if(!arrive)return;
   const entry=Math.sin(PI*arrive),spring=ringDown(t-(timed?cue-.02:lerp(start,stop,.358)),6.7,15.14);
@@ -3133,9 +3245,9 @@ function guidePreview(t,start,stop,name,paint,cue=null){
   const y=timed?1283+21*(1-v)+6*smooth(drop):1295+164*(1-v)+27*smooth(drop);
   group(540,y+5*spring,.884+.116*v,-1.978*entry,()=>{
     shadow(()=>box(-489,-90,978,180,24,fade(0,-90,0,90,'#fff','#e9ebef'),'#d6d7d9',2.85),19,12,'#000b');
-    text('Description',-444,-21,45,'#545660',500,'left',SANS,-.83);
-    const label=text(name,-445,54,66,'#1454b9',700,'left',SANS,-1.64,775);
-    if(focus)segment(-444,67,-444+Math.min(label,778)*cubic(focus),67,'#508fed',2.796);
+    text(name,-444,-22,51,'#464957',500,'left',SANS,-.83,752);
+    const label=text('Check the description',-445,55,73,'#1454b9',700,'left',SANS,-1.64,775);
+    if(focus)segment(-444,73,-444+Math.min(label,778)*cubic(focus),73,'#508fed',2.796);
     const drift=Math.sin(PI*(timed?norm(t,cue+.225,cue+.579):norm(q,.584,.864)));
     group(398,-2+5*drift,1,0,()=>{
       dot(0,0,52,'#1454b9');
@@ -3171,6 +3283,11 @@ function shutter(t){
       return e;
     }
   }
+  if(row.kind==='prompt'){
+    const span=(row.landFrame??row.frame+35)-row.frame;
+    if(at<span/30+.25)return at<.103?[3,60]:[7,115];
+    return [3,68];
+  }
   if(row.transition==='push'&&at<(row.seconds||.353))return [7,132];
   if(row.transition==='scatter'&&at<(row.seconds||1.09))return [1,0];
   if(row.kind==='guide'){
@@ -3205,10 +3322,279 @@ function shutter(t){
   return [1,0];
 }
 
+// Keep the first row immutable. An edition can override only its opening action.
+const firstPromptAction = null;
+function promptShot(row,id,now,start){
+  const action=(id===0&&firstPromptAction)||row.action||'drag';
+  const at=(row.landFrame??row.frame+35)/30;
+  // Reach the selected word on animation frame 35. Eight frames later the
+  // three actions share exactly the same terminal on the 30 fps edit clock.
+  const clock=now<at?35/30*norm(now,start,at):35/30+now-at;
+  const key='prompt-'+id+'-',excerpt=row.excerpt.trim(),body=(row.body||excerpt).trim();
+  const numWords=body.split(/\s+/).length;
+  let point=55,lines;
+  while(point>=37){
+    lines=fitLines(excerpt,850,point,600,MONO);
+    if(lines.length<=3&&lines.every(x=>measure(x,point,600,MONO)<=850))break;
+    point-=1;
+  }
+  if(point<37)throw Error('Shorten the selected opening to three readable lines in prompt '+(id+1));
+  const widths=lines.map(x=>Math.min(858,measure(x,point,600,MONO)+9));
+  const n=lines.length,pad=(3-n)*35,base=139+pad-(55-point)*.32;
+  const fill=(x,top,a,shade)=>{
+    for(let j=0;j<n;j++)box(x,top+pad+70*j,widths[j]*norm(a*n,j,j+1),67,0,shade);
+  };
+  function promptSheet(){
+    return fixed(key+'snippet',940,342,()=>{
+      mac(940,342,row.file||'Prompt excerpt',{bar:65,bg:'#1e1f24'});
+      lines.forEach((line,j)=>mono(line,47,base+70*j,point,'#f4f4f6',600,850));
+    });
+  }
+  // Measure text once per shot, in the same font and ink as the paper.
+  // A one-line request folds on a card. A longer brief needs more hinges.
+  const rest=body.slice(excerpt.length).trim(),layoutKey=key+'layout';
+  if(action==='fold'&&!cache.has(layoutKey)){
+    let size=25,remaining=[],bottom=342;
+    if(rest){
+      do{
+        remaining=fitLines(rest,864,size,500,MONO);
+        const weight=remaining.reduce((v,line)=>v+(line?1:.5),0);
+        bottom=337+size*1.237*weight+25;
+        if(bottom<=1296&&remaining.every(line=>measure(line,size,500,MONO)<=864))break;
+        size-=.5;
+      }while(size>=11);
+      if(size<11)throw Error('This prompt needs a taller document. Adapt the fold or select a shorter passage.');
+    }
+    const segments=bottom>845?8:bottom>512?6:4;
+    const sheetHeight=segments*Math.ceil(bottom/segments);
+    const paperTop=Math.max(503,886-sheetHeight*.501);
+    cache.set(layoutKey,{size,remaining,segments,sheetHeight,paperTop});
+  }
+  const {size:paperSize,remaining,segments,sheetHeight,paperTop}=cache.get(layoutKey)||{};
+  function promptPaper(paint){
+    const page=fixed(key+'page',940,sheetHeight,()=>{
+      mac(940,sheetHeight,row.file||'Prompt',{bar:60,bg:'#1c1d21'});
+      lines.forEach((line,j)=>mono(line,44,base+70*j,point,'#f4f4f6',600,858));
+      if(!rest)return;
+      segment(36,321,904,321,'#474a50',2);
+      let y=337+paperSize;
+      for(const line of remaining){
+        if(!line){y+=.5*paperSize;continue}
+        const title=/^[A-Z][A-Z0-9 ]{2,}($|:)/.test(line);
+        if(title)box(27,y-paperSize,886,paperSize*1.21,2,'#d9775726');
+        mono(line,38,y,paperSize,title?'#fa9568':'#d0d0d9',title?700:500,865);
+        y+=paperSize*1.237;
+      }
+    });
+    return buffer(940,sheetHeight,()=>{
+      c.drawImage(page,0,0);
+      fill(40,84,paint,'#3487ff64');
+    },key+'selection');
+  }
+  function selectPrompt(t){
+    const k=smooth(norm(t,0,.59)),a=smooth(norm(t,.063,.461));
+    const doc=promptPaper(a),z=1.027+.014*Math.sin(PI*k)-.025*k;
+    const x=540-11*Math.sin(PI*k),y=paperTop+115*(1-k);
+    put(doc,x,y+sheetHeight*.5*z,z);
+    const j=Math.min(n-1,Math.floor(a*n));
+    cursor(x+z*(-430+widths[j]*(a*n-j)),y+z*(135+pad+j*70),1.098-.107*a,a,1.5*a);
+  }
+  function terminal(t){
+    return buffer(944,770,()=>{
+      mac(944,770,t>=1.157?(row.sub||row.title):'',{bar:62,bg:'#1e1f24'});
+      const color=row.accent||'#df7e55';
+      if(row.icon)paintIcon(row.icon,112,161,138,138,color);
+      else{
+        box(42,90,138,138,29,fade(0,90,0,228,'#4a4c51','#1f2026'),'#696a70',2);
+        mono('>_',67,181,72,color,700);
+      }
+      mono(row.title,213,row.sub?151:181,55,'#f5f5fa',600,677);
+      if(row.sub)mono(row.sub,213,209,37,'#bdbdc1',500,677);
+      promptLine(944,265,'[Pasted '+numWords+(numWords===1?' word]':' words]'),73,40);
+      dot(44,393,11,'#ebecee');
+      const echoed=fitLines(excerpt,818,Math.min(point,45),500,MONO);
+      const echo=echoed.length<=3?echoed:lines;
+      echo.forEach((line,j)=>mono(line,81,410+j*55,Math.min(45,point),'#f4f4f6',500,818));
+      if(row.status){
+        spinMark(47,585,22,t,color);
+        mono(row.status,85,600,40,color,500,811);
+      }
+      consoleFoot(944,770,t,row.file||'',color);
+    },key+'terminal');
+  }
+  function destination(t,atHit){
+    const full=terminal(t),pop=ringDown(t-atHit,4.1,9.6);
+    const progress=smooth(norm(t,.497,atHit+.038)),turn=1-progress;
+    const blend=eased(t,1.172,1.392,smooth);
+    const x=540+37*turn,y=lerp(1093+528*turn+26*pop,959,blend);
+    const z=lerp(1.073-.174*turn-.012*pop,1.001,blend);
+    const rz=lerp(-.5+turn*5.1+.45*pop,.1,blend);
+    const next=buffer(944,770,()=>{
+      c.drawImage(full,0,0);
+      // Hold the terminal name until the selected text is clear of the header.
+      const show=eased(t,1.152,1.176,smooth);
+      if(show<1)alpha(1-show,()=>box(3,65,938,185,0,'#1e1f24'));
+      if(t<atHit){
+        box(2,265,938,468,0,'#1e1f24');
+        promptLine(944,265,'',73,40);
+        box(79,278,22,47,0,'#fff');
+        const hover=eased(t,atHit-.228,atHit-.071,smooth);
+        if(hover>0)alpha(hover,()=>box(73,268,759,67,7,'#3581fa36','#3889ff',3));
+      }else{
+        const k=action==='paste'?eased(t,1.163,1.317,smooth):eased(t,atHit,atHit+.143,smooth);
+        if(k<1)box(2,346+373*k,939,375*(1-k),0,'#1e1f24');
+        alpha(1-eased(t,atHit+.038,atHit+.326,smooth),()=>box(76,270,717,61,5,'#3781fc77'));
+
+      }
+    },key+'hook-terminal');
+    if(progress>.001)group(x,y,z,rz,()=>put(next,0,0,1,0,1,5.3*turn),cubic(progress));
+    const a=rad(rz);
+    return {x:x+(-39*Math.cos(a)+83.5*Math.sin(a))*z,y:y+(-39*Math.sin(a)-83.5*Math.cos(a))*z,w:709*z,h:67*z,rz};
+  }
+  function foldAction(t){
+    if(t>=1.433){put(terminal(t),540,959,1.001,.1);return}
+    if(t<.744){selectPrompt(t);return}
+    // Collapse the actual document into the paste token. Alternating hinged
+    // sections share their projected edges even while the camera is moving.
+    const start=norm(t,.744,1.137),fall=norm(t,.744,1.068);
+    const up=eased(t,1.143,1.391,smooth),s=1.082-.081*up;
+    const x=540,y=1040-81*up,spin=-1.7+1.8*up;
+    const landing=[x-38*s,y-83.5*s];
+    const u=norm(t,.664,1.041),thud=(1-up)*ringDown(t-1.123,4.61,8.895);
+    const panel=terminal(t);
+    if(u>0)group(x,y+343*(1-cubic(u))+16*thud,s*(.817+.183*cubic(u)),spin+6*(1-u),()=>{
+      put(panel,0,0,1,0,1,5.3*(1-u));
+      // Only the empty input is visible while the sheet is still being folded.
+      const shown=eased(t,1.152,1.176,smooth),body=eased(t,1.198,1.328,smooth);
+      if(shown<1)alpha(1-shown,()=>box(-469,-320,938,186,0,'#1e1f24'));
+      if(body<1)alpha(1-body,()=>box(-469,-37,938,320,0,'#1e1f24'));
+      if(t<1.127)box(-404,-120,731,72,4,'#27272b');
+      if(t>=1.127&&t<1.48)box(-402,-120,712,73,6,'rgba(61,139,255,'+(.52*(1-norm(t,1.127,1.44)))+')');
+    },cubic(u));
+    if(start>=1)return;
+    const doc=promptPaper(1),faces=[];
+    // Even strips keep every crease joined. Reduce the rotation on a shorter sheet.
+    const span=sheetHeight/segments,fold=smooth(norm(start,.055,.995));
+    const angle=Math.acos(60/(sheetHeight*.735))*fold,sy=Math.cos(angle),sz=Math.sin(angle);
+    const settle=norm(t,.768,1.085),center=smooth(settle);
+    const sc=lerp(1.002,.735,both(start)),pitch=11*Math.sin(PI*fall),scale=1.204;
+    const ox=lerp(540,landing[0],center),oy=lerp(paperTop+sheetHeight*.501,landing[1],center);
+    const hinge=rig(0,0,0,sc/scale,pitch,13*Math.sin(PI*start),-4.77*Math.sin(PI*start)+spin*fold);
+    const mask=1-eased(start,.842,1,smooth);
+    for(let j=0;j<segments;j++){
+      const paper=fixed(key+'fold-'+j,940,span,()=>{
+        c.drawImage(doc,0,span*j,940,span,0,0,940,span);
+      });
+      const z=j%2;
+      const fn=(a,b)=>{
+        const v=span*(j-(segments-1)*.5)+b;
+        const layer=(span*.5+(z?-b:b))*sz;
+        return hinge(a,v*sy,layer);
+      };
+      const tint=(.29*z+.025)*Math.sin(PI*.796*fold);
+      faces.push([paper,plane3(940,span+.35,fn),1-tint,-.429+2.576*start+.084*j,.469,mask]);
+    }
+    floorShade(landing[0],landing[1]+81,422,49,.63*Math.sin(PI*start));
+    solid(faces,ox,oy,scale);
+    if(t<.889)alpha(1-smooth(norm(t,.764,.889)),()=>cursor(ox+(-430+widths[n-1])*1.002+179*smooth(fall),oy+(135-sheetHeight*.5+pad+(n-1)*70)*1.002+(sheetHeight*.234)*smooth(fall),.991,1-fall,1.5+6*fall));
+  }
+  function dragAction(t){
+    if(t>=1.433){put(terminal(t),540,959,1.001,.1);return}
+
+    const atHit=1.118,stage=destination(t,atHit);
+    const u=norm(t,.283,atHit),p=both(u);
+    const climb=Math.sin(PI*u),grab=norm(t,.164,.314),place=smooth(norm(t,.804,atHit));
+    const doc=promptSheet(),w=doc.width,h=doc.height,z=1.009-.199*place-.041*climb;
+    const a=norm(t,.011,.266);
+    const selected=buffer(w,h,()=>{
+      c.drawImage(doc,0,0);
+      fill(43,86,a,'#3182f84f');
+    },key+'hook-select');
+    const x=lerp(540,stage.x,p)-14*climb;
+    const y=lerp(945,stage.y,p)-258*climb;
+    const roll=lerp(-2,stage.rz,p)+2.69*climb;
+    const reach=rig(0,0,0,z,-6.7*climb,6.3*climb,roll);
+    const fold=1-.761*place;
+    const warp=(a,b,c=0)=>{
+      const wave=Math.sin(PI*(.36*a/w+b/h+.82));
+      return reach(a,b*fold,c+42*wave*climb);
+    }
+    if(t<atHit){
+      const shadowAmount=smooth(norm(t,.263,.588))*(1-place);
+      if(shadowAmount>0)floorShade(x+21,y+h*fold*.54+15+54*climb,451*z,74*climb+34,.655*shadowAmount);
+      const faces=[];
+      const strips=12;
+      for(let j=0;j<strips;j++){
+        const ly=-h/2+j*h/strips,ry=-h/2+(j+1)*h/strips;
+        const patch=buffer(w,58,()=>{
+          c.drawImage(selected,0,ly+h/2,w,ry-ly,0,0,w,58);
+        },key+'hook-band-'+j);
+        faces.push([patch,[warp(-w/2,ly),warp(w/2,ly),warp(-w/2,ry+.4),warp(w/2,ry+.4)],
+                    1-.058*climb*(1+Math.sin(PI*2*j/strips)),.49+.33*u,.103,1-.597*place]);
+      }
+      solid(faces,x,y);
+    }
+    const snd=eased(t,1.091,1.204,smooth);
+    if(snd<1){
+      const line=Math.min(n-1,Math.floor(a*n));
+      const X=-424+widths[line]*(a*n-line),Y=-36+pad+70*line;
+      const local=warp(X,Y,0),s=eye/(eye-local[2]);
+      alpha(1-snd,()=>cursor(x+s*local[0]+56*snd,y+s*local[1]+80*snd,1.215-.108*smooth(grab)+.217*place,
+             t<atHit?grab:norm(t,atHit,atHit+.16),roll+6*climb));
+    }
+  }
+  function pasteAction(t){
+    if(t>=1.433){put(terminal(t),540,959,1.001,.1);return}
+
+    const hit=1.036,stage=destination(t,hit);
+    const lift=smooth(norm(t,.253,hit)),drop=ringDown(t-hit,3.67,9.7);
+    const doc=promptSheet(),sel=eased(t,.038,.349,smooth);
+    const burst=norm(t,.779,hit),fly=both(burst);
+    if(burst<1){
+      const panel=buffer(940,342,()=>{
+        c.drawImage(doc,0,0);
+        alpha(sel,()=>fill(44,86,1,'#3182f85b'));
+      },key+'hook-key-source');
+      const x=lerp(540,stage.x,fly),y=lerp(830-51*lift,stage.y,fly);
+      const rz=lerp(1.05,stage.rz,fly)+1.11*Math.sin(PI*burst);
+      const heading=rig(0,0,0,1.007-.212*fly,4.57-4.57*fly,-3.89-15.7*Math.sin(PI*burst),rz);
+      const tile=plane3(940,342,(a,b)=>heading(a,b*(1-.772*fly)));
+      floorShade(x,y+196-156*fly,480,69,.535*(1-fly));
+      solid([[panel,tile,1,-.52+burst*.78,.123,1-.79*fly]],x,y);
+    }
+    const faces=[],exit=eased(t,.919,1.082,smooth);
+    const pose=rig(0,0,0,1-.051*exit,18-5.7*lift+6*exit,-2+1.87*lift,1.06-.76*lift);
+    const xx=540,yy=(motion.full?1304:1189)+69*lift+(motion.full?138:47)*exit+9*drop;
+    for(const [idx,label,x,w]of [[0,row.modifier||'Ctrl',-172,376],[1,'V',243,235]]){
+      const push=idx?.781:.441,off=idx?.965:.927;
+      const press=norm(t,push,push+.142),released=norm(t,off,off+.1);
+      const dep=smooth(press)-cubic(released)+.116*ringDown(t-off-.1,5,16);
+      const h=177,red=idx===1;
+      const img=fixed(key+'key-'+idx,w,h,()=>{
+        const fills=red?['#ff7065','#ed261e','#c40b05']:['#686970','#37373b','#292a2d'];
+        box(0,0,w,h,29,fade(0,0,w*.37,182,...fills),red?'#ff9a88':'#9999a1',3.4);
+        box(6,5,w-12,h-13,25,null,'#ffffff29',2.7);
+        centered(label,w/2,119,86,'#fff',700);
+      });
+      const loc=(a,b,d)=>pose(a+x,b+29*dep,d+61-50*dep);
+      const side=(v,e)=>red?[.89*v+e,.12*v+.7*e,.063*v+.73*e]:[.48*v+e,.5*v+e,.53*v+e];
+      faces.push(roundedEdge(w-2,h-2,28,1,-62,loc,side,7));
+      faces.push([img,plane3(w,h,(a,b)=>loc(a,b,2)),1,-.54+1.72*press,.14,1]);
+      if(1-exit>0)floorShade(xx+x*(1-.051*exit),yy+128,w*.575,52-23*dep,(.6+.32*dep)*(1-exit));
+    }
+    if(exit<1){
+      alpha(1-exit,()=>{solid(faces,xx,yy);centered('+',xx+68,yy+18+17*lift,74,'#ededf3',700)});
+    }
+  }
+  if(action==='fold')foldAction(clock);
+  else if(action==='paste')pasteAction(clock);
+  else dragAction(clock);
+}
 function showPlate(i,t) {
   const row=shots[i],start=row.frame/30,stop=i===shots.length-1?D.end:shots[i+1].frame/30;
   const u=norm(t,start,stop);
   switch(row.kind){
+    case 'prompt':return promptShot(row,i,t,start);
     case 'terminal':return row.results?resultShot(row,i,t,u):panelShot(row,i,t,u);
     case 'note':case 'speech':return panelShot(row,i,t,u);
     case 'demo':case 'laptop':return screenShot(row,i,t,u);
@@ -3236,7 +3622,7 @@ function showPlate(i,t) {
       const cue=Number.isInteger(row.descriptionFrame)?row.descriptionFrame/30:null;
       if(row.point)motion.pointBelow=guideArrow(D.words,stop,cue);
       return guidePreview(row.focusCenter&&cue===null?shown:t,start,stop,row.description,()=>bundle(shown,start,stop,{
-        focusCenter:row.focusCenter===true,
+        focusCenter:row.focusCenter===true,carryFan:row.carryFan===true,
         title:row.title,sub:row.sub,side:row.side,call:row.point||row.description?'':row.call,callAt:.602,
         plates:row.images.map(k=>row.symbols?logoKey(k,384):pic(k)),accent:row.accent||'#185ce7',
         clearSides:true,layered:true,quick:row.quick!==false,compact:row.quick!==false,rush:row.rush===true,offset:.097,liftTitle:row.liftTitle??0,
@@ -3252,8 +3638,8 @@ function showPlate(i,t) {
 function scene(t) {
   paintScene(t);
   // The top of a slide can cross the two full-height caption baselines.
-  // Reserve the same dark reading band during the entire handoff.
-  if(motion.full)box(-2,-2,1084,586,0,fade(0,488,0,582,'#101010','#10101000'));
+  // Reserve the current finish's reading band during the entire handoff.
+  if(motion.full)box(-2,-2,1084,586,0,fade(0,488,0,582,BG,BG+'00'));
 }
 function paintScene(t) {
   const i=shots.findLastIndex(s=>s.frame<=t*30+.0001);

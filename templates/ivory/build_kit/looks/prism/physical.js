@@ -648,6 +648,16 @@ function fracturePlate(key,src,dt,incoming,x,y,w,h,flip,register=null,billow=fal
             coat+=.117*ahead;
           }
         }
+        if(register&&dust&&vortices&&!incoming){
+          // Start the ink lifting at the right edge of each line before
+          // the dark window behind it breaks up. See the shape dissolve
+          // from the strokes themselves in the first frames of the turn.
+          const row=1-smooth(norm(v,-.324,.041));
+          const spread=rand(257*Math.floor(j/4)+7*Math.floor(i/7));
+          const weight=row*(.501+.499*smooth(norm(u,-.381,.196)));
+          time-=weight*(.040+.015*row+.041*grain+.022*spread);
+          coat-=.007*spread*weight;
+        }
         const base=lerp(coat,time,light);
         const delay=Math.min(incoming?.511:.338,Math.max(.018,base+cut));
         timing[at]=Math.floor(65535*delay);
@@ -691,17 +701,20 @@ function fracturePlate(key,src,dt,incoming,x,y,w,h,flip,register=null,billow=fal
       const u=trails[i],v=trails[i+1],origin=u+width*v;
       const rise=smooth(norm(age,.001,.116));
       const speed=a*a,sign=incoming?-1:1;
+      const rolling=register&&dust&&vortices&&!incoming;
+      const eddy=rolling?Math.sin((v+top-y)*.018+(u+left-x)*.006+age*14):0;
+      const lift=rolling?Math.sin(Math.PI*smooth(norm(age,0,.246))):0;
       // Flatten the curl as it lands. Neighboring grains have the same
       // tangential velocity but separate again before the handoff.
       const follow=stamp?(vortices?.51*a+.49*a*a:a*a*(1.54-.54*a)):0;
       const px=stamp?Math.round(u+flip*follow*(82+127*r+75*Math.cos(.029*v+4.2*a)+113*(z-.5))):
-                     Math.round(u+trails[i+3]*rise+flip*speed*(139*(k-.5)+sign*(incoming?114:93)));
+                     Math.round(u+trails[i+3]*rise+flip*lift*(47*eddy-76+45*z)+flip*speed*(139*(k-.5)+sign*(incoming?114:93)));
       const py=stamp?Math.round(v+49*a*Math.sin(trails[i+4]*.037+.13*u+5.21*a)+follow*(-84+(k-.45)*139)):
-                     Math.round(v+trails[i+4]*rise+(z-.488)*208*speed);
+                     Math.round(v+trails[i+4]*rise+lift*(38*eddy-31+57*(k-.5))+(z-.488)*208*speed);
       if(px<2||py<2||px>=width-3||py>=height-5)continue;
       const idx=width*py+px;
       const b=origin*4;
-      const opacity=raw[b+3]*sat(age*(stamp?164:76))*(1-(stamp?.418:.884)*smooth(a));
+      const opacity=raw[b+3]*sat(age*(stamp?164:rolling?104:76))*(1-(stamp?.418:.884)*smooth(a));
       // Dense dust catches a small dark contact shadow on the lower layer.
       const shadow=4*(idx+width*4+1);
       if(dst[shadow+3]>26&&r>.35){

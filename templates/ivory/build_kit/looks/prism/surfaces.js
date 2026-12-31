@@ -1,11 +1,40 @@
+// Broad light app surfaces sit just below pure white. Work on the page
+// before the marker, pointer, projection, title and camera are composited.
+// Use 'fine' on a cached insert when quiet controls need the extra contrast.
+const pageInkCurve=Uint8Array.from({length:256},(_,v)=>
+  v<=58?v:Math.round(58+181*((v-58)/197)**1.54));
+function lightPage(mode='paper'){
+  if(c.canvas===canvas)throw Error('Use lightPage inside a separate page buffer');
+  const {width:w,height:h}=c.canvas;
+  if(mode==='paper'){
+    state(()=>{
+      c.resetTransform();c.filter='none';c.shadowColor='transparent';
+      c.globalCompositeOperation='source-atop';
+      c.globalAlpha=16/255;c.fillStyle='rgb(0,0,0)';
+      c.fillRect(0,0,w,h);
+    });
+    return;
+  }
+  if(mode!=='fine')throw Error('Choose paper or fine for the page light');
+  const frame=c.getImageData(0,0,w,h),a=frame.data;
+  for(let i=0;i<a.length;i+=4){
+    if(!a[i+3])continue;
+    a[i]=pageInkCurve[a[i]];
+    a[i+1]=pageInkCurve[a[i+1]];
+    a[i+2]=pageInkCurve[a[i+2]];
+  }
+  c.putImageData(frame,0,0);
+}
+
 // Sampling a recorded surface never modifies the underlying source.
-function texture(name,img,sx,sy,sw,sh,width,height,r=0,ink=null){
+function texture(name,img,sx,sy,sw,sh,width,height,r=0,ink=null,light=null){
   return fixed(name,width,height,()=>{
     cut(0,0,width,height,r,()=>{
       if(ink)box(0,0,width,height,0,ink);
       c.imageSmoothingQuality='high';
       c.drawImage(img,sx,sy,sw,sh,0,0,width,height);
     });
+    if(light!=null)lightPage(light);
   });
 }
 function magnifier(source,sx,sy,sw,sh,x,y,r,k=1){

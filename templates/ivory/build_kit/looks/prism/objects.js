@@ -90,7 +90,33 @@ function whip(t,a,b,first,second,dir=1){
 }
 // A folding carton with hinged side panels and three real, two-sided motion samples.
 // Each sample shares its exact resting position with the cover art before lift-off.
-function bundle(t,a,b,{label='CHASE AI',title,sub,cover,plates=[],inserts=null,accent='#185ce7',side='SETUP GUIDE',live=null,call='',callAt=.602,arc=1,clearSides=false,layered=false,quick=false,compact=false,rush=false,offset=0,relief=null,register=null,liftTitle=0,banks=null,sideSize=0,tiltCards=false,pockets=false,focusCenter=false}) {
+function fanInsert(vert,i,q,showBack,carryFan){
+  if(typeof carryFan!=='boolean'&&(!Number.isFinite(carryFan)||carryFan<0||carryFan>1))
+    throw new RangeError('Use a boolean or progress between 0 and 1 for carryFan');
+  const sweep=typeof carryFan==='number'? .761+.239*sat(carryFan):q;
+  if(carryFan&&i<2&&showBack&&sweep>.761){
+    // Roll the two proof cards in turn. Their centers continue along
+    // different paths after the prompt becomes readable.
+    const right=i===1,dir=right?1:-1;
+    const phase=norm(sweep,right?.839:.766,right?.998:.947);
+    const pick=smooth(phase),arc=Math.sin(PI*pick);
+    const over=Math.sin(PI*norm(sweep,right?.861:.796,right?1:.969));
+    const hold=smooth(norm(sweep,.914,1));
+    const center=rscale(radd(vert[0],vert[3]),.5);
+    const strength=typeof carryFan==='number'?.658:1;
+    const turn=dir*((right?13:21)*arc-7*pick+11*hold)*strength;
+    const lift=dir*(right?-52:-73)*arc+36*hold;
+    const drift=dir*(right?-59:-32)*arc-dir*33*hold;
+    const depth=(right?86:105)*arc-126*hold;
+    return vert.map(v=>{
+      const arm=rot3(rsub(v,center),(-11*arc+7*hold)*strength,turn,dir*(6.7*over-5*pick+8*hold)*strength);
+      return radd(radd(center,arm),rscale([drift,lift,depth],strength));
+    });
+  }
+  return vert;
+}
+
+function bundle(t,a,b,{label='CHASE AI',title,sub,cover,plates=[],inserts=null,accent='#185ce7',side='SETUP GUIDE',live=null,call='',callAt=.602,arc=1,clearSides=false,layered=false,quick=false,compact=false,rush=false,offset=0,relief=null,register=null,liftTitle=0,banks=null,sideSize=0,tiltCards=false,pockets=false,focusCenter=false,carryFan=false}) {
   const q=norm(t,a,b),name='sleeve-'+title+'-'+side+'-'+sideSize+'-'+liftTitle+'-'+(pockets?'ink':'paper')+'-'+(rush?'rush':compact?'box':'flat');
   const elapsed=(t-a)*Math.max(1,2.23/(b-a));
   // The faster shot comes in as a flat net, viewed nearly edge-on. Its
@@ -535,6 +561,7 @@ function bundle(t,a,b,{label='CHASE AI',title,sub,cover,plates=[],inserts=null,a
         item[4]=(item[4]??0)*(1-.423*take);
       }
     }
+    vert=fanInsert(vert,i,q,showBack,carryFan);
     const pad=live&&showBack?live(i,t,q):null;
     const panel=pad||fixed('sample-'+name+'-'+i,414,624,()=>{
       box(1,1,412,622,21,fade(0,0,380,524,'#141417','#080809','#171719'));
